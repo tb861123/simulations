@@ -106,7 +106,7 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 2, q: "In a clock experiment the time halves when the concentration of one reactant is doubled. What does this tell you about the rate?", ans: "<ul><li>1/time doubles, so the rate doubles</li><li>the rate is proportional to that concentration</li></ul>" },
       { lvl: "std", marks: 3, q: "Explain why the rate of most reactions decreases as the reaction goes on.", ans: "<ul><li>reactants are used up, so their concentration falls</li><li>fewer particles in a given volume</li><li>fewer (successful) collisions per second</li></ul>" },
-      { lvl: "adv", marks: 2, q: () => { const h = halfLives("sn1", P, P.T, 1)[0]; return `A first-order reaction has a half-life of ${h.toFixed(0)} s. Calculate the rate constant, with units.`; }, ans: () => { const h = halfLives("sn1", P, P.T, 1)[0]; return `<ul><li>k = ln 2 ÷ t½ = 0.693 ÷ ${h.toFixed(0)}</li><li>= ${K.sig(Math.LN2 / h)} s⁻¹</li></ul>`; } },
+      { lvl: "adv", marks: 2, q: () => { const h = halfLives("sn1", P, P.T, 1)[0]; return `A first-order reaction has a half-life of ${h.toFixed(0)} s. Calculate the rate constant, with units.`; }, ans: () => { const h = halfLives("sn1", P, P.T, 1)[0]; return `<ul><li>k = ln 2 ÷ t½ = 0.693 ÷ ${h.toFixed(0)}</li><li>= ${(Math.LN2 / Math.round(h)).toPrecision(2)} s⁻¹</li></ul>`; } },
       { lvl: "adv", marks: 3, q: "The rate equation for the hydrolysis of 2-bromo-2-methylpropane is rate = k[(CH₃)₃CBr]. Explain what this shows about the mechanism.", ans: "<ul><li>OH⁻ is not in the rate-determining step</li><li>the slow step involves only the bromoalkane: it ionises to a carbocation and Br⁻ (SN1)</li><li>the carbocation then reacts quickly with OH⁻</li></ul>" },
       { lvl: "adv", marks: 3, q: "A plot of ln k against 1/T has a gradient of −6700 K. Calculate the activation energy in kJ mol⁻¹.", ans: "<ul><li>gradient = −Ea/R</li><li>Ea = 6700 × 8.314 = 55 700 J mol⁻¹</li><li>= 55.7 kJ mol⁻¹</li></ul>" }
     ]
@@ -164,7 +164,9 @@ const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 // write text wrapped to a width; returns the y of the next line
 function WRAP(c, s, x, y, maxW, lh = 15, col = "#8fa0bf", f = "11.5px") { c.font = f + " Segoe UI,sans-serif"; let line = ""; for (const wd of s.split(" ")) { if (c.measureText(line + wd).width > maxW && line) { TX(c, line, x, y, col, "left", f); y += lh; line = ""; } line += wd + " "; } TX(c, line, x, y, col, "left", f); return y + lh; }
-function draw(dt) {
+// the picture is shrunk into the space below a pinned investigation question, if one is showing
+function draw(dt) { const c = cv.ctx; c.fillStyle = "#0b1020"; c.fillRect(0, 0, cv.w, cv.h); ui.belowQuestion(c, cv.w, cv.h, () => drawScene(dt)); }
+function drawScene(dt) {
   const c = cv.ctx, w = cv.w, h = cv.h, rx = RX[P.rx], adv = ui.level === "adv", S = solve(P.rx, P, P.T, t), frac = P.c0 > 0 ? S.c / P.c0 : 0;
   c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
   // ---- the beaker ----

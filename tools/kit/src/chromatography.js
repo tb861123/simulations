@@ -84,6 +84,8 @@ const ui = K.app({
       { lvl: "adv", tag: "9CH0 19", text: "Gas chromatography: substances separate by how long they spend in the stationary liquid; retention time identifies them, peak area gives the amount. GC–MS identifies each peak by its mass spectrum." }
     ],
     questions: [
+      { lvl: "std", marks: 3, q: "An unknown ink gives spots with Rf values 0.30 and 0.62. Dye A has Rf 0.30, dye B 0.45 and dye C 0.62, in the same solvent. Which dyes are in the ink, and why must the same solvent be used?", ans: "<ul><li>dyes A and C (their Rf values match)</li><li>dye B is not present</li><li>Rf depends on the solvent (and the paper), so values can only be compared under the same conditions</li></ul>" },
+      { lvl: "std", marks: 2, q: "Why is a lid put on the chromatography tank?", ans: "<ul><li>the air inside becomes saturated with solvent vapour</li><li>so the solvent does not evaporate from the paper and rises evenly (Rf values are reliable)</li></ul>" },
       { lvl: "std", marks: 2, q: () => { const m = meas[meas.length - 1]; return m ? `A spot moved ${m.d.toFixed(1)} cm and the solvent ${m.f.toFixed(1)} cm. Calculate the Rf value.` : "A spot moved 3.0 cm and the solvent 8.0 cm. Calculate the Rf value."; }, ans: () => { const m = meas[meas.length - 1] || { d: 3, f: 8 }; return `<ul><li>Rf = ${m.d.toFixed(1)} ÷ ${m.f.toFixed(1)}</li><li>= ${(m.d / m.f).toFixed(2)}</li></ul>`; } },
       { lvl: "std", marks: 3, q: "Explain why the baseline is drawn in pencil and must be above the solvent.", ans: "<ul><li>pencil (graphite) is insoluble, so it does not run and mix with the spots</li><li>if the solvent were above the baseline the spots would dissolve into the solvent in the beaker</li><li>instead of moving up the paper</li></ul>" },
       { lvl: "std", marks: 2, q: "How does a chromatogram show that a food colouring is not a pure substance?", ans: "<ul><li>it gives more than one spot</li><li>each spot is a different substance</li></ul>" },
@@ -152,22 +154,30 @@ function draw() {
     if (P.deep) TX(c, "the spots are dissolving into the solvent in the tank!", px + pw / 2, base - 20, "#c0392b", "center", "600 12px");
     // ruler
     c.fillStyle = "#e8d8a0"; c.fillRect(px + pw + 30, Y(12), 24, 12 * S); for (let cm = 0; cm <= 12; cm += 0.5) { c.strokeStyle = "#333"; c.beginPath(); c.moveTo(px + pw + 30, Y(cm)); c.lineTo(px + pw + 30 + (cm % 1 ? 6 : 12), Y(cm)); c.stroke(); if (!(cm % 1)) TX(c, String(cm), px + pw + 46, Y(cm) + 4, "#333", "left", "9.5px"); }
-    let y = 150; const tx = w * 0.72; TX(c, `${SOLVENTS[P.solvent].name} · ${t.toFixed(0)} min · front ${f.toFixed(1)} cm`, tx, 106, "#eef2f8", "left", "600 12.5px"); TX(c, run ? "running… take the paper out to mark the front" : "click a spot to measure it", tx, 126, run ? "#ffd166" : "#7ee787", "left", "12px");
+    // the panel on the right is narrow, so each fact gets its own short line (and it starts below the investigation question, if one is showing)
+    const tx = w * 0.72; let y = Math.max(60, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 20); const R1 = (s, col, f) => { TX(c, s, tx, y, col, "left", f); y += 19; };
+    R1("Rf = spot distance ÷ solvent distance", "#aab6cc", "12px"); y += 8;
+    R1(SOLVENTS[P.solvent].name.split(" (")[0], "#eef2f8", "600 12.5px"); R1(`${t.toFixed(0)} min · front ${f.toFixed(1)} cm`, "#eef2f8", "12.5px");
+    if (run) { R1("running… take the paper out", "#ffd166", "12px"); R1("to mark the front", "#ffd166", "12px"); } else R1("click a spot to measure it", "#7ee787", "12px");
+    y += 14;
     TX(c, "Your measurements", tx, y, "#eef2f8", "left", "600 12.5px"); y += 18; for (const m of meas.slice(-9)) { TX(c, `lane ${m.lane + 1}: ${m.d.toFixed(1)} ÷ ${m.f.toFixed(1)} = ${(m.d / m.f).toFixed(2)} (true ${m.rf.toFixed(2)})`, tx, y, "#cfd8ea", "left", "11.5px"); y += 17; }
   } else if (P.view === "tlc") {
     const lanes = Object.keys(TABLETS), pw = w * 0.5, px = w * 0.1, top = 40, bot = h - 50, Ff = Math.min(1, tlcT / 4), Y = d => bot - d * (bot - top);
     c.fillStyle = P.uv ? "#2fd06a" : "#f4f4f0"; c.fillRect(px, top - 10, pw, bot - top + 30); c.strokeStyle = "#888"; c.beginPath(); c.moveTo(px, bot); c.lineTo(px + pw, bot); c.stroke();
     c.strokeStyle = "#444"; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(px, Y(Ff)); c.lineTo(px + pw, Y(Ff)); c.stroke(); c.setLineDash([]);
     lanes.forEach((nm, i) => { const x = px + pw * (i + 0.5) / lanes.length; for (const k of TABLETS[nm]) { const T = TLC.find(q => q.k === k), rf = Math.min(0.97, T.rf(P.polar)); c.fillStyle = P.uv ? "rgba(20,40,30,.85)" : "rgba(200,200,200,.4)"; c.beginPath(); c.ellipse(x, Y(rf * Ff), 9, 6, 0, 0, 6.3); c.fill(); } TX(c, String(i + 1), x, bot + 18, "#222", "center", "600 11px"); });
-    let y = 120; const tx = w * 0.66; TX(c, `Silica TLC plate, eluent polarity ${P.polar.toFixed(2)}${P.uv ? ", under UV (254 nm)" : ""}`, tx, 104, "#eef2f8", "left", "600 12.5px"); lanes.forEach((nm, i) => { TX(c, `${i + 1}: ${nm}`, tx, y + 18 * (i + 1), "#cfd8ea", "left", "12px"); });
+    let y = 120; const tx = w * 0.66; TX(c, `Silica TLC plate, eluent polarity ${P.polar.toFixed(2)}`, tx, 86, "#eef2f8", "left", "600 12.5px"); if (P.uv) TX(c, "seen under UV light (254 nm)", tx, 104, "#aab6cc", "left", "12px"); lanes.forEach((nm, i) => { TX(c, `${i + 1}: ${nm}`, tx, y + 18 * (i + 1), "#cfd8ea", "left", "12px"); });
     y += 18 * (lanes.length + 2); TLC.forEach(T => { TX(c, `${T.name}: Rf ${Math.min(0.97, T.rf(P.polar)).toFixed(2)}`, tx, y, "#aab6cc", "left", "11.5px"); y += 16; });
     if (!adv) TX(c, "TLC is A level: switch to Advanced", w - 14, h - 10, "#8fa0bf", "right", "11.5px");
   } else {
+    // shrink the picture into the space below the investigation question, if one is showing
+    ui.belowQuestion(c, w, h, (c, w, h) => {
     TX(c, `Gas chromatograph: column at ${P.Tcol} °C, a mixture of five alcohols`, 20, 28, "#eef2f8", "left", "600 13.5px");
     c.fillStyle = "#3a4a6b"; c.fillRect(30, 60, 70, 40); TX(c, "injector", 65, 115, "#aab6cc", "center", "11px"); c.strokeStyle = "#ffd166"; c.lineWidth = 3; c.beginPath(); for (let i = 0; i <= 200; i++) { const a = i / 200 * 6 * 6.283, x = 150 + i * 1.6 + 20 * Math.cos(a), y = 80 + 20 * Math.sin(a); i ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); c.lineWidth = 1; TX(c, "coiled column (in an oven)", 310, 125, "#aab6cc", "center", "11px"); c.fillStyle = "#3a4a6b"; c.fillRect(500, 60, 70, 40); TX(c, "detector", 535, 115, "#aab6cc", "center", "11px");
     let y = 160; GC.forEach((G, i) => { const tr = tR(G.bp, P.Tcol); TX(c, `${G.name} (bp ${G.bp} °C): retention time ${tr.toFixed(2)} min, ${P.mix[i]}% of the mixture`, 30, y, "#cfd8ea", "left", "12.5px"); y += 22; });
     TX(c, "Higher boiling point → spends longer in the stationary liquid → longer retention time. Hotter column → all faster.", 30, y + 10, "#8fa0bf", "left", "11.5px");
     if (!adv) TX(c, "GC is A level: switch to Advanced", w - 14, h - 10, "#8fa0bf", "right", "11.5px");
+    });
   }
 }
 K.pointer(cv.el, { down: (x, y) => { if (P.view !== "paper" || run || !geom) return; let best = null, bd = 400; for (const s of geom.spots) { const d = (s.x - x) ** 2 + (s.y - y) ** 2; if (d < bd) { bd = d; best = s; } } if (best) { const f = F(), dm = Math.round((best.d + P.err * rnd.gauss()) * 10) / 10, fm = Math.round((f + P.err * rnd.gauss()) * 10) / 10; meas.push({ lane: best.lane, d: dm, f: fm, rf: best.rf }); } } });
@@ -186,7 +196,7 @@ function charts() {
   } else if (P.view === "tlc") {
     const xs = []; for (let p = 0; p <= 1; p += 0.05) xs.push(p);
     chA.opts.title = "Rf against eluent polarity"; chA.opts.xLabel = "polarity"; chA.opts.yLabel = "Rf"; chA.draw(TLC.map((T, i) => ({ pts: xs.map(p => [p, Math.min(0.97, T.rf(p))]), color: ["#ff6b81", "#5ad1ff", "#ffd166", "#7ee787", "#c9a0ff"][i], label: T.name.split(" (")[0] })), { yMin: 0, yMax: 1, vlines: [{ x: P.polar, label: "now" }] });
-    chB.opts.title = "–"; chB.opts.xLabel = ""; chB.opts.yLabel = ""; chB.draw([], {}); label(0, "eluent polarity"); label(1, "aspirin Rf"); label(2, "salicylic acid Rf"); label(3, "–"); read.set("a", P.polar.toFixed(2)); read.set("b", TLC[0].rf(P.polar).toFixed(2)); read.set("c", TLC[4].rf(P.polar).toFixed(2)); read.set("d", "–");
+    chB.opts.title = "Rf of each substance now"; chB.opts.xLabel = ""; chB.opts.yLabel = "Rf"; chB.opts.xFmt = whole(i => (TLC[i - 1] ? TLC[i - 1].name.split(" (")[0] : "")); chB.draw([{ pts: TLC.map((T, i) => [i + 1, Math.min(0.97, T.rf(P.polar))]), type: "bars", w: 0.6, color: "#7ee787", label: `polarity ${P.polar.toFixed(2)}` }], { yMin: 0, yMax: 1, xMin: 0.4, xMax: TLC.length + 0.6 }); label(0, "eluent polarity"); label(1, "aspirin Rf"); label(2, "salicylic acid Rf"); label(3, "–"); read.set("a", P.polar.toFixed(2)); read.set("b", TLC[0].rf(P.polar).toFixed(2)); read.set("c", TLC[4].rf(P.polar).toFixed(2)); read.set("d", "–");
   } else {
     const tmax = Math.max(...GC.map(G => tR(G.bp, P.Tcol))) * 1.15 + 0.5, pts = []; for (let tt = 0; tt <= tmax; tt += tmax / 600) { let s = 0; GC.forEach((G, i) => { const tr = tR(G.bp, P.Tcol), sg = gcSig(tr); s += P.mix[i] / (sg * Math.sqrt(2 * Math.PI)) * Math.exp(-((tt - tr) ** 2) / (2 * sg * sg)); }); pts.push([tt, s]); }
     chA.opts.title = "Chromatogram"; chA.opts.xLabel = "time (min)"; chA.opts.yLabel = "detector signal"; chA.draw([{ pts, color: "#ffd166", label: "signal" }], { yMin: 0, vlines: GC.map(G => ({ x: tR(G.bp, P.Tcol), color: "rgba(255,255,255,.2)" })) });
@@ -194,7 +204,7 @@ function charts() {
     const tr = GC.map(G => tR(G.bp, P.Tcol)), rs = Math.min(...tr.slice(1).map((v, i) => (v - tr[i]) / (2 * (gcSig(v) + gcSig(tr[i])))));
     label(0, "first peak"); label(1, "last peak"); label(2, "worst resolution"); label(3, "–"); read.set("a", tr[0].toFixed(2) + " min"); read.set("b", tr[4].toFixed(2) + " min"); read.set("c", rs.toFixed(2) + (rs < 1 ? " (peaks overlap)" : " (separate)")); read.set("d", "–");
   }
-  ui.hud({ paper: "Rf = distance moved by the spot ÷ distance moved by the solvent", tlc: "A more polar eluent moves everything further", gc: "Retention time identifies; peak area measures" }[P.view]);
+  ui.hud({ paper: "", tlc: "A more polar eluent moves everything further", gc: "Retention time identifies; peak area measures" }[P.view]);
 }
 let frame = 0;
 ui.run(dt => { if (!(dt > 0)) return; if (P.view === "paper" && run) { t += dt * speed; if (F() > PAPER - 1.5) run = false; } if (P.view === "tlc") tlcT += dt; }, () => { draw(); if (frame++ % 6 === 0) charts(); });

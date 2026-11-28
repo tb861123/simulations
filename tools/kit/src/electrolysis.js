@@ -35,7 +35,7 @@ const CELLS = {
     cat: { ion: "Na⁺", prod: "sodium", z: 1, M: 23, kind: "float", col: "#e6e8ee", eq: "Na⁺ + e⁻ → Na", see: "silvery molten sodium floats to the top" },
     an: { ion: "Cl⁻", prod: "chlorine", z: 2, M: 71, kind: "gas", col: "rgba(170,220,90,.7)", eq: "2Cl⁻ → Cl₂ + 2e⁻", see: "pale green chlorine gas" },
     why: "With no water present, sodium itself is formed. This is how sodium is manufactured (the Downs cell)." },
-  brine: { name: "Concentrated sodium chloride solution (brine)", formula: "NaCl(aq)", liquid: [205, 225, 240],
+  brine: { name: "Brine (concentrated NaCl solution)", formula: "NaCl(aq)", liquid: [205, 225, 240],
     ions: [["Na⁺", 1, "#d9d2f0", 16], ["Cl⁻", -1, "#9bd67a", 16], ["H⁺", 1, "#ff9d8a", 8], ["OH⁻", -1, "#8ac6ff", 8]],
     cat: { ion: "H⁺", prod: "hydrogen", z: 2, M: 2, kind: "gas", col: "rgba(235,240,255,.8)", eq: "2H⁺ + 2e⁻ → H₂", see: "colourless gas that burns with a squeaky pop" },
     an: { ion: "Cl⁻", prod: "chlorine", z: 2, M: 71, kind: "gas", col: "rgba(170,220,90,.7)", eq: "2Cl⁻ → Cl₂ + 2e⁻", see: "pale green gas that bleaches damp litmus paper", dissolves: 14 },
@@ -111,7 +111,7 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 2, q: "Explain why solid lead(II) bromide does not conduct electricity but molten lead(II) bromide does.", ans: "<ul><li>In the solid the ions are held in fixed positions in the lattice and cannot move</li><li>When molten the ions are free to move and carry the charge</li></ul>" },
-      { lvl: "std", marks: 3, q: () => `Name the product at each electrode when ${cell.name.toLowerCase()} is electrolysed${copper ? " using copper electrodes" : cell.molten ? "" : " using graphite electrodes"}, and write the half-equation for the cathode.`, ans: () => `<ul><li>Cathode: ${cell.cat.prod}</li><li>Anode: ${anodeProd().prod}</li><li>${cell.cat.eq}</li></ul>` },
+      { lvl: "std", marks: 3, q: () => `Name the product at each electrode when ${cell.name[0].toLowerCase() + cell.name.slice(1)} is electrolysed${copper ? " using copper electrodes" : cell.molten ? "" : " using graphite electrodes"}, and write the half-equation for the cathode.`, ans: () => `<ul><li>Cathode: ${cell.cat.prod}</li><li>Anode: ${anodeProd().prod}</li><li>${cell.cat.eq}</li></ul>` },
       { lvl: "std", marks: 3, q: "Explain why hydrogen, not sodium, is produced at the cathode when sodium chloride solution is electrolysed.", ans: "<ul><li>The solution contains H⁺ ions from the water as well as Na⁺ ions</li><li>Sodium is more reactive than hydrogen</li><li>so hydrogen ions are discharged (gain electrons) in preference to sodium ions</li></ul>" },
       { lvl: "std", marks: 3, q: "Describe what you would see when copper(II) sulfate solution is electrolysed using graphite electrodes.", ans: "<ul><li>A pink-brown solid (copper) forms on the cathode</li><li>Bubbles of colourless gas (oxygen) at the anode</li><li>The blue colour of the solution fades</li></ul>" },
       { lvl: "std", marks: 4, q: () => `A current of ${I.toFixed(1)} A is passed through copper(II) sulfate solution for 20 minutes. Calculate the mass of copper deposited. (1 faraday = 96 500 C; Aᵣ of Cu = 63.5)`, ans: () => { const q = I * 1200, n = q / FARADAY; return `<ul><li>charge = ${I.toFixed(1)} × 20 × 60 = ${q.toFixed(0)} C</li><li>moles of electrons = ${q.toFixed(0)} ÷ 96 500 = ${n.toFixed(4)}</li><li>Cu²⁺ + 2e⁻ → Cu, so moles of copper = ${(n / 2).toFixed(4)}</li><li>mass = ${(n / 2).toFixed(4)} × 63.5 = ${(n / 2 * 63.5).toFixed(2)} g</li></ul>`; } },

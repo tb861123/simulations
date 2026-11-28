@@ -163,17 +163,17 @@ function drawG1(c, w, h) {
       if (P.metal === "Cs" && run.t < 0.4) { c.fillStyle = "rgba(255,240,200,0.7)"; c.beginPath(); c.arc(px, py, 80 * run.t / 0.4 + 10, 0, 6.3); c.fill(); TX(c, "BANG", px, py - 60, "#fff", "center", "700 20px"); } }
     c.strokeStyle = "rgba(255,255,255,0.7)"; for (const b of bubbles) { c.beginPath(); c.arc(b.x, b.y, 2.5, 0, 6.3); c.stroke(); }
   } else TX(c, "Press ▶ Drop it in", bx, by - bh / 2, "#7d8aa5", "center", "13px");
-  const x = w * 0.55; let y = 60; const L = (s, col = "#aab6cc", f = "13px") => { TX(c, s, x, y, col, "left", f); y += 22; };
+  const x = w * 0.55; let y = Math.max(60, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 24); const L = (s, col = "#aab6cc", f = "13px") => { TX(c, s, x, y, col, "left", f); y += 22; };   // text starts below the investigation question, if one is showing
   L(`${P.m} mg of ${M.name} in ${P.Vw} cm³ of water at ${P.Tw} °C`, "#eef2f8", "600 14px");
   L(`2${P.metal} + 2H₂O → 2${P.metal}OH + H₂`, "#ffd166", "600 13px");
   L(M.rho < 1 ? `floats (density ${M.rho} g/cm³ < 1)` : `sinks (density ${M.rho} g/cm³ > 1)`);
   L(P.metal === "Li" ? "fizzes steadily; does not melt" : P.metal === "Na" ? "melts into a ball, whizzes about, fizzes" : P.metal === "K" ? "melts, fizzes violently, lilac flame" : P.metal === "Rb" ? "reacts very violently" : "explodes");
-  drawAtom(c, w * 0.82, h * 0.65, M.Z, `${M.name}: outer electron shown`, "#ffd166");
+  drawAtom(c, w * 0.82, Math.max(h * 0.65, y + 80), M.Z, `${M.name}: outer electron shown`, "#ffd166");
 }
 function makeParts() { parts = []; for (let j = 0; j < 4; j++) for (let i = 0; i < 18; i++) parts.push({ j, i, x: Math.random(), y: Math.random(), vx: Math.random() - 0.5, vy: Math.random() - 0.5 }); }
 const stateOf = (X, T) => T < G7[X].mp ? "solid" : T < G7[X].bp ? "liquid" : "gas";
 function drawG7s(c, w, h) {
-  const keys = ["F", "Cl", "Br", "I", "At"], jw = Math.min(150, (w - 80) / 5 - 20), jh = h * 0.55, y1 = h * 0.72;
+  const keys = ["F", "Cl", "Br", "I", "At"], jw = Math.min(150, (w - 80) / 5 - 20), y1 = h * 0.72, jh = y1 - Math.max(h * 0.17, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 6);   // jars start below the investigation question, if one is showing
   keys.forEach((X, k) => {
     const x0 = 40 + k * (jw + 20), st = stateOf(X, P.Tj), G = G7[X]; c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.strokeRect(x0, y1 - jh, jw, jh);
     if (st === "gas") { c.fillStyle = G.gas; c.globalAlpha = 0.25; c.fillRect(x0, y1 - jh, jw, jh); c.globalAlpha = 1; }
@@ -184,10 +184,13 @@ function drawG7s(c, w, h) {
     for (const p of ms) { const mx = x0 + 6 + p.x * (jw - 12), my = y1 - jh + 6 + p.y * (jh - 12); c.beginPath(); c.arc(mx - 3, my, 3, 0, 6.3); c.arc(mx + 3, my, 3, 0, 6.3); c.fill(); }
     TX(c, G.name.split(" ")[0], x0 + jw / 2, y1 + 18, "#eef2f8", "center", "600 12px"); TX(c, `${st}${G.est ? " (est.)" : ""}`, x0 + jw / 2, y1 + 34, "#ffd166", "center", "12px"); TX(c, `m.p. ${G.mp} °C · b.p. ${G.bp} °C`, x0 + jw / 2, y1 + 50, "#7d8aa5", "center", "10.5px");
   });
-  TX(c, `Temperature ${P.Tj} °C`, 40, 30, "#eef2f8", "left", "600 14px");
+  TX(c, `Temperature ${P.Tj} °C`, 40, h - 14, "#eef2f8", "left", "600 14px");
+  TX(c, "Melting and boiling points rise down Group 7: bigger molecules, stronger forces between them", 200, h - 14, "#aab6cc", "left", "12px");
 }
 function drawG7d(c, w, h) {
-  const X = ["Cl", "Br", "I"], Y = ["Cl", "Br", "I"], cw = Math.min(120, (w - 200) / 3), ch = Math.min(130, (h - 120) / 3), x0 = 170, y0 = 120;
+  // start below the investigation question (if one is pinned over the stage) and leave room for the key at the bottom
+  const bh = parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0, y0 = Math.max(60, bh + 34);
+  const X = ["Cl", "Br", "I"], Y = ["Cl", "Br", "I"], cw = Math.min(120, (w - 200) / 3), ch = Math.max(60, Math.min(130, (h - y0 - 56 - 28) / 3)), x0 = 170;
   Y.forEach((Yk, j) => TX(c, `K${Yk}`, x0 + j * (cw + 20) + cw / 2, y0 - 10, "#eef2f8", "center", "600 13px"));
   X.forEach((Xk, i) => { TX(c, `${G7[Xk].name.split(" ")[0]} water`, x0 - 20, y0 + i * (ch + 14) + ch / 2, "#eef2f8", "right", "600 13px");
     Y.forEach((Yk, j) => {
@@ -200,7 +203,8 @@ function drawG7d(c, w, h) {
       c.strokeStyle = "#c9d3e6"; c.lineWidth = 1.5; c.strokeRect(tx + cw / 2 - tw / 2, ty + 4, tw, ch * 0.86);
       TX(c, Xk === Yk ? "–" : f > 0.5 ? "reacts" : "no reaction", tx + cw / 2 + tw / 2 + 6, ty + ch * 0.6, Xk === Yk ? "#7d8aa5" : f > 0.5 ? "#7fe3a0" : "#ff8a70", "left", "11.5px");
     }); });
-  TX(c, P.hex ? "With hexane: the halogen moves into the top (hexane) layer: Br₂ orange-red, I₂ purple" : "Colours in water: Cl₂ pale green, Br₂ orange, I₂ brown", 20, h - 16, "#aab6cc", "left", "12px");
+  TX(c, "A more reactive halogen displaces a less reactive one: Cl₂ > Br₂ > I₂", 20, h - 34, "#eef2f8", "left", "600 12.5px");
+  TX(c, P.hex ? "With hexane: the halogen moves into the top (hexane) layer: Br₂ orange-red, I₂ purple" : "Colours in water: Cl₂ pale green, Br₂ orange, I₂ brown", 20, h - 14, "#aab6cc", "left", "12px");
 }
 function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ g1: drawG1, g7s: drawG7s, g7d: drawG7d })[P.view](c, w, h); }
 
@@ -222,14 +226,14 @@ function charts() {
     chA.opts.title = "Melting and boiling points"; chA.opts.xLabel = ""; chA.opts.yLabel = "°C"; chA.opts.xFmt = whole(v => keys7[Math.round(v)] || "");
     chA.draw([{ pts: keys7.map((k, i) => [i - 0.15, G7[k].mp]), type: "bars", w: 0.28, color: "#6fb1ff", label: "melting point" }, { pts: keys7.map((k, i) => [i + 0.15, G7[k].bp]), type: "bars", w: 0.28, color: "#ff8a70", label: "boiling point" }], { xMin: -0.6, xMax: 4.6, hlines: [{ y: P.Tj, color: "#ffd166", label: "now" }] });
     ["F", "Cl", "Br", "I"].forEach((X, i) => read.set("abcd"[i], stateOf(X, P.Tj)));
-    ui.hud("Melting and boiling points rise down Group 7: bigger molecules, stronger forces between them");
+    ui.hud("");   // the rule is written under the jars
   } else {
     const pairs = [["Cl", "Br"], ["Cl", "I"], ["Br", "I"], ["I", "Cl"]];
     chA.opts.title = "Halogen that reacted (%)"; chA.opts.xLabel = ""; chA.opts.yLabel = "%"; chA.opts.xFmt = whole(v => ["Cl₂+Br⁻", "Cl₂+I⁻", "Br₂+I⁻", "Br₂+Cl⁻", "I₂+Cl⁻", "I₂+Br⁻"][Math.round(v)] || "");
     const all = [["Cl", "Br"], ["Cl", "I"], ["Br", "I"], ["Br", "Cl"], ["I", "Cl"], ["I", "Br"]];
     chA.draw([{ pts: all.map((p, i) => [i, displace(p[0], p[1]) * 100]), type: "bars", w: 0.6, color: "#7fe3a0" }], { xMin: -0.6, xMax: 5.6, yMin: 0, yMax: 105 });
     pairs.forEach((p, i) => read.set("abcd"[i], displace(p[0], p[1]) > 0.5 ? "reacts" : "no reaction"));
-    ui.hud("A more reactive halogen displaces a less reactive one: Cl₂ > Br₂ > I₂");
+    ui.hud("");   // the rule is written under the grid, where it cannot cover the tubes
   }
 }
 

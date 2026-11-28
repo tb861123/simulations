@@ -155,7 +155,7 @@ Biology sims follow Edexcel International GCSE Biology (4BI1) at Standard level 
 
 | Folder | What it is | How to run |
 |---|---|---|
-| [`biology/natural_selection/`](biology/natural_selection/) | Natural Selection ★: moths on changing bark with real camouflage, mutation, extinction and a "be the bird" mode | Open `natural-selection.html` |
+| [`biology/natural_selection/`](biology/natural_selection/) | Natural Selection ★: moths on changing bark with real camouflage, mutation, extinction and a "be the bird" mode. Standard / Advanced switch with Revise tab; A level stabilising selection and drift in a small population | Open `natural-selection.html` |
 | [`biology/murmuration/`](biology/murmuration/) | Murmuration ★: a 3-D flock of starlings from three local rules, with a hunting falcon | Open `murmuration.html` |
 | [`biology/turing_patterns/`](biology/turing_patterns/) | Turing Patterns ★: spots, stripes and mazes from a reaction–diffusion model; paint, heal, and map the patterns | Open `turing-patterns.html` |
 | [`biology/slime_mould_networks/`](biology/slime_mould_networks/) | Slime Mould Networks: Physarum agents (Jones 2010) on the graphics card sense, turn, move and deposit trail; food smell and shrinkage pull the mesh back into tubes joining the food. Towns around Tokyo (Tero 2010), England's cities, Steiner junctions, a maze; network length against the minimum spanning tree | Open `slime-mould-networks.html` |

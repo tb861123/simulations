@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -799,6 +799,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -1106,8 +1112,10 @@ function drawMech(c, m, x0, y0, W, H) {
     c.strokeStyle = "#ff9f43"; c.fillStyle = "#ff9f43"; c.lineWidth = 2; c.beginPath(); c.moveTo(X(p[0]), Y(p[1])); c.quadraticCurveTo(X(cxp), Y(cyp), X(q[0]), Y(q[1])); c.stroke(); arrowHead(c, X(q[0]), Y(q[1]), Math.atan2(q[1] - cyp, q[0] - cxp), 9); c.lineWidth = 1; }
   WRAP(c, st.cap, x0, y0 + H + 6, W, 15, "#cfd8ea", "12px");
 }
-function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
+// the picture is shrunk into the space below a pinned investigation question, if one is showing (clicks are mapped back with ui.unshrink)
+function draw() { const c = cv.ctx; c.fillStyle = "#0b1020"; c.fillRect(0, 0, cv.w, cv.h); ui.belowQuestion(c, cv.w, cv.h, drawScene); }
+function drawScene() {
+  const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv";
   const mapH = h * 0.52, colW = (w - 40) / 8, rowH = (mapH - 30) / 3.3, pos = k => { const C = C_[CI(k)]; return { x: 20 + colW * (C[3] + 0.5), y: 24 + rowH * C[4] }; };
   // roads
   roads = []; const onRoute = e => route && route.includes(e);
@@ -1130,7 +1138,8 @@ function draw() {
   if (route === null && from === null && sel === null && !edge) TX(c, "Nothing selected", x, y, "#8fa0bf", "left", "12px");
   ui.hud("");
 }
-K.pointer(cv.el, { down: ({ x, y }) => { for (const n of nodes) if (Math.abs(x - n.x) < n.w / 2 && Math.abs(y - n.y) < 16) { pick(n.k); return; } let best = null, bd = 400; for (const r of roads) { const d = (r.x - x) ** 2 + (r.y - y) ** 2; if (d < bd) { bd = d; best = r; } } if (best) { if (route && route.includes(best.e)) edge = best.e; else { edge = best.e; route = [best.e]; } stage = 0; sel = best.e[1]; } } });
+K.pointer(cv.el, { down: (p0) => { const { x, y } = ui.unshrink(p0.x, p0.y);   // the map may be shrunk below the investigation question
+  for (const n of nodes) if (Math.abs(x - n.x) < n.w / 2 && Math.abs(y - n.y) < 16) { pick(n.k); return; } let best = null, bd = 400; for (const r of roads) { const d = (r.x - x) ** 2 + (r.y - y) ** 2; if (d < bd) { bd = d; best = r; } } if (best) { if (route && route.includes(best.e)) edge = best.e; else { edge = best.e; route = [best.e]; } stage = 0; sel = best.e[1]; } } });
 
 // ---------------- Lab experiments (charts) ----------------
 function charts() {

@@ -237,8 +237,10 @@ function drawMech(c, m, x0, y0, W, H) {
     c.strokeStyle = "#ff9f43"; c.fillStyle = "#ff9f43"; c.lineWidth = 2; c.beginPath(); c.moveTo(X(p[0]), Y(p[1])); c.quadraticCurveTo(X(cxp), Y(cyp), X(q[0]), Y(q[1])); c.stroke(); arrowHead(c, X(q[0]), Y(q[1]), Math.atan2(q[1] - cyp, q[0] - cxp), 9); c.lineWidth = 1; }
   WRAP(c, st.cap, x0, y0 + H + 6, W, 15, "#cfd8ea", "12px");
 }
-function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
+// the picture is shrunk into the space below a pinned investigation question, if one is showing (clicks are mapped back with ui.unshrink)
+function draw() { const c = cv.ctx; c.fillStyle = "#0b1020"; c.fillRect(0, 0, cv.w, cv.h); ui.belowQuestion(c, cv.w, cv.h, drawScene); }
+function drawScene() {
+  const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv";
   const mapH = h * 0.52, colW = (w - 40) / 8, rowH = (mapH - 30) / 3.3, pos = k => { const C = C_[CI(k)]; return { x: 20 + colW * (C[3] + 0.5), y: 24 + rowH * C[4] }; };
   // roads
   roads = []; const onRoute = e => route && route.includes(e);
@@ -261,7 +263,8 @@ function draw() {
   if (route === null && from === null && sel === null && !edge) TX(c, "Nothing selected", x, y, "#8fa0bf", "left", "12px");
   ui.hud("");
 }
-K.pointer(cv.el, { down: ({ x, y }) => { for (const n of nodes) if (Math.abs(x - n.x) < n.w / 2 && Math.abs(y - n.y) < 16) { pick(n.k); return; } let best = null, bd = 400; for (const r of roads) { const d = (r.x - x) ** 2 + (r.y - y) ** 2; if (d < bd) { bd = d; best = r; } } if (best) { if (route && route.includes(best.e)) edge = best.e; else { edge = best.e; route = [best.e]; } stage = 0; sel = best.e[1]; } } });
+K.pointer(cv.el, { down: (p0) => { const { x, y } = ui.unshrink(p0.x, p0.y);   // the map may be shrunk below the investigation question
+  for (const n of nodes) if (Math.abs(x - n.x) < n.w / 2 && Math.abs(y - n.y) < 16) { pick(n.k); return; } let best = null, bd = 400; for (const r of roads) { const d = (r.x - x) ** 2 + (r.y - y) ** 2; if (d < bd) { bd = d; best = r; } } if (best) { if (route && route.includes(best.e)) edge = best.e; else { edge = best.e; route = [best.e]; } stage = 0; sel = best.e[1]; } } });
 
 // ---------------- Lab experiments (charts) ----------------
 function charts() {

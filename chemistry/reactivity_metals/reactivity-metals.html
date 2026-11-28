@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -799,6 +799,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -935,7 +941,7 @@ const ui = K.app({
     { title: "Reactivity and rate", question: "How fast do different metals give hydrogen with 1 mol/dm³ hydrochloric acid?", how: "0.1 g ribbon of each metal: 1 Mg, 2 Al, 3 Zn, 4 Fe, 5 Cu. Gas collected in the first 30 seconds (±3 cm³ reading).", xLabel: "metal (1 Mg, 2 Al, 3 Zn, 4 Fe, 5 Cu)", yLabel: "hydrogen in 30 s (cm³)", xs: [1, 2, 3, 4, 5], reps: 4, yMin: 0, run: (x, r) => Math.max(0, gasVolume({ metal: ["Mg", "Al", "Zn", "Fe", "Cu"][x - 1], reagent: "acid", mass: 0.1, conc: 1, form: "ribbon" }, 30) + 3 * r.gauss()), note: "The order of rates follows the reactivity series, except aluminium, which has not started yet: its oxide layer must be removed first. Copper gives none: it is below hydrogen." },
     { title: "Mass of magnesium and volume of hydrogen", question: "How much hydrogen does each mass of magnesium give, with acid in excess?", how: "0.02 to 0.12 g of magnesium ribbon (balance ±0.002 g), reaction allowed to finish. Theory: volume = mass ÷ 24.3 × 24 000 cm³.", xLabel: "mass of magnesium (g)", yLabel: "hydrogen (cm³)", xs: [0.02, 0.04, 0.06, 0.08, 0.1, 0.12], reps: 4, yMin: 0, fit: true, theory: m => m / 24.3 * 24000, theoryLabel: "from the equation", run: (x, r) => gasVolume({ metal: "Mg", reagent: "acid", mass: x + 0.002 * r.gauss(), conc: 1, form: "ribbon" }, 3000) + 1.5 * r.gauss(), note: "A straight line through the origin: the volume of gas is proportional to the moles of metal (Mg : H₂ = 1 : 1)." },
     { title: "Acid concentration and rate", question: "How does the starting rate of magnesium with acid depend on the acid's concentration?", how: "0.1 g magnesium ribbon; acid 0.25 to 2 mol/dm³; gas in the first 20 s (±2 cm³).", xLabel: "acid concentration (mol/dm³)", yLabel: "hydrogen in 20 s (cm³)", xs: [0.25, 0.5, 0.75, 1, 1.5, 2], reps: 4, yMin: 0, run: (x, r) => Math.max(0, gasVolume({ metal: "Mg", reagent: "acid", mass: 0.1, conc: x, form: "ribbon" }, 20) + 2 * r.gauss()), note: "More concentrated acid, more frequent collisions, faster reaction. (Collision theory has its own simulation.)" },
-    { title: "Displacement and distance apart in the series", question: "How does the temperature rise in a displacement reaction depend on how far apart the metals are?", how: "Excess metal powder in 25 cm³ of 0.5 mol/dm³ salt solution; every pair that reacts; thermometer ±0.5 °C. x = difference in electrode potential (A level measure of distance apart in the series). Theory: ΔT ∝ difference.", xLabel: "difference in electrode potential (V)", yLabel: "temperature rise (°C)", xs: [0.32, 0.78, 1.1, 1.24, 1.56, 1.93, 2.71], reps: 3, yMin: 0, fit: true, theory: d => 0.8 * 0.025 * 0.5 * 2 * 96485 * d / (25 * 4.18), theoryLabel: "∝ difference", run: (x, r) => { const pairs = { 0.32: ["Zn", "Fe"], 0.78: ["Fe", "Cu"], 1.1: ["Zn", "Cu"], 1.24: ["Fe", "Ag"], 1.56: ["Zn", "Ag"], 1.93: ["Mg", "Fe"], 2.71: ["Mg", "Cu"] }[x]; return dispRise(pairs[0], pairs[1]) * (pairs[1] === "Ag" ? 1 : 1) + 0.5 * r.gauss(); }, note: "The further apart in the series, the more energy released. (Silver pairs sit a little below the line here: Ag⁺ carries one charge, so each mole gives half the electrons.)" }
+    { title: "Displacement and distance apart in the series", question: "How does the temperature rise in a displacement reaction depend on how far apart the metals are?", how: "Excess metal powder in 25 cm³ of salt solution: 0.5 mol/dm³ for the 2+ ions (Fe²⁺, Cu²⁺) and 1.0 mol/dm³ for silver nitrate, so that every solution can take the same number of electrons; every pair that reacts; thermometer ±0.5 °C. x = difference in electrode potential (A level measure of distance apart in the series). Theory: ΔT ∝ difference.", xLabel: "difference in electrode potential (V)", yLabel: "temperature rise (°C)", xs: [0.32, 0.78, 1.1, 1.24, 1.56, 1.93, 2.71], reps: 3, yMin: 0, fit: true, theory: d => 0.8 * 0.025 * 0.5 * 2 * 96485 * d / (25 * 4.18), theoryLabel: "∝ difference", run: (x, r) => { const pairs = { 0.32: ["Zn", "Fe"], 0.78: ["Fe", "Cu"], 1.1: ["Zn", "Cu"], 1.24: ["Fe", "Ag"], 1.56: ["Zn", "Ag"], 1.93: ["Mg", "Fe"], 2.71: ["Mg", "Cu"] }[x]; return dispRise(pairs[0], pairs[1], pairs[1] === "Ag" ? 1 : 0.5) + 0.5 * r.gauss(); }, note: "The further apart in the series, the more energy released: a straight line through the origin. The silver nitrate is twice as concentrated because Ag⁺ carries one charge, so each mole of it takes only one electron; at 0.5 mol/dm³ the silver pairs would give only half the rise, well below the line." }
   ],
   revise: {
     ideas: [
@@ -1002,6 +1008,7 @@ function set(o) {
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
+const bannerY = (y) => Math.max(y, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 22);   // start text below the investigation question, if one is showing
 const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function seriesStrip(c, w, hi) {   // the reactivity series across the top, coloured by extraction method
   const n = ORDER.length + 2, bw = (w - 300) / n, col = { electrolysis: "#6fb1ff", carbon: "#ff8a70", native: "#ffd166" }; let x = 20;
@@ -1029,7 +1036,7 @@ function drawDisp(c, w, h) {
   c.fillStyle = `rgba(${mix.join(",")},0.45)`; c.fillRect(bx - 60, by - 140, 120, 140); c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.strokeRect(bx - 60, by - 160, 120, 160);
   c.fillStyle = MET[P.dm].col; for (let k = 0; k < 30; k++) c.fillRect(bx - 50 + (k * 37) % 100, by - 8 - (k % 3) * 3, 3, 3); if (go) { c.fillStyle = MET[P.di].col; for (let k = 0; k < 40 * f; k++) c.fillRect(bx - 50 + (k * 53) % 100, by - 14 - (k % 4) * 3, 4, 4); }
   c.fillStyle = "#c9d3e6"; c.fillRect(bx + 30, by - 200, 6, 190); T(c, (20 + dt0 * f).toFixed(1) + " °C", bx + 42, by - 180, "#ff8a70", "left", "600 14px");
-  const x = w * 0.5; let y = 120; const L = (s, col = "#eef2f8", fnt = "13px") => { T(c, s, x, y, col, "left", fnt); y += 24; };
+  const x = w * 0.5; let y = bannerY(120); const L = (s, col = "#eef2f8", fnt = "13px") => { T(c, s, x, y, col, "left", fnt); y += 24; };
   L(`${MET[P.dm].name} + ${SALT[P.di]}`, "#eef2f8", "600 15px");
   if (P.dm === P.di) L("Same metal: nothing to swap.", "#aab6cc");
   else if (!go) { L("No reaction.", "#ff8a70", "600 14px"); L(`${MET[P.dm].name} is less reactive than ${MET[P.di].name}, so it cannot displace it.`, "#aab6cc"); }
@@ -1046,14 +1053,14 @@ function drawExt(c, w, h) {
     const gr = c.createLinearGradient(0, top, 0, bot); gr.addColorStop(0, "#5a3a2a"); gr.addColorStop(1, "#ff8a3d"); c.fillStyle = gr; c.beginPath(); c.moveTo(fx - 40, top + 10); c.lineTo(fx + 40, top + 10); c.lineTo(fx + 75, bot - 60); c.lineTo(fx + 58, bot - 10); c.lineTo(fx - 58, bot - 10); c.lineTo(fx - 75, bot - 60); c.fill();
     c.fillStyle = "#ffd166"; c.fillRect(fx - 58, bot - 24, 116, 12); T(c, "molten iron", fx + 70, bot - 14, "#ffd166", "left", "11px"); c.fillStyle = "#c9a96a"; c.fillRect(fx - 58, bot - 36, 116, 10); T(c, "slag", fx + 70, bot - 28, "#c9a96a", "left", "11px");
     T(c, "iron ore, coke, limestone in ↓", fx, top - 6, "#eef2f8", "center", "11.5px"); T(c, "hot air →", fx - 95, bot - 50, "#6fb1ff", "right", "11.5px");
-    const x = w * 0.5; let y = y0 + 20; const L = (s, col = "#eef2f8", f = "13px") => { T(c, s, x, y, col, "left", f); y += 24; };
+    const x = w * 0.5; let y = bannerY(y0 + 20); const L = (s, col = "#eef2f8", f = "13px") => { T(c, s, x, y, col, "left", f); y += 24; };
     L(`${M.name}: below carbon, so reduced by carbon`, "#ff8a70", "600 14px"); if (P.ext === "Fe") { L("1. coke burns: C + O₂ → CO₂ (very hot)"); L("2. CO₂ + C → 2CO"); L("3. iron oxide is reduced: Fe₂O₃ + 3CO → 2Fe + 3CO₂", "#ffd166"); L("4. limestone removes sand as slag:"); L("   CaCO₃ → CaO + CO₂;  CaO + SiO₂ → CaSiO₃"); if (ui.level === "adv") L("iron +3 → 0 (reduced); carbon +2 → +4 (oxidised)", "#6fb1ff", "12px"); }
     else L(`${M.name} oxide + carbon → ${M.name} + carbon dioxide (heated in a furnace)`);
   } else if (M.ext === "electrolysis") {
     const cx = w * 0.27, cy = h * 0.6; c.fillStyle = "#3a4560"; c.fillRect(cx - 120, cy - 60, 240, 120); c.fillStyle = "#ff8a3d"; c.globalAlpha = 0.6; c.fillRect(cx - 110, cy - 40, 220, 90); c.globalAlpha = 1;
     c.fillStyle = "#222"; for (const dx of [-60, 0, 60]) c.fillRect(cx + dx - 10, cy - 110, 20, 90); T(c, "carbon anodes (+)", cx, cy - 118, "#eef2f8", "center", "11.5px"); T(c, "carbon lining: cathode (−)", cx, cy + 78, "#eef2f8", "center", "11.5px");
     c.fillStyle = "#cfd6de"; c.fillRect(cx - 110, cy + 32, 220, 18); T(c, `molten ${M.name}`, cx, cy + 46, "#0b1020", "center", "600 11px");
-    const x = w * 0.55; let y = y0 + 20; const L = (s, col = "#eef2f8", f = "13px") => { T(c, s, x, y, col, "left", f); y += 24; };
+    const x = w * 0.55; let y = bannerY(y0 + 20); const L = (s, col = "#eef2f8", f = "13px") => { T(c, s, x, y, col, "left", f); y += 24; };
     L(`${M.name}: above carbon, so extracted by electrolysis`, "#6fb1ff", "600 14px");
     if (P.ext === "Al") { L("aluminium oxide is dissolved in molten cryolite (lowers the melting point)"); L("cathode: Al³⁺ + 3e⁻ → Al", "#ffd166"); L("anode: 2O²⁻ → O₂ + 4e⁻ (the oxygen burns the carbon anodes away)"); L("needs a huge amount of electricity: recycling aluminium saves about 95% of the energy", "#aab6cc", "12px"); }
     else L(`electrolysis of molten ${M.name} chloride: ${P.ext}${({ 1: "⁺", 2: "²⁺", 3: "³⁺" })[M.z]} + ${M.z}e⁻ → ${P.ext} at the cathode`);
@@ -1061,7 +1068,7 @@ function drawExt(c, w, h) {
     const x = w * 0.3; T(c, `${M.name}: very unreactive, so it is found as the metal itself`, x, y0 + 40, "#ffd166", "left", "600 14px"); T(c, "panned or mined as nuggets, then purified; used since ancient times", x, y0 + 66, "#aab6cc"); c.fillStyle = M.col; for (let k = 0; k < 9; k++) { c.beginPath(); c.arc(x + 40 + k * 40, y0 + 140 + 10 * Math.sin(k), 8 + 4 * Math.sin(k * 3), 0, 6.3); c.fill(); }
   }
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ acid: drawAcid, disp: drawDisp, ext: drawExt })[P.mode](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ acid: drawAcid, disp: drawDisp, ext: drawExt })[P.mode](c, w, h); if (P.mode === "ext") T(c, "The least reactive metals were discovered first: the most reactive needed electricity (from 1800)", 20, h - 10, "#aab6cc", "left", "12px"); }
 
 // ---------------- The loop ----------------
 let frame = 0;
@@ -1089,7 +1096,7 @@ ui.run(dt => {
     chA.opts.xLabel = ""; chA.opts.yLabel = "year (negative = BC)"; chA.opts.xFmt = whole(v => ORDER[Math.round(v)] || ""); chA.draw([{ pts: ORDER.map((k, i) => [i, MET[k].year]), type: "dots", r: 6, color: "#ffd166", label: "first isolated" }], { xMin: -0.6, xMax: ORDER.length - 0.4 });
     chB.opts.xLabel = ""; chB.opts.yLabel = "% of the crust"; chB.opts.xFmt = whole(v => ORDER[Math.round(v)] || ""); chB.draw([{ pts: ORDER.map((k, i) => [i, MET[k].crust]), type: "bars", w: 0.6, color: "#7fe3a0", label: "abundance (approximate)" }], { xMin: -0.6, xMax: ORDER.length - 0.4, yMin: 0 });
     const M = MET[P.ext]; read.set("a", M.name); read.set("b", { electrolysis: "electrolysis", carbon: "reduction with carbon", native: "found as the metal" }[M.ext]); read.set("c", M.year < 0 ? -M.year + " BC (about)" : M.year); read.set("d", M.crust + "%");
-    ui.hud("The least reactive metals were discovered first: the most reactive needed electricity (from 1800)");
+    ui.hud("");   // its message is written at the foot of the picture
   }
 });
 set({});
