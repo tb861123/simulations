@@ -22,7 +22,7 @@ Try this first: Watch an avoidant infant. Compare the distress it shows with its
 | Experiment | Result when tested (fixed seeds) |
 |---|---|
 | Caregiver sensitivity and secure attachment | 0.4: 28.3 ± 2.4 · 0.5: 42.5 ± 1.73 · 0.6: 61.8 ± 2.14 · 0.7: 75.3 ± 2.6 · 0.8: 85 ± 1.93 (mean ± SE, 6 runs each) |
-| How much do small samples vary? (A level) | 20: 74 ± 3.32 · 40: 76.5 ± 2.24 · 80: 72 ± 2.02 · 160: 73.2 ± 0.957 · 320: 74.3 ± 0.68 (mean ± SE, 10 runs each) (theory: population ≈ 75%) |
+| How much do small samples vary? (A level) | 20: 74 ± 3.32 · 40: 76.5 ± 2.24 · 80: 72 ± 2.02 · 160: 73.2 ± 0.957 · 320: 74.3 ± 0.68 (mean ± SE, 10 runs each) (theory: the model's own population value, 74.3%, from 20 000 infants; published 75%) |
 | The father's responsiveness | 0.2: 62.7 ± 2.33 · 0.4: 73.3 ± 1.83 · 0.55: 85 ± 1.9 · 0.7: 94 ± 1.25 · 0.9: 99.3 ± 0.408 (mean ± SE, 5 runs each) |
 | Time spent v responsiveness | 0.1: 21.7 ± 2.79 · 0.3: 26 ± 2.72 · 0.5: 31 ± 3.27 · 0.7: 27.3 ± 2.08 · 1: 33.7 ± 3.85 (mean ± SE, 5 runs each) |
 

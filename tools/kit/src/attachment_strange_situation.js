@@ -27,6 +27,8 @@
       spent most time with the baby.
    ===================================================================== */
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+// how far down the stage an investigation's question box reaches (0 when none is showing), so the picture can start below it
+let bannerH = () => 0;
 
 // ---------------- 1. The first year: what the infant learns ----------------
 // Each day the caregiver's mood varies around their sensitivity s (more if they are inconsistent, consistency c).
@@ -50,6 +52,8 @@ function codeInfant(I, r, stress = 1) {
 // a culture: caregivers' sensitivity varies around mu, consistency around mc
 function sample(r, n, Q) { const out = []; for (let i = 0; i < n; i++) out.push(codeInfant(firstYear(r, clamp(Q.mu + 0.17 * r.gauss()), clamp(Q.mc + 0.12 * r.gauss())), r, Q.stress)); return out; }
 const pct = (S, t) => 100 * S.filter(i => i.type === t).length / S.length;
+// the % secure in the WHOLE model population with the Great Britain settings (one big fixed sample, worked out once): the true value that small samples scatter around
+let ukPopV = null; const ukPop = () => ukPopV == null ? (ukPopV = pct(sample(K.rng(2024), 20000, CULT.uk), "B")) : ukPopV;
 // the published percentages (van IJzendoorn and Kroonenberg, 1988, rounded) and model settings that reproduce them
 const CULT = {
   all: { name: "All 32 studies", A: 21, B: 65, C: 14, mu: 0.6, mc: 0.84, stress: 1 },
@@ -120,7 +124,7 @@ const ui = K.app({
   ],
   batch: [
     { title: "Caregiver sensitivity and secure attachment", question: "How does the percentage of secure infants depend on the average sensitivity of caregivers?", how: "Each run: a sample of 100 infants (consistency 0.84), all assessed in the Strange Situation.", xLabel: "average caregiver sensitivity", yLabel: "% secure (Type B)", xs: [0.4, 0.5, 0.6, 0.7, 0.8], reps: 6, yMin: 0, yMax: 100, run: (m, r) => pct(sample(r, 100, { mu: m, mc: 0.84, stress: 1 }), "B"), note: "More sensitive care gives more secure attachment, but even at high sensitivity some infants are classed as insecure: temperament and inconsistency matter too." },
-    { title: "How much do small samples vary? (A level)", question: "If every British sample came from the same population (75% secure), how much would the % secure vary with sample size?", how: "Each run: one sample of n infants with the Great Britain settings.", xLabel: "sample size n", yLabel: "% secure", xs: [20, 40, 80, 160, 320], reps: 10, yMin: 40, yMax: 100, theory: () => 75, theoryLabel: "population ≈ 75%", run: (n, r) => pct(sample(r, n, CULT.uk), "B"), note: "Look at the SD: samples of 20 to 40 (common in the 1980s) can easily be 10 percentage points off. Differences between countries need large samples to be trusted." },
+    { title: "How much do small samples vary? (A level)", question: "If every British sample came from the same population (about 74% secure in the model; 75% published), how much would the % secure vary with sample size?", how: "Each run: one sample of n infants with the Great Britain settings.", xLabel: "sample size n", yLabel: "% secure", xs: [20, 40, 80, 160, 320], reps: 10, yMin: 40, yMax: 100, theory: () => ukPop(), theoryLabel: "model population (20 000 infants)", run: (n, r) => pct(sample(r, n, CULT.uk), "B"), note: "Look at the SD: samples of 20 to 40 (common in the 1980s) can easily be 10 percentage points off. Differences between countries need large samples to be trusted." },
     { title: "The father's responsiveness", question: "What percentage of babies have attached to more than one person by 18 months, depending on how responsive the father is?", how: "Each run: 60 babies (like Schaffer and Emerson) followed to 18 months; mother responsiveness 0.8.", xLabel: "father's responsiveness", yLabel: "% with multiple attachments at 18 months", xs: [0.2, 0.4, 0.55, 0.7, 0.9], reps: 5, yMin: 0, yMax: 100, run: (f, r) => { let k = 0; for (let i = 0; i < 60; i++) if (nAtt(growUp(r, { resp: [0.8, f, 0.45, 0.35], time: [1, 0.4, 0.3, 0.5] })) >= 2) k++; return 100 * k / 60; }, note: "A responsive father is very often a second attachment figure (or even the first)." },
     { title: "Time spent v responsiveness", question: "If the father is NOT very responsive (0.35), does spending more time with the baby help much?", how: "Each run: 60 babies to 18 months; father responsiveness 0.35, time varied.", xLabel: "father's time with the baby (1 = as much as the mother)", yLabel: "% attached to father by 18 months", xs: [0.1, 0.3, 0.5, 0.7, 1], reps: 5, yMin: 0, yMax: 100, run: (t, r) => { let k = 0; for (let i = 0; i < 60; i++) if (growUp(r, { resp: [0.8, 0.35, 0.45, 0.35], time: [1, t, 0.3, 0.5] }).att[1]) k++; return 100 * k / 60; }, note: "Only a little: in this model, as in Schaffer and Emerson's findings, sensitive responding builds attachment far more than simply being there." },
   ],
@@ -129,12 +133,20 @@ const ui = K.app({
       { lvl: "std", tag: "3.1.3", text: "Strange Situation: controlled observation, 7 episodes of 3 minutes, measuring proximity seeking, exploration and secure base behaviour, stranger anxiety, separation anxiety and response to reunion." },
       { lvl: "std", tag: "3.1.3", text: "Types: secure (B, about 60–75%), insecure-avoidant (A, about 20–25%), insecure-resistant (C, about 3–15%). Ainsworth's caregiver sensitivity hypothesis: sensitive, consistent care produces secure attachment." },
       { lvl: "std", tag: "3.1.3", text: "Schaffer and Emerson (1964): 60 Glasgow babies, observed monthly at home and mothers interviewed. Stages: asocial (0–2 months), indiscriminate (2–7 months), specific (from ~7 months: separation and stranger anxiety), multiple (87% by 18 months). Attachment follows responsiveness, not time spent." },
+      { lvl: "std", tag: "3.1.3", text: "Caregiver–infant interaction: reciprocity (turn-taking, both caregiver and infant respond to each other's signals) and interactional synchrony (mirroring each other's actions and emotions at the same time; Meltzoff and Moore, 1977; Isabella et al. found more synchrony with secure attachment)." },
+      { lvl: "std", tag: "3.1.3", text: "Animal studies: Lorenz's goslings imprinted on the first moving object they saw, within a critical period. Harlow's rhesus monkeys clung to a soft cloth 'mother' rather than a wire one that gave milk: contact comfort matters more than food." },
+      { lvl: "std", tag: "3.1.3", text: "Explanations: learning theory (cupboard love: food (UCS) paired with the caregiver; the caregiver is a secondary reinforcer) is challenged by Harlow and by Schaffer and Emerson. Bowlby's monotropic theory: attachment is innate and adaptive; one primary attachment (monotropy), social releasers, a critical period (to about 2 years) and an internal working model of relationships." },
+      { lvl: "std", tag: "3.1.3", text: "Bowlby's maternal deprivation: long separation in the critical period harms intellectual and emotional development (44 thieves: affectionless psychopathy). Romanian orphans (Rutter's ERA study): adopted before 6 months recovered well; later adoptees often showed disinhibited attachment and lower IQ. Early attachment affects later relationships through the internal working model." },
       { lvl: "adv", tag: "3.1.3", text: "Cultural variation (van IJzendoorn and Kroonenberg, 1988): meta-analysis of 32 studies in 8 countries. Secure most common everywhere; more avoidant in Germany, more resistant in Japan and Israel; variation within countries was 1.5 times the variation between them." },
       { lvl: "adv", tag: "3.1.3", text: "Evaluation: good inter-rater reliability, but it may be an imposed etic; temperament (Kagan) may explain behaviour better than caregiving; the avoidant infant's raised heart rate (Sroufe and Waters) shows hidden distress." },
     ],
     questions: [
       { lvl: "std", marks: 3, q: "Describe how an insecure-resistant infant behaves in the Strange Situation.", ans: "<ul><li>explores little, stays close to the caregiver</li><li>shows high stranger and separation anxiety</li><li>on reunion seeks comfort but also resists it (e.g. pushes away) and is hard to comfort</li></ul>" },
       { lvl: "std", marks: 4, q: "Outline the findings of Schaffer and Emerson's study of the development of attachment.", ans: "<ul><li>most babies formed their first specific attachment at around 7 months (25–32 weeks)</li><li>multiple attachments followed, with 87% having multiple attachments by 18 months</li><li>the first attachment was usually to the mother</li><li>babies attached to those who responded most sensitively, not those who spent most time with them</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain what is meant by interactional synchrony.", ans: "<ul><li>caregiver and infant reflect (mirror) each other's actions and emotions</li><li>in a coordinated way, at the same time</li></ul>" },
+      { lvl: "std", marks: 4, q: "Describe Harlow's research with rhesus monkeys and explain what it suggests about the learning theory of attachment.", ans: "<ul><li>infant monkeys were raised with two wire 'mothers', one covered in soft cloth, one giving milk</li><li>they spent most time clinging to the cloth mother, and went to her when frightened</li><li>so attachment is based on contact comfort, not food</li><li>this challenges learning theory ('cupboard love'), which says attachment forms because the caregiver is associated with food</li></ul>" },
+      { lvl: "std", marks: 4, q: "Outline Bowlby's monotropic theory of attachment.", ans: "<ul><li>attachment is innate and adaptive: it keeps the infant close to a caregiver and safe</li><li>monotropy: one special attachment (usually the mother) matters more than others</li><li>babies use social releasers (smiling, crying) to trigger care; attachment must form within a critical period (by about 2 years)</li><li>the primary attachment gives an internal working model that shapes later relationships</li></ul>" },
+      { lvl: "adv", marks: 4, q: "Rutter's ERA study followed Romanian orphans adopted into British families. Outline its findings and one implication.", ans: "<ul><li>children adopted before 6 months caught up and had normal emotional development and IQ</li><li>those adopted after 6 months were more likely to show disinhibited attachment (clinginess, attention seeking with strangers) and lower IQ</li><li>so the effects of institutionalisation can be reversed if good care comes early enough</li><li>implication: children are now adopted as early as possible and orphanages use key workers so each child has a chance to form an attachment</li></ul>" },
       { lvl: "adv", marks: 4, q: "Explain one strength and one limitation of van IJzendoorn and Kroonenberg's study of cultural variation.", ans: "<ul><li>strength: a meta-analysis of a very large combined sample (about 2000 infants) increases reliability</li><li>limitation: it compared countries, not cultures; variation within countries was bigger than between them</li><li>many samples were small, so country percentages may be unreliable</li><li>the Strange Situation was developed in the USA and may be an imposed etic</li></ul>" },
     ]
   },
@@ -179,15 +191,16 @@ function tick(dt) {
 
 // ---------------- 8. Drawing ----------------
 const cv = ui.canvas(() => { });
+bannerH = () => parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0;
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#c9d4ea", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,system-ui,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const TYPE = { A: ["insecure-avoidant (Type A)", "#ffd166"], B: ["secure (Type B)", "#7ee787"], C: ["insecure-resistant (Type C)", "#ff9aa9"] };
 function person(c, x, y, col, lab, s = 1) { c.fillStyle = col; c.beginPath(); c.arc(x, y - 46 * s, 13 * s, 0, 6.3); c.fill(); c.fillRect(x - 12 * s, y - 32 * s, 24 * s, 34 * s); TX(c, lab, x, y + 18, col, "center", "600 12px"); }
 function drawSS(c, w, h) {
-  const I = SAMPLE[who], e = X.ep, [nm, mum, str] = EP[e], rx = 20, ry = 40, rwid = w * 0.58, rh = h - 80;
+  const I = SAMPLE[who], e = X.ep, [nm, mum, str] = EP[e], bh = bannerH(), rx = 20, ry = bh ? bh + 26 : 40, rwid = w * 0.58, rh = Math.max(160, h - ry - 40);
   c.fillStyle = "#121b30"; c.fillRect(rx, ry, rwid, rh); c.strokeStyle = "#3a4a6c"; c.strokeRect(rx, ry, rwid, rh);
   c.fillStyle = "#2a3a5c"; c.fillRect(rx + rwid - 10, ry + rh * 0.35, 10, rh * 0.3); TX(c, "door", rx + rwid - 14, ry + rh * 0.33, "#8fa0bf", "right", "11px");
-  TX(c, `Episode ${e + 1} of 7: ${nm}`, rx, 26, "#fff", "left", "700 15px");
+  TX(c, `Episode ${e + 1} of 7: ${nm}`, rx, ry - 14, "#fff", "left", "700 15px");
   // toys, caregiver's chair, stranger's chair
   for (let k = 0; k < 4; k++) { c.fillStyle = ["#ffd166", "#5ad1ff", "#7ee787", "#b388ff"][k]; c.fillRect(rx + rwid * (0.55 + 0.07 * (k % 2)), ry + rh * (0.25 + 0.12 * k), 16, 16); } TX(c, "toys", rx + rwid * 0.6, ry + rh * 0.2, "#8fa0bf", "center", "11px");
   const mx = rx + rwid * 0.18, my = ry + rh * 0.55;
@@ -208,9 +221,9 @@ function drawSS(c, w, h) {
 }
 function drawDev(c, w, h) {
   // 60 babies in a 10 × 6 grid. Rings show who each baby has a specific attachment to (outer ring = first attachment).
-  const cols = 10, rows = 6, cw = (w - 40) / cols, ch = (h - 80) / rows;
-  TX(c, `Age ${age.toFixed(1)} months: ${age < 2 ? "asocial stage" : babies.some(b => nAtt(b) > 0) ? (babies.filter(b => nAtt(b) >= 2).length > 30 ? "multiple attachments" : "specific attachments forming") : "indiscriminate stage"}`, 20, 26, "#fff", "left", "700 15px");
-  babies.forEach((b, i) => { const x = 20 + cw * (i % cols + 0.5), y = 50 + ch * (Math.floor(i / cols) + 0.5); c.fillStyle = "#ffe0bd"; c.beginPath(); c.arc(x, y, 9, 0, 6.3); c.fill();
+  const bh = bannerH(), ty = bh ? bh + 18 : 26, cols = 10, rows = 6, cw = (w - 40) / cols, ch = (h - ty - 54) / rows;
+  TX(c, `Age ${age.toFixed(1)} months: ${age < 2 ? "asocial stage" : babies.some(b => nAtt(b) > 0) ? (babies.filter(b => nAtt(b) >= 2).length > 30 ? "multiple attachments" : "specific attachments forming") : "indiscriminate stage"}`, 20, ty, "#fff", "left", "700 15px");
+  babies.forEach((b, i) => { const x = 20 + cw * (i % cols + 0.5), y = ty + 24 + ch * (Math.floor(i / cols) + 0.5); c.fillStyle = "#ffe0bd"; c.beginPath(); c.arc(x, y, 9, 0, 6.3); c.fill();
     let r = 13; const order = [b.first, ...[0, 1, 2, 3].filter(j => j !== b.first)]; for (const j of order) if (j >= 0 && b.att[j]) { c.strokeStyle = CARERS[j][1]; c.lineWidth = 3; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.stroke(); r += 4; } c.lineWidth = 1;
     // a faint bar for the strongest bond still forming
     const s = Math.max(...b.A); if (!nAtt(b)) { c.fillStyle = "#2a3a5c"; c.fillRect(x - 12, y + 16, 24, 3); c.fillStyle = "#8fa0bf"; c.fillRect(x - 12, y + 16, 24 * clamp(s), 3); } });
@@ -222,16 +235,16 @@ function panels() {
   chA.opts.xFmt = v => ({ 1: "A avoidant", 2: "B secure", 3: "C resistant" })[Math.round(v)] && Math.abs(v - Math.round(v)) < 0.01 ? ({ 1: "A avoidant", 2: "B secure", 3: "C resistant" })[Math.round(v)] : "";
   if (P.mode === "ss") {
     const pA = pct(SAMPLE, "A"), pB = pct(SAMPLE, "B"), pC = pct(SAMPLE, "C"); relabel(["Secure (B)", "Avoidant (A)", "Resistant (C)"]); read.set("a", pB.toFixed(0) + "%"); read.set("b", pA.toFixed(0) + "%"); read.set("c", pC.toFixed(0) + "%");
-    const ref = P.cult !== "own" ? CULT[P.cult] : null; chA.opts.title = `Your sample of ${SAMPLE.length}` + (ref ? ` v ${ref.name} (van IJzendoorn and Kroonenberg)` : ""); chA.opts.xLabel = "attachment type"; chA.opts.yLabel = "% of infants";
-    const ser = [{ pts: [[ref ? 0.83 : 1, pA], [ref ? 1.83 : 2, pB], [ref ? 2.83 : 3, pC]], type: "bars", w: ref ? 0.32 : 0.6, color: K.cssVar("--s0"), label: "simulated sample" }]; if (ref) ser.push({ pts: [[1.17, ref.A], [2.17, ref.B], [3.17, ref.C]], type: "bars", w: 0.32, color: K.cssVar("--s1"), label: "published" });
+    const ref = P.cult !== "own" ? CULT[P.cult] : null; chA.opts.title = `Sample of ${SAMPLE.length}` + (ref ? ` v ${ref.name}` : ""); chA.opts.xLabel = "attachment type"; chA.opts.yLabel = "% of infants";
+    const ser = [{ pts: [[ref ? 0.83 : 1, pA], [ref ? 1.83 : 2, pB], [ref ? 2.83 : 3, pC]], type: "bars", w: ref ? 0.32 : 0.6, color: K.cssVar("--s0"), label: "simulated" }]; if (ref) ser.push({ pts: [[1.17, ref.A], [2.17, ref.B], [3.17, ref.C]], type: "bars", w: 0.32, color: K.cssVar("--s1"), label: "published (1988)" });
     chA.draw(ser, { yMin: 0, yMax: 100, xMin: 0.4, xMax: 3.6 });
-    chB.opts.xFmt = null; chB.opts.title = "This infant through the seven episodes"; chB.opts.xLabel = "minutes (episode boundaries every 3)"; chB.opts.yLabel = "level";
-    chB.draw([{ pts: trace.map(q => [q[0], q[1]]), color: "#ff9aa9", label: "distress shown" }, { pts: trace.map(q => [q[0], q[2]]), color: "#ff6b81", label: "heart rate (arousal)", dash: [5, 4] }, { pts: trace.map(q => [q[0], q[3]]), color: "#7ee787", label: "exploration" }], { xMin: 0, xMax: 21, yMin: 0, yMax: 1, vlines: [3, 6, 9, 12, 15, 18].map(x => ({ x, color: "#2a3a5c" })) });
+    chB.opts.xFmt = null; chB.opts.title = "One infant, 7 episodes"; chB.opts.xLabel = "minutes (episode boundaries every 3)"; chB.opts.yLabel = "level";
+    chB.draw([{ pts: trace.map(q => [q[0], q[1]]), color: "#ff9aa9", label: "distress shown" }, { pts: trace.map(q => [q[0], q[2]]), color: "#ff6b81", label: "heart rate", dash: [5, 4] }, { pts: trace.map(q => [q[0], q[3]]), color: "#7ee787", label: "exploration" }], { xMin: 0, xMax: 21, yMin: 0, yMax: 1, vlines: [3, 6, 9, 12, 15, 18].map(x => ({ x, color: "#2a3a5c" })) });
   } else {
     const n1 = babies.filter(b => nAtt(b) >= 1).length, n2 = babies.filter(b => nAtt(b) >= 2).length, mumFirst = babies.filter(b => b.first === 0).length; relabel(["With a specific attachment", "With multiple attachments", "First attachment to mother"]); read.set("a", `${n1} of 60`); read.set("b", `${n2} of 60`); read.set("c", n1 ? `${Math.round(100 * mumFirst / n1)}%` : "–");
-    chA.opts.xFmt = null; chA.opts.title = "% of babies with a specific attachment / multiple attachments"; chA.opts.xLabel = "age (months)"; chA.opts.yLabel = "% of babies";
+    chA.opts.xFmt = null; chA.opts.title = "Attachments by age"; chA.opts.xLabel = "age (months)"; chA.opts.yLabel = "% of babies";
     chA.draw([{ pts: devHist.map(q => [q[0], q[1]]), color: K.cssVar("--s0"), label: "specific" }, { pts: devHist.map(q => [q[0], q[2]]), color: K.cssVar("--s1"), label: "multiple" }, { pts: [[18, 87]], type: "dots", r: 5, color: K.cssVar("--s2"), label: "S&E 1964" }], { xMin: 0, xMax: 18, yMin: 0, yMax: 100, vlines: [{ x: 2, label: "asocial | indiscriminate" }, { x: 7, label: "specific", row: 1 }] });
-    chB.opts.xFmt = null; chB.opts.title = "Who did babies attach to? (all attachments so far)"; chB.opts.xLabel = "carer"; chB.opts.yLabel = "% of babies";
+    chB.opts.xFmt = null; chB.opts.title = "Who did babies attach to?"; chB.opts.xLabel = "carer"; chB.opts.yLabel = "% of babies";
     chB.opts.xFmt = v => Math.abs(v - Math.round(v)) < 0.01 && v >= 1 && v <= 4 ? CARERS[Math.round(v) - 1][0] : "";
     chB.draw([{ pts: CARERS.map((_, j) => [j + 1, 100 * babies.filter(b => b.att[j]).length / 60]), type: "bars", w: 0.6, color: K.cssVar("--s4") }], { yMin: 0, yMax: 100, xMin: 0.4, xMax: 4.6 });
   }
