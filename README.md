@@ -179,7 +179,7 @@ Biology sims follow Edexcel International GCSE Biology (4BI1) at Standard level 
 | Folder | What it is | How to run |
 |---|---|---|
 | [`medical/heart_circulation/`](medical/heart_circulation/) | Heart and Circulation ★: a beating heart from pressure and flow; valves, blood pressure, exercise, heart disease, ECG, pressure–volume loop | Open `heart-circulation.html` |
-| [`medical/nerve_impulse/`](medical/nerve_impulse/) | Nerve Impulse ★: Hodgkin–Huxley equations along an axon; threshold, refractory period, myelin, MS lesion, channel block | Open `nerve-impulse.html` |
+| [`medical/nerve_impulse/`](medical/nerve_impulse/) | Nerve Impulse ★: Hodgkin–Huxley equations along an axon; threshold, refractory period, myelin, MS lesion, channel block; Standard / Advanced switch and Revise tab | Open `nerve-impulse.html` |
 | [`medical/antibiotic_resistance/`](medical/antibiotic_resistance/) | Antibiotic Resistance ★: bacteria, drug levels and the immune system in one patient; stopping early, missed doses, resistance | Open `antibiotic-resistance.html` |
 | [`medical/gas_exchange/`](medical/gas_exchange/) | Lungs and Gas Exchange ★: breathing chest, an alveolus with red cells loading oxygen, altitude, exercise, lung disease, carbon monoxide, dissociation curve | Open `gas-exchange.html` |
 
@@ -204,7 +204,7 @@ Geography sims follow Edexcel GCSE Geography A (1GA0) at Standard level and Edex
 | [`climate/ice_albedo/`](climate/ice_albedo/) | Ice–albedo ★: the ice–albedo feedback, snowball Earth, tipping points and hysteresis (energy balance model) | Open `ice-albedo.html` |
 | [`climate/carbon_cycle/`](climate/carbon_cycle/) | Carbon cycle ★: stores and flows from 1750 to 2300, the ocean and land sinks, acidification, emission scenarios | Open `carbon-cycle.html` |
 | [`climate/sea_level_rise/`](climate/sea_level_rise/) | Sea Level Rise ★: thermal expansion and land ice, five pathways to 2300, storm surges and return periods, sea walls, committed rise | Open `sea-level-rise.html` |
-| [`climate/forest_fire/`](climate/forest_fire/) | Wildfire ★: fire spread with wind, slope, drought and embers; percolation tipping point; firebreak challenge | Open `forest-fire.html` |
+| [`climate/forest_fire/`](climate/forest_fire/) | Wildfire ★: fire spread with wind, slope, drought and embers; percolation tipping point; firebreak challenge; Revise tab | Open `forest-fire.html` |
 | [`climate/weather_chaos/`](climate/weather_chaos/) | Weather Chaos ★: the butterfly effect, Lorenz 63 and 96, forecast horizon, Lyapunov exponents, ensembles | Open `weather-chaos.html` |
 | [`climate/flooding_hydrographs/`](climate/flooding_hydrographs/) | Flooding and Storm Hydrographs ★: drainage basin and hillslope flows, storm hydrographs, lag time, urbanisation, flood management, case studies, flood frequency | Open `flooding-hydrographs.html` |
 | [`climate/river_landforms/`](climate/river_landforms/) | Rivers and Landforms ★: Bradshaw model, fieldwork and Spearman's rank, Hjulström curve, meanders and oxbow lakes, waterfalls and gorges, the Tees | Open `river-landforms.html` |

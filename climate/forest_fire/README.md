@@ -10,6 +10,7 @@ Open `forest-fire.html` in Chrome or Edge. Nothing to install; works offline.
 
 - **Controls**: the live model, with sliders and direct manipulation on the picture.
 - **Investigate**: one-click investigations, each with a question first and "what to look for" after.
+- **Revise**: key ideas (fire triangle, spread, climate, management, tipping points, the firefighter's paradox) and six exam-style questions with mark schemes.
 - **📊 Batch run**: many runs without drawing, plotted against theory with mean, SD and standard error; CSV export.
 - **The model**: the rules, equations, assumptions and simplifications.
 
