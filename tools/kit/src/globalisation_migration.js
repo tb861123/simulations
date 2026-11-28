@@ -24,6 +24,8 @@ const C = [
   ["Ghana", 8, -1, 5.5, 31, 0.02, 0.025], ["India", 21, 78, 6.5, 1380, 0.035, 0.017], ["Pakistan", 30, 70, 5, 220, 0.018, 0.024], ["Bangladesh", 24, 90, 5.3, 165, 0.03, 0.02],
   ["China", 35, 104, 17, 1410, 0.06, 0.012], ["Philippines", 13, 122, 8.5, 110, 0.025, 0.022], ["UAE", 24, 54, 70, 10, 0.01, 0.06], ["Australia", -25, 134, 50, 26, 0.02, 0.014]
 ];
+// three-letter country codes for the bar chart's axis
+const CODE = { UK: "UK", Germany: "GER", Poland: "POL", Romania: "ROU", USA: "USA", Mexico: "MEX", Brazil: "BRA", Nigeria: "NGA", Ghana: "GHA", India: "IND", Pakistan: "PAK", Bangladesh: "BGD", China: "CHN", Philippines: "PHL", UAE: "UAE", Australia: "AUS" };
 const NC = C.length, IX = n => C.findIndex(c => c[0] === n);
 const KT = 1.2, KM = 0.5, YRS = 25, SEND = 0.18;   // scaling constants (chosen so flows have realistic sizes)
 // diaspora links: past migration (often colonial ties or labour schemes) multiplies today's flows
@@ -92,6 +94,8 @@ const ui = K.app({
       { lvl: "adv", tag: "9GE0 8B", text: "Consequences: remittances, brain drain, filling labour shortages, cultural mixing and tensions; policies (EU free movement, points systems, Gulf work visas) shape flows and raise questions of sovereignty." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "State two developments that have made the world more interconnected since 1960.", ans: "<ul><li>containerisation and cheaper, faster transport</li><li>ICT: telephones, the internet and mobile phones</li><li>trade liberalisation (WTO, trade blocs) and the growth of TNCs (any two)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "In the gravity model, migration M ∝ P₁P₂ ÷ d. Two cities 200 km apart exchange 6000 migrants a year. Estimate the flow if they were 600 km apart with the same populations, and suggest one reason why the real flow may differ.", ans: "<ul><li>M ∝ 1/d, so the flow falls by a factor of 600 ÷ 200 = 3</li><li>6000 ÷ 3 = 2000 migrants a year</li><li>real flows also depend on intervening obstacles and opportunities (borders, cost, policy), diaspora links and transport routes</li></ul>" },
       { lvl: "std", marks: 4, q: "Explain two reasons why people migrate from Mexico to the USA.", ans: "<ul><li>pull: much higher wages in the USA</li><li>more jobs (agriculture, construction)</li><li>push: lower wages and fewer jobs in Mexico</li><li>family and community already in the USA (diaspora); short distance</li></ul>" },
       { lvl: "adv", marks: 3, q: () => `Use the gravity model to explain why ${W ? C[maxPair()[0]][0] + " and " + C[maxPair()[1]][0] : "the USA and China"} have the largest trade flow in the model.`, ans: "<ul><li>trade ∝ (size of economy × size of economy) ÷ distance^β</li><li>both are among the largest economies</li><li>the size effect outweighs the distance between them; falling transport costs reduce the distance penalty</li></ul>" },
       { lvl: "adv", marks: 4, q: "Assess the importance of remittances for the development of countries such as the Philippines.", ans: "<ul><li>large flows (around 10% of GDP): pay for food, education, housing</li><li>foreign currency, more stable than FDI</li><li>but dependence on host economies; brain drain; families separated</li><li>may not fund productive investment</li></ul>" }
@@ -149,16 +153,21 @@ function draw(dt) {
     c.strokeStyle = `rgba(${col},${on ? 0.65 : 0.16})`; c.lineWidth = wdt; c.beginPath(); c.moveTo(x1, y1); c.quadraticCurveTo(mx, my, x2, y2); c.stroke(); c.lineWidth = 1;
     const nDots = Math.min(5, 1 + Math.floor(Math.log10(v / thr) * 2)), t0 = performance.now() / 4000; for (let d = 0; d < nDots; d++) { const t = (t0 + d / nDots + (i * 7 + j * 3) / 50) % 1, px = (1 - t) ** 2 * x1 + 2 * (1 - t) * t * mx + t * t * x2, py = (1 - t) ** 2 * y1 + 2 * (1 - t) * t * my + t * t * y2; c.fillStyle = `rgba(${col},${on ? 1 : 0.5})`; c.beginPath(); c.arc(px, py, on ? 3 : 2, 0, 6.3); c.fill(); } } }
   // countries: circle area ∝ GDP, colour by income
-  for (let i = 0; i < NC; i++) { const [x, y] = pos(i), r = 4 + Math.sqrt(W.gdp[i]) / 18, inc = Math.min(1, Math.log(W.pc[i] / 1) / Math.log(80)); c.fillStyle = `hsl(${30 + 170 * inc},55%,${45 + 10 * inc}%)`; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); if (i === sel) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1; } TX(c, C[i][0], x, y - r - 4, i === sel ? "#fff" : "#cfd8ea", "center", i === sel ? "600 12px" : "11px"); }
+  for (let i = 0; i < NC; i++) { const [x, y] = pos(i), r = 4 + Math.sqrt(W.gdp[i]) / 18, inc = Math.min(1, Math.log(W.pc[i] / 1) / Math.log(80)); c.fillStyle = `hsl(${30 + 170 * inc},55%,${45 + 10 * inc}%)`; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); if (i === sel) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1; } }
+  // labels: above each circle, or below it if that would overlap a label already placed (Europe and South Asia are crowded)
+  const boxes = []; for (const i of C.map((q, k) => k).sort((a, b) => (a === sel ? -1 : b === sel ? 1 : 0))) { const [x, y] = pos(i), r = 4 + Math.sqrt(W.gdp[i]) / 18; c.font = (i === sel ? "600 12px" : "11px") + " Segoe UI,sans-serif"; const tw = c.measureText(C[i][0]).width;
+    let ly = y - r - 4; const hit = yy => boxes.some(b => Math.abs(b[0] - x) < (b[1] + tw) / 2 + 2 && Math.abs(b[2] - yy) < 12);
+    if (hit(ly)) { ly = y + r + 12; if (hit(ly)) { for (const dy of [-14, 14, -28, 28]) if (!hit(ly + dy)) { ly += dy; break; } } }
+    boxes.push([x, tw, ly]); TX(c, C[i][0], x, ly, i === sel ? "#fff" : "#cfd8ea", "center", i === sel ? "600 12px" : "11px"); }
   TX(c, `${P.year}`, 24, 34, "#eef2f8", "left", "600 22px"); TX(c, `world trade ${W.tradeShare.toFixed(0)}% of GDP · migrants ${(W.mig / 1000).toFixed(2)} million a year · tariff ${(W.tariff * 100).toFixed(0)}% · distance penalty β ${W.beta.toFixed(2)}`, 24, 54, "#aab6cc", "left", "12px");
-  TX(c, "circle size: GDP · colour: income per head (orange poor → teal rich)", w - 16, h - 10, "#8fa0bf", "right", "10.5px");
+  TX(c, "circle size: GDP · colour: income per head (orange poor → teal rich)", 24, 72, "#8fa0bf", "left", "10.5px");
   ui.hud("");
 }
 K.pointer(cv.el, { down: ({ x, y }) => { if (!geo) return; let b = null, bd = 900; for (let i = 0; i < NC; i++) { const d = (geo.X(C[i][2]) - x) ** 2 + (geo.Y(C[i][1]) - y) ** 2; if (d < bd) { bd = d; b = i; } } if (b != null) P.sel = C[b][0]; } });
 const series = (() => { const cache = {}; return key => cache[key] || (cache[key] = [1960, 1965, 1970, 1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020].map(y => world(Object.assign({}, P, { year: y, tariff: P.tariffOn ? P.tariffV : null })))); })();
 function charts() { if (!W) return; const i = IX(P.sel), key = [P.tariffOn, P.tariffV, P.barrier, P.euMove, P.wall, P.gulf].join(), S = series(key);
   chA.opts.title = "The shrinking world"; chA.opts.xLabel = "year"; chA.opts.yLabel = "% of GDP / 100 000 people"; chA.draw([{ pts: S.map(q => [q.y, q.tradeShare]), color: "#ffb454", label: "world trade, % of GDP" }, { pts: S.map(q => [q.y, q.mig / 100]), color: "#5ad1ff", label: "migrants a year (× 100 000)" }], { xMin: 1960, xMax: 2020, yMin: 0, vlines: [{ x: P.year, label: "now" }] });
-  const order = C.map((c, k) => k).sort((a, b) => W.kof[b] - W.kof[a]); chB.opts.title = ui.level === "adv" ? "Globalisation score (KOF-style)" : "How connected is each country?"; chB.opts.xLabel = ""; chB.opts.yLabel = "score"; chB.opts.xFmt = v => Math.abs(v - Math.round(v)) < 0.01 ? (C[order[Math.round(v)]] || [""])[0].slice(0, 5) : "";
+  const order = C.map((c, k) => k).sort((a, b) => W.kof[b] - W.kof[a]); chB.opts.title = ui.level === "adv" ? "Globalisation score (KOF-style)" : "How connected is each country?"; chB.opts.xLabel = ""; chB.opts.yLabel = "score"; chB.opts.xFmt = v => Math.abs(v - Math.round(v)) < 0.01 ? CODE[(C[order[Math.round(v)]] || [""])[0]] || "" : "";
   chB.draw([{ pts: order.map((k, n) => [n, W.kof[k]]), type: "bars", w: 0.7, color: "#c4a1ff", label: "" }, { pts: [[order.indexOf(i), W.kof[i]]], type: "bars", w: 0.7, color: "#ffd166", label: P.sel }], { xMin: -0.6, xMax: NC - 0.4, yMin: 0, yMax: 100 });
   read.set("n", P.sel); read.set("pc", "$" + (1000 * W.pc[i]).toFixed(0)); read.set("tr", (100 * W.trade[i] / W.gdp[i]).toFixed(0) + "%"); read.set("mig", `${W.inn[i].toFixed(0)}k / ${W.out[i].toFixed(0)}k`); read.set("rem", `${(W.remIn[i] / 1000).toFixed(1)} $bn (${(100 * W.remIn[i] / (W.gdp[i] * 1000)).toFixed(1)}% of GDP)`); read.set("kof", W.kof[i].toFixed(0));
 }

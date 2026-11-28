@@ -293,7 +293,7 @@ K.pointer(cv.el, { down(p) { grab = { x: p.x, y: p.y, yaw: cam.yaw, pitch: cam.p
 cv.el.addEventListener("wheel", e => { e.preventDefault(); cam.zoom = K.clamp(cam.zoom * Math.exp(-e.deltaY * 0.0012), 0.3, 3); ctl.zoom.set(cam.zoom); }, { passive: false });
 
 const chS = K.chart(ui.dock, { title: "Distance between the two galaxies", xLabel: "time (million years)", yLabel: "kpc", yMin: 0 });
-const chT = K.chart(ui.dock, { title: "Damage and starbursts", xLabel: "time (million years)", yLabel: "%", yMin: 0 });
+const chT = K.chart(ui.dock, { title: "Damage", xLabel: "time (million years)", yLabel: "%", yMin: 0 });
 
 // ---------------- The loop ----------------
 let frame = 0, slow = 0;

@@ -31,6 +31,7 @@ function eig2(m) {
 const det3 = m => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
 const app3 = (m, p) => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
 const f2 = v => (Math.abs(v) < 5e-4 ? 0 : +v.toFixed(3));
+const br = v => (f2(v) < 0 ? `(−${-f2(v)})` : `${f2(v)}`);   // a negative number in brackets inside a calculation
 
 // ---------------- 2. Ready-made transformations ----------------
 const rad = d => d * Math.PI / 180;
@@ -98,7 +99,7 @@ const ui = K.app({
       { lvl: "beyond", tag: "beyond", text: "Eigenvectors: Mv = λv. Lines through the origin along real eigenvectors are invariant; λ = 1 gives a line of invariant points. Find λ from det(M − λI) = 0." },
     ],
     questions: [
-      { lvl: "std", marks: 3, q: () => { const m = matNow(); return `M = (${f2(m[0])} ${f2(m[1])}; ${f2(m[2])} ${f2(m[3])}). A shape of area 5 is transformed by M. Find the area of its image and say whether its orientation is reversed.`; }, ans: () => { const m = matNow(), d = det2(m); return `<ul><li>det M = ${f2(m[0])} × ${f2(m[3])} − ${f2(m[1])} × ${f2(m[2])} = ${f2(d)}</li><li>area = 5 × |det M| = ${f2(5 * Math.abs(d))}</li><li>${d < 0 ? "det < 0: orientation reversed" : d > 0 ? "det > 0: orientation kept" : "det = 0: squashed onto a line"}</li></ul>`; } },
+      { lvl: "std", marks: 3, q: () => { const m = matNow(); return `M = (${f2(m[0])} ${f2(m[1])}; ${f2(m[2])} ${f2(m[3])}). A shape of area 5 is transformed by M. Find the area of its image and say whether its orientation is reversed.`; }, ans: () => { const m = matNow(), d = det2(m); return `<ul><li>det M = ${br(m[0])} × ${br(m[3])} − ${br(m[1])} × ${br(m[2])} = ${f2(d)}</li><li>area = 5 × |det M| = ${f2(5 * Math.abs(d))}</li><li>${d < 0 ? "det < 0: orientation reversed" : d > 0 ? "det > 0: orientation kept" : "det = 0: squashed onto a line"}</li></ul>`; } },
       { lvl: "std", marks: 3, q: "Find the matrix for a reflection in the x-axis followed by a rotation of 90° anticlockwise, and describe it as a single transformation.", ans: "<ul><li>reflection X = (1 0; 0 −1), rotation R = (0 −1; 1 0)</li><li>RX = (0 1; 1 0)</li><li>a reflection in the line y = x</li></ul>" },
       { lvl: "std", marks: 4, q: "Find the invariant lines of M = (1 0; 0 2) of the form y = mx.", ans: "<ul><li>(x, mx) → (x, 2mx)</li><li>on the line if 2mx = m·x, so m = 0: y = 0 (the x-axis)</li><li>also x = 0 (the y-axis): (0, y) → (0, 2y)</li><li>y = 0 is a line of invariant points</li></ul>" },
       { lvl: "adv", marks: 3, q: "Find the determinant of the stretch (2 0 0; 0 1 0; 0 0 0.5) and describe the effect on a cube of volume 8 cm³.", ans: "<ul><li>det = 2 × 1 × 0.5 = 1</li><li>volume of image = 8 cm³</li><li>the shape changes (a cuboid 2× as long, half as high) but its volume does not</li></ul>" },

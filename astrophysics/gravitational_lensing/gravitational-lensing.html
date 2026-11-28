@@ -907,10 +907,12 @@ function shoot(b, wantPath) {
   for (let i = 0; i < 20000; i++) {
     // Runge–Kutta step (4th order) for the pair (u, w = du/dφ)
     const k1u = w, k1w = f(u), k2u = w + h / 2 * k1w, k2w = f(u + h / 2 * k1u), k3u = w + h / 2 * k2w, k3w = f(u + h / 2 * k2u), k4u = w + h * k3w, k4w = f(u + h * k3u);
-    u += h / 6 * (k1u + 2 * k2u + 2 * k3u + k4u); w += h / 6 * (k1w + 2 * k2w + 2 * k3w + k4w); phi += h;
+    const uPrev = u; u += h / 6 * (k1u + 2 * k2u + 2 * k3u + k4u); w += h / 6 * (k1w + 2 * k2w + 2 * k3w + k4w); phi += h;
     if (wantPath && i % 6 === 0 && u > 0.02) path.push([-Math.cos(phi) / u, Math.sin(phi) / u]);
     if (u >= 1) return { captured: true, turn: Infinity, path };            // crossed the event horizon
-    if (u <= 0) return { captured: false, turn: phi - Math.PI, path };      // back out to infinity: a straight line would have swept exactly π
+    // back out to infinity (u = 0): a straight line would have swept exactly π. The step overshoots u = 0,
+    // so find where u crossed zero by straight-line interpolation within the last step (otherwise up to 0.2° too much).
+    if (u <= 0) return { captured: false, turn: phi - h * (-u) / (uPrev - u) - Math.PI, path };
   }
   return { captured: true, turn: Infinity, path };
 }

@@ -953,6 +953,8 @@ function hostCepheids(dMpc, o, b, r) {
 // light curve: F(t) relative to peak, t in days from peak, stretch s (s > 1 fades more slowly and is brighter)
 const snFlux = (t, s) => t < 0 ? (t < -22 * s ? 0 : Math.exp(-0.5 * (t / (7 * s)) ** 2)) : 0.8 * Math.exp(-t / (11 * s)) + 0.2 * Math.exp(-t / (50 * s));
 const dm15 = s => -2.5 * Math.log10(snFlux(15, s));       // how many magnitudes it fades in 15 days after peak
+// the explanation text starts below an investigation's question box, so the box never hides it
+const textTop = () => { const b = parseFloat(getComputedStyle(ui.stage).getPropertyValue("--k-banner-h")) || 0; return Math.max(66, b + 24); };
 function drawSN(r) { const s = K.clamp(1 + 0.15 * r.gauss(), 0.6, 1.4); return { s, sm: s + 0.03 * r.gauss(), Mt: SN_M0 - ALPHA * (s - 1) + 0.12 * r.gauss(), ph: 0.03 * r.gauss(), seed: 1 + r.int(1e6), x: r(), y: r() }; }
 const snStd = (sn, m, corr) => corr ? m + ALPHA * (sn.sm - 1) : m;     // stretch correction: what it would peak at if s were 1
 const snSig = corr => corr ? 0.13 : 0.33;                 // scatter of peak M with and without the correction
@@ -1229,7 +1231,7 @@ function drawRadar(c, w, h) {
   TX(c, `day ${Math.floor(T.day % 584)} of Venus's 584-day cycle`, 14, h - 14, "#7d8aa5", "left", "11px");
   TX(c, blocked ? `${ORB[P.tgt].name} is behind the Sun: no echo possible` : `${ORB[P.tgt].name} is ${earthTo(P.tgt, T.day).toFixed(3)} AU away today (Kepler's laws)`, 14, 22, blocked ? "#ff8a9c" : "#eef2f8", "left", "600 12.5px");
   // the method, with the latest pulse's numbers
-  const q = L.pulses[L.pulses.length - 1], x0 = w * 0.6, tw = w * 0.38; let y = 66;
+  const q = L.pulses[L.pulses.length - 1], x0 = w * 0.6, tw = w * 0.38; let y = textTop();
   TX(c, "Measuring the astronomical unit", x0, y, "#5ad1ff", "left", "600 14px"); y += 24;
   const adv = ui.level === "adv";
   y = steps(c, x0, y, tw, [
@@ -1272,7 +1274,7 @@ function drawParallax(c, w, h) {
   TX(c, `field ${fmtAng(2 * half)} wide: the Moon is ${sci(1.8e6 / (2 * half), 2)} times wider`, vx, vy + S + 16, "#7d8aa5", "left", "11px");
   TX(c, "red haze: measurement uncertainty ± " + fmtAng(sig), vx, vy + S + 31, "#ff8a70", "left", "11px");
   // right: the sums
-  const x0 = vx + S + 18, tw = w - x0 - 12; let y = 66;
+  const x0 = vx + S + 18, tw = w - x0 - 12; let y = textTop();
   const pm = plog.length ? K.mean(plog.map(q => q.pm)) : NaN, spm = plog.length ? sig / Math.sqrt(plog.length) : sig;
   TX(c, "Parallax", x0, y, "#7ee787", "left", "600 14px"); y += 22;
   y = steps(c, x0, y, tw, [
@@ -1309,7 +1311,7 @@ function drawCepheid(c, w, h) {
     if (i === cSel) { c.strokeStyle = "#5ad1ff"; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 10, 0, 6.3); c.stroke(); } });
   TX(c, `${G[0]} · ${TEL[P.tel].name}`, 14, 22, "#eef2f8", "left", "600 12.5px");
   TX(c, `${H.nDet} of ${P.nCeph} Cepheids bright enough to measure · click one to choose it`, 14, h - 14, "#7d8aa5", "left", "11px");
-  const x0 = w * 0.54, tw = w * 0.44; let y = 66; const q = det[cSel];
+  const x0 = w * 0.54, tw = w * 0.44; let y = textTop(); const q = det[cSel];
   TX(c, "Cepheid variables: standard candles", x0, y, "#ffe66d", "left", "600 14px"); y += 22;
   if (!q) { steps(c, x0, y, tw, [["No Cepheids are bright enough to measure in this galaxy with this telescope. Try a bigger telescope, or a nearer galaxy.", "#ff8a9c"], ["This is where the Cepheid rung runs out (about 40 Mpc even with Hubble or JWST): supernovae are a million times brighter.", "#8fa0bf"]]); return; }
   const M = LV(q.logP, L.b), mu = q.m - M, dq = muToMpc(mu) * 1e6, dim = 10 ** (mu / 2.5);
@@ -1327,7 +1329,7 @@ function drawSupernova(c, w, h) {
   if (F > 0.002) { const rad = 4 + 22 * Math.sqrt(F), g0 = c.createRadialGradient(sx, sy, 0, sx, sy, rad); g0.addColorStop(0, "rgba(255,255,255,1)"); g0.addColorStop(0.3, `rgba(190,220,255,${0.9 * Math.sqrt(F)})`); g0.addColorStop(1, "rgba(150,190,255,0)"); c.fillStyle = g0; c.beginPath(); c.arc(sx, sy, rad, 0, 6.3); c.fill(); }
   TX(c, `Supernova ${snPick + 1} of ${L.flow.length} · day ${T.sn.toFixed(0)} from peak`, 14, 22, "#eef2f8", "left", "600 12.5px");
   TX(c, "A white dwarf in a binary gains mass and explodes at the same mass every time (about 1.4 Suns).", 14, h - 14, "#7d8aa5", "left", "11px");
-  const x0 = w * 0.54, tw = w * 0.44; let y = 66, dmS = dm15(q.sn.s);
+  const x0 = w * 0.54, tw = w * 0.44; let y = textTop(), dmS = dm15(q.sn.s);
   TX(c, "Type Ia supernovae: the brightest standard candles", x0, y, "#ffb454", "left", "600 14px"); y += 22;
   const mu = q.mS - L.M, dim = 10 ** (mu / 2.5);
   const items = [[`1. Follow its light curve (left chart). Peak apparent magnitude m = ${q.m.toFixed(2)}.`]];
