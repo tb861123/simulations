@@ -596,7 +596,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -655,6 +655,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame

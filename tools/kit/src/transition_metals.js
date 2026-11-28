@@ -156,6 +156,8 @@ const ui = K.app({
       { lvl: "adv", tag: "9CH0 15", text: "Catalysts: variable oxidation states let a transition metal ion take part in a two-step path of lower Ea (Fe²⁺/Fe³⁺ with S₂O₈²⁻ and I⁻). Autocatalysis: a product (Mn²⁺) catalyses the reaction." }
     ],
     questions: [
+      { lvl: "std", marks: 3, q: "A green precipitate forms when sodium hydroxide solution is added to a solution. Left in air, the top of the precipitate slowly turns orange-brown. Name the metal ion and explain the colour change.", ans: "<ul><li>iron(II), Fe²⁺ (green iron(II) hydroxide)</li><li>oxygen in the air oxidises it</li><li>to iron(III) hydroxide, which is orange-brown</li></ul>" },
+      { lvl: "adv", marks: 2, q: "Explain why zinc is a d-block element but not a transition metal.", ans: "<ul><li>its only ion, Zn²⁺, has a full d sub-shell (3d¹⁰)</li><li>a transition metal forms at least one stable ion with an incomplete d sub-shell</li></ul>" },
       { lvl: "std", marks: 3, q: "Describe a test to show that a solution contains iron(III) ions rather than iron(II) ions.", ans: "<ul><li>add sodium hydroxide solution</li><li>iron(III): orange-brown precipitate</li><li>iron(II) would give a green precipitate</li></ul>" },
       { lvl: "adv", marks: 3, q: "Explain why [Cu(H₂O)₆]²⁺ is blue.", ans: "<ul><li>water ligands split the d orbitals into two energy levels</li><li>an electron absorbs (red/orange) light of energy ΔE = hf and is promoted</li><li>the remaining (complementary) light, blue, is transmitted/seen</li></ul>" },
       { lvl: "adv", marks: 2, q: () => { const b = CX[P.cx].b.filter(x => !x[3])[0]; return b ? `A complex absorbs most strongly at ${b[0]} nm. Calculate ΔE in kJ mol⁻¹.` : "A complex absorbs most strongly at 600 nm. Calculate ΔE in kJ mol⁻¹."; }, ans: () => { const b = CX[P.cx].b.filter(x => !x[3])[0], l = b ? b[0] : 600; return `<ul><li>E = hc/λ = 6.63×10⁻³⁴ × 3.00×10⁸ ÷ ${l}×10⁻⁹ = ${(hc / (l * 1e-9)).toExponential(2)} J</li><li>× 6.02×10²³ ÷ 1000 = ${(hc / (l * 1e-9) * NA / 1000).toFixed(0)} kJ mol⁻¹</li></ul>`; } },
@@ -213,13 +215,15 @@ function tube(c, x, y, w, h, col, cloudy, label) {
   c.strokeStyle = "rgba(255,255,255,.7)"; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h - w / 2); c.arc(x + w / 2, y + h - w / 2, w / 2, Math.PI, 0, true); c.lineTo(x + w, y); c.stroke(); c.lineWidth = 1;
   if (label) TX(c, label, x + w / 2, y + h + 18, "#cfd8ea", "center", "12px");
 }
-function draw(dt) {
+// the picture is shrunk into the space below a pinned investigation question, if one is showing
+function draw(dt) { const c = cv.ctx; c.fillStyle = "#0b1020"; c.fillRect(0, 0, cv.w, cv.h); ui.belowQuestion(c, cv.w, cv.h, () => drawScene(dt)); }
+function drawScene(dt) {
   const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
   if (P.view === "tube") {
     fade = Math.min(1, fade + (dt || 0.016) * 1.5); const now = tubeCol(state), col = prevCol && fade < 1 ? now.map((v, i) => Math.round(prevCol[i] + (v - prevCol[i]) * fade)) : now;
     tube(c, 50, 50, 70, h - 130, col, !!PPT[state], nameOf(state)); TX(c, CX[state] ? "solution" : "precipitate (" + PPT[state][2] + ")", 85, h - 40, "#8fa0bf", "center", "11.5px");
     // a rack of the starting aqua ions for comparison
-    let x = 170; TX(c, "The starting solutions", x, 34, "#8fa0bf", "left", "600 11.5px"); IONS.filter(i => adv || i[2]).forEach(([k, n], i) => { tube(c, x + i * 38, 46, 24, 110, tubeCol(k), false, ""); TX(c, n, x + i * 38 + 12, 176, "#aab6cc", "center", "10.5px"); });
+    let x = 170; TX(c, "The starting solutions", x, 34, "#8fa0bf", "left", "600 11.5px"); IONS.filter(i => adv || i[2]).forEach(([k, n], i) => { tube(c, x + i * 38, 46, 24, 110, tubeCol(k), false, ""); TX(c, n === "vanadium(V)" ? "V(V)" : n, x + i * 38 + 12, 176, "#aab6cc", "center", "10.5px"); });
     let y = 214; TX(c, "What you did, what you saw", x, y, "#eef2f8", "left", "600 13px"); y += 20;
     for (const L of log) { if (L.r) { TX(c, "+ " + L.r, x, y, "#ffd166", "left", "600 12px"); y += 16; } if (adv && L.eq) { y = WRAP(c, L.eq, x + 12, y, w - x - 30, 15, "#cfd8ea", "12px"); } else if (!L.r) { TX(c, L.eq, x, y, "#cfd8ea", "left", "12px"); y += 16; } if (L.see) y = WRAP(c, "→ " + L.see, x + 12, y, w - x - 30, 15, "#7ee787", "11.5px"); y += 4; }
     if (!adv) TX(c, "Equations are shown at A level", w - 14, h - 10, "#8fa0bf", "right", "11px");

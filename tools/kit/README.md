@@ -74,6 +74,15 @@ is none), so an HTML panel laid over the stage can start below it, e.g.
 "Three real storms" cards). `ui.hideTip()` hides the floating hint straight
 away, for a view where it no longer applies.
 
+A canvas picture laid out at fixed positions can be kept clear of the question with
+`ui.belowQuestion(ctx, w, h, draw)`: it calls `draw(ctx, w, h)` shrunk towards the
+bottom right into the space below the question (by at most 35% of the stage height;
+with no question it draws as normal). If the picture is clickable, turn pointer
+positions back into drawing coordinates with `ui.unshrink(x, y)`. Used by Acids,
+Moles, Electrochemical Cells, Rate Equations, Transition Metals, Organic Mechanisms
+and Chromatography (gas chromatography view). "Set it up ▸" also hides the floating
+hint, since the question replaces it.
+
 ## Sound
 
 Pass `sound: "what you will hear"` to `K.app` to add a 🔇/🔊 button to the

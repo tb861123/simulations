@@ -87,13 +87,17 @@ const ui = K.app({
     ideas: [
       { lvl: "std", tag: "4CH1 2(d)", text: "A more reactive metal displaces a less reactive metal from a solution of its salt. Reactivity: K > Na > Li > Ca > Mg > Al > Zn > Fe > Cu > Ag > Au." },
       { lvl: "std", tag: "4CH1 2(d)", text: "Oxidation is loss of electrons, reduction is gain (OIL RIG). In Zn + Cu²⁺ → Zn²⁺ + Cu, zinc is oxidised and copper ions are reduced; it is a redox reaction." },
-      { lvl: "std", tag: "Beyond 4CH1 (check)", text: "In a simple cell the more reactive metal is the negative electrode; electrons flow through the wire to the less reactive metal. Further apart in reactivity = bigger voltage." },
+      { lvl: "std", tag: "GCSE (beyond 4CH1)", text: "In a simple cell the more reactive metal is the negative electrode; electrons flow through the wire to the less reactive metal. Further apart in reactivity = bigger voltage." },
       { lvl: "adv", tag: "9CH0 14", text: "E° is measured against the standard hydrogen electrode at 298 K, 1 mol dm⁻³ ions and 100 kPa gases. E°cell = E°(+) − E°(−). If E°cell > 0 the reaction is feasible, but it may be too slow (kinetics) or conditions may not be standard." },
       { lvl: "adv", tag: "9CH0 14", text: "Redox titrations: MnO₄⁻ + 8H⁺ + 5e⁻ → Mn²⁺ + 4H₂O (self-indicating); I₂ + 2S₂O₃²⁻ → 2I⁻ + S₄O₆²⁻ (starch near the end point)." }
     ],
     questions: [
+      { lvl: "std", marks: 3, q: "A simple cell is made from a strip of magnesium and a strip of copper in salt water, joined through a voltmeter. Which metal is the negative electrode? Explain why changing the copper for zinc would give a smaller voltage.", ans: "<ul><li>magnesium is the negative electrode: it is more reactive, so it loses electrons (is oxidised) more readily</li><li>electrons flow through the wire from magnesium to the other metal</li><li>magnesium and zinc are closer together in the reactivity series than magnesium and copper, so the voltage is smaller</li></ul>" },
+      { lvl: "std", marks: 3, q: "In a hydrogen–oxygen fuel cell, write the overall equation and give one advantage and one disadvantage compared with a rechargeable battery.", ans: "<ul><li>2H₂ + O₂ → 2H₂O</li><li>advantage: the only product is water / it keeps working as long as fuel is supplied / refuels quickly</li><li>disadvantage: hydrogen is hard to store (a flammable gas, needs high pressure) / it is usually made from fossil fuels or using electricity</li></ul>" },
       { lvl: "std", marks: 3, q: "Zinc is added to copper(II) sulfate solution. Describe two observations and write the ionic equation.", ans: "<ul><li>brown/pink solid forms (copper); blue colour fades; temperature rises</li><li>Zn + Cu²⁺ → Zn²⁺ + Cu</li></ul>" },
-      { lvl: "adv", marks: 2, q: () => `Calculate E°cell for a cell made from ${COUPLES[P.neg][0]} and ${COUPLES[P.pos][0]}.`, ans: () => { const a = COUPLES[P.neg][1], b = COUPLES[P.pos][1], hi = Math.max(a, b), lo = Math.min(a, b); return `<ul><li>E°cell = E°(+) − E°(−) = ${hi.toFixed(2)} − (${lo.toFixed(2)})</li><li>= ${(hi - lo).toFixed(2)} V</li></ul>`; } },
+      { lvl: "adv", marks: 2, q: () => `Calculate E°cell for a cell made from ${COUPLES[P.neg][0]} and ${COUPLES[P.pos][0]}.`, ans: () => { const a = COUPLES[P.neg][1], b = COUPLES[P.pos][1], hi = Math.max(a, b), lo = Math.min(a, b); return `<ul><li>E°cell = E°(+) − E°(−) = ${hi.toFixed(2).replace("-", "−")} − (${lo.toFixed(2).replace("-", "−")})</li><li>= ${(hi - lo).toFixed(2)} V</li></ul>`; } },
+      { lvl: "adv", marks: 3, q: "E°(Cl₂/Cl⁻) = +1.36 V and E°(Cr₂O₇²⁻/Cr³⁺) = +1.33 V. Is the reaction of chlorine with Cr³⁺ ions to make dichromate(VI) feasible under standard conditions? Give two reasons why the prediction might not match what happens in a test tube.", ans: "<ul><li>E°cell = 1.36 − 1.33 = +0.03 V, which is positive, so it is (only just) feasible</li><li>the activation energy may be high, so the rate is too slow to see (kinetics)</li><li>conditions are not standard (concentrations, temperature), so the actual E values differ and can easily reverse a difference this small</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Iodine released in a reaction needed 22.40 cm³ of 0.100 mol dm⁻³ sodium thiosulfate. Calculate the moles of iodine. (I₂ + 2S₂O₃²⁻ → 2I⁻ + S₄O₆²⁻)", ans: "<ul><li>moles S₂O₃²⁻ = 0.100 × 0.02240 = 2.24 × 10⁻³</li><li>I₂ : S₂O₃²⁻ = 1 : 2</li><li>moles I₂ = 1.12 × 10⁻³</li></ul>" },
       { lvl: "adv", marks: 3, q: "25.0 cm³ of iron(II) solution needs 24.60 cm³ of 0.0200 mol dm⁻³ KMnO₄. Calculate [Fe²⁺].", ans: "<ul><li>moles MnO₄⁻ = 0.0200 × 0.02460 = 4.92 × 10⁻⁴</li><li>moles Fe²⁺ = 5 × 4.92 × 10⁻⁴ = 2.46 × 10⁻³</li><li>[Fe²⁺] = 2.46 × 10⁻³ ÷ 0.0250 = 0.0984 mol dm⁻³</li></ul>" }
     ]
   },
@@ -210,7 +214,7 @@ function drawHalf(c, w, h) {
   if (P.bridge && P.meter === "hi") { const t = tAnim; for (let i = 0; i < 8; i++) { const u = (t * 0.2 + i / 8) % 1, ex = posIsRight ? xl + (xr - xl) * u : xr - (xr - xl) * u; c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(ex, wy, 3.5, 0, 6.3); c.fill(); } }
   const negK = posIsRight ? P.neg : P.pos, posK = posIsRight ? P.pos : P.neg;
   TX(c, `cell diagram: ${cellDiagram(negK)} ‖ ${cellDiagram(posK, true)}`, 60, h - 58, "#eef2f8", "left", "600 13px");
-  TX(c, `E°cell = E°(+) − E°(−) = ${COUPLES[posK][1].toFixed(2)} − (${COUPLES[negK][1].toFixed(2)}) = ${Math.abs(COUPLES[P.pos][1] - COUPLES[P.neg][1]).toFixed(2)} V · now ${Math.abs(emf).toFixed(3)} V`, 60, h - 36, "#cfd8ea", "left", "12.5px");
+  TX(c, `E°cell = E°(+) − E°(−) = ${COUPLES[posK][1].toFixed(2).replace("-", "−")} − (${COUPLES[negK][1].toFixed(2).replace("-", "−")}) = ${Math.abs(COUPLES[P.pos][1] - COUPLES[P.neg][1]).toFixed(2)} V · now ${Math.abs(emf).toFixed(3)} V`, 60, h - 36, "#cfd8ea", "left", "12.5px");
   TX(c, `${COUPLES[negK][4]} is oxidised (negative electrode); ${COUPLES[posK][3]} is reduced (positive electrode)`, 60, h - 14, "#ffd166", "left", "12.5px");
 }
 function cellDiagram(k, right) { const [, , , ox, red, type] = COUPLES[k]; const pt = type === "metal" ? "" : "Pt"; if (type === "metal") return right ? `${ox}(aq) | ${red}(s)` : `${red}(s) | ${ox}(aq)`; return right ? `${ox}, ${red} | Pt` : `Pt | ${red}, ${ox}`; }
@@ -242,7 +246,7 @@ function drawTit(c, w, h) {
   TX(c, k === "mn" ? (past > 0 ? "permanent pink: end point passed" : "pink colour disappears as it reacts") : (past > 0 ? "colourless: end point passed" : "add starch near the end: blue-black until all the I₂ has gone"), x + 100, fy + 84, past > 0 ? "#ff8a70" : "#7ee787", "left", "600 12.5px");
   TX(c, k === "mn" ? "MnO₄⁻ + 5Fe²⁺ + 8H⁺ → Mn²⁺ + 5Fe³⁺ + 4H₂O" : "I₂ + 2S₂O₃²⁻ → 2I⁻ + S₄O₆²⁻", x + 100, fy + 112, "#eef2f8", "left", "600 13px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ disp: drawDisp, simple: drawSimple, half: drawHalf, fuel: drawFuel, tit: drawTit })[P.view](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ui.belowQuestion(c, w, h, ({ disp: drawDisp, simple: drawSimple, half: drawHalf, fuel: drawFuel, tit: drawTit })[P.view]); }   // shrunk below an investigation question, if one is showing
 
 // ---------------- Charts and readings ----------------
 function charts() {
