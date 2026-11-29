@@ -71,7 +71,8 @@ if the two would overlap. The stage also carries a CSS variable
 `--k-banner-h` (how far below the top of the stage the question ends, `0px` when there
 is none), so an HTML panel laid over the stage can start below it, e.g.
 `padding-top: max(12px, calc(var(--k-banner-h, 0px) + 10px))` (Tropical Storms'
-"Three real storms" cards). `ui.hideTip()` hides the floating hint straight
+"Three real storms" cards). A canvas drawing can read the same height in pixels with `ui.bannerH()` and start its
+top labels below it (Revolutions and Unrest, Population and Famine, Arms Races). `ui.hideTip()` hides the floating hint straight
 away, for a view where it no longer applies.
 
 ## Sound

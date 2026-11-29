@@ -21,7 +21,7 @@ History is a weaker fit for simulation than science: the chances in the July Cri
 
 | Experiment | Result when tested (theory) |
 |---|---|
-| When does an arms race run away? | 6.0 ships at k = 0 to 25.8 at k = 0.12 (balance point 6.0 to about 27) |
+| When does an arms race run away? | 6.0 ships at k = 0 to 25.8 at k = 0.12 (no random years: 6.0 to 25.5; the balance point, reached only in the long run, rises from 6 to 55) |
 | A general war: how likely? | 46% of Julys, SD 7 points in batches of 50 (chain of chances 46%) |
 | Alliances and the chance of general war | 21% at rigidity 0.1 to 54% at 1 |
 | The Schlieffen Plan | 16% without, 46% with |

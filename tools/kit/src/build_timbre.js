@@ -81,8 +81,13 @@ const ui = K.app({
       { lvl: "adv", tag: "Extension", text: "The missing fundamental: the perceived pitch of a complex tone is its repeat rate, so it is unchanged when the fundamental is removed." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "Name the four stages of an ADSR envelope. Which one is a level rather than a time?", ans: "<ul><li>attack, decay, sustain, release</li><li>sustain: the level the note holds while the key is held down</li></ul>" },
+      { lvl: "std", marks: 2, q: "A synthesiser changes from a sine wave to a sawtooth wave at the same frequency. How does the sound change, and why?", ans: "<ul><li>the pitch stays the same</li><li>it sounds brighter and buzzier, because a sawtooth contains every harmonic while a sine wave has only the fundamental</li></ul>" },
+      { lvl: "std", marks: 2, q: "Why does a plucked guitar note sound different from a bowed violin note at the same pitch?", ans: "<ul><li>the envelope differs: a plucked note starts suddenly and dies away; a bowed note starts more gently and is sustained</li><li>the mixture of harmonics differs too</li></ul>" },
       { lvl: "std", marks: 2, q: "A trumpet and a clarinet both play a 440 Hz note at the same loudness. Explain why they sound different.", ans: "<ul><li>they have a different timbre: different amounts of each harmonic (the clarinet mainly odd harmonics)</li><li>and different attacks / envelopes</li></ul>" },
       { lvl: "std", marks: 1, q: "What does the 'A' in an ADSR envelope control?", ans: "<ul><li>Attack: how quickly the note reaches full volume at the start</li></ul>" },
+      { lvl: "adv", marks: 3, q: "A tone contains only the frequencies 600, 800 and 1000 Hz. What pitch is heard? Explain.", ans: "<ul><li>about 200 Hz</li><li>these are the 3rd, 4th and 5th harmonics of 200 Hz</li><li>together they repeat every 1/200 s = 5 ms, and the ear hears the repeat rate (the missing fundamental)</li></ul>" },
+      { lvl: "adv", marks: 2, q: "Why does a triangle wave sound duller than a square wave of the same pitch?", ans: "<ul><li>both have only odd harmonics</li><li>but a triangle's fall off as 1/n² (a square's as 1/n), so its high harmonics are much weaker</li></ul>" },
       { lvl: "adv", marks: 3, q: () => `A note has a fundamental of ${P.f0} Hz. Give the frequencies of its 2nd, 3rd and 5th harmonics. Which of these would be missing from a square wave?`, ans: () => `<ul><li>${2 * P.f0} Hz, ${3 * P.f0} Hz, ${5 * P.f0} Hz</li><li>a square wave has only odd harmonics</li><li>so the 2nd harmonic (${2 * P.f0} Hz) is missing</li></ul>` }
     ]
   },

@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -944,13 +945,21 @@ const ui = K.app({
     ideas: [
       { lvl: "std", tag: "J587 2.2", text: "SMART goals: specific, measurable, achievable, realistic, time-bound. Goals increase motivation and focus, and show progress." },
       { lvl: "std", tag: "J587 2.2", text: "Intrinsic motivation comes from within (enjoyment, pride); extrinsic from outside (trophies, praise, money). Confidence grows from success and encouragement." },
+      { lvl: "std", tag: "J587 2.2", text: "Guidance: visual (a demonstration, a video), verbal (instructions), manual (the coach moves the performer) and mechanical (aids such as floats or a harness). Beginners need visual and manual guidance; experts benefit from verbal detail." },
+      { lvl: "std", tag: "J587 2.2", text: "Feedback: intrinsic (from the feel of the movement) or extrinsic (from a coach, a video); positive or negative; knowledge of results (the outcome) and knowledge of performance (the technique). Beginners need extrinsic, positive feedback and knowledge of results." },
+      { lvl: "std", tag: "J587 2.2", text: "Mental preparation: imagery and mental rehearsal, selective attention (focusing on the important cues), positive thinking and controlling arousal before and during performance." },
       { lvl: "adv", tag: "H555 2.2", text: "Achievement motivation (Atkinson and McClelland): NAch (need to achieve) against NAF (need to avoid failure). High NAch: seek challenge (Pₛ ≈ 0.5), persist, take risks. High NAF: avoid 50:50 tasks, give up, fear evaluation." },
       { lvl: "adv", tag: "H555 2.2", text: "Weiner's attribution model: locus of causality (internal/external) × stability (stable/unstable): ability, effort, task difficulty, luck. Learned helplessness: failure attributed to internal, stable causes. Attribution retraining: attribute failure to effort or tactics." },
       { lvl: "adv", tag: "H555 2.2", text: "Bandura's self-efficacy: performance accomplishments (strongest), vicarious experiences, verbal persuasion, emotional arousal. Vealey: sport confidence from trait confidence, competitive orientation and the situation." },
       { lvl: "adv", tag: "H555 2.2", text: "Leadership: Chelladurai's multidimensional model (required, actual and preferred behaviour → performance and satisfaction). Fiedler: task-orientated for very favourable or unfavourable situations, person-orientated for moderate ones." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "Give one example of intrinsic motivation and one of extrinsic motivation.", ans: "<ul><li>intrinsic: playing for enjoyment or the pride of improving</li><li>extrinsic: playing for a trophy, money or praise</li></ul>" },
+      { lvl: "std", marks: 3, q: "Name the four types of guidance and give a sporting example of one.", ans: "<ul><li>visual, verbal, manual and mechanical</li><li>e.g. visual: the coach demonstrates a tennis serve</li><li>or mechanical: a swimmer learning with a float</li></ul>" },
+      { lvl: "std", marks: 3, q: "Describe knowledge of results and knowledge of performance. Which is better for a beginner, and why?", ans: "<ul><li>knowledge of results: feedback about the outcome (did the shot go in?)</li><li>knowledge of performance: feedback about the technique (how it was done)</li><li>beginners: knowledge of results, because it is simple and they cannot yet use detailed technical feedback</li></ul>" },
+      { lvl: "std", marks: 2, q: "Name two mental preparation techniques and say how they help.", ans: "<ul><li>imagery or mental rehearsal: picturing the skill improves confidence and controls nerves</li><li>selective attention: focusing on the important cues and ignoring distractions (e.g. the crowd)</li></ul>" },
       { lvl: "std", marks: 3, q: "Explain how setting SMART goals can improve performance.", ans: "<ul><li>specific and measurable goals focus attention and effort</li><li>achievable goals build confidence when met</li><li>time-bound goals give deadlines and show progress, keeping motivation high</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Using Fiedler's model, explain which kind of leader suits a successful team with good relations and a clear task.", ans: "<ul><li>the situation is highly favourable (good relations, clear task, strong leader position)</li><li>Fiedler predicts a task-orientated leader does best</li><li>the team is already cohesive, so the leader can focus on the task and results</li></ul>" },
       { lvl: "adv", marks: 4, q: "Explain how a coach could use attribution retraining with a player showing learned helplessness.", ans: "<ul><li>the player attributes failure to internal, stable causes (lack of ability)</li><li>coach encourages attributions to controllable, unstable causes (effort, tactics)</li><li>and attributes success to internal stable causes (ability)</li><li>this raises self-efficacy and persistence</li></ul>" },
       { lvl: "adv", marks: 3, q: () => `A high achiever has NAch = ${P.nach.toFixed(1)} and NAF = ${P.naf.toFixed(1)}. Use Atkinson's model to explain which opponent they prefer.`, ans: () => `<ul><li>tendency = (NAch − NAF) × Pₛ × (1 − Pₛ) = ${(P.nach - P.naf).toFixed(1)} × Pₛ(1 − Pₛ)</li><li>${P.nach > P.naf ? "positive, greatest when Pₛ = 0.5" : "negative: least unattractive at very high or very low Pₛ"}</li><li>${P.nach > P.naf ? "so they choose evenly matched opponents" : "so they choose sure wins or hopeless matches"}</li></ul>` }
     ]
@@ -995,8 +1004,11 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function WRAP(c, s, x, y, maxW, lh = 15, col = "#8fa0bf", f = "11.5px") { c.font = f + " Segoe UI,sans-serif"; let line = ""; for (const wd of s.split(" ")) { if (c.measureText(line + wd).width > maxW && line) { TX(c, line, x, y, col, "left", f); y += lh; line = ""; } line += wd + " "; } TX(c, line, x, y, col, "left", f); return y + lh; }
-function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
+function draw() {   // the picture starts below an investigation's question
+  const off = Math.max(0, ui.bannerH() - 20), c = cv.ctx; c.fillStyle = "#0b1020"; c.fillRect(0, 0, cv.w, cv.h);
+  c.save(); c.translate(0, off); try { drawInner(c, cv.w, cv.h - off, ui.level === "adv"); } finally { c.restore(); }
+}
+function drawInner(c, w, h, adv) {
   if (P.view === "season") { const n = Math.min(S.out.length, Math.floor(k)), sh = S.out.slice(0, n), cur = sh[sh.length - 1];
     TX(c, `A season: match ${n} of 30${S.drop && n >= S.out.length ? ` · dropped out after match ${S.drop}` : ""}`, 24, 32, S.drop && n >= S.out.length ? "#ff6b81" : "#eef2f8", "left", "600 15px");
     const sz = Math.min(28, (w - 60) / 30); sh.forEach((q, i) => { c.fillStyle = q.win ? "#7ee787" : "#ff6b81"; c.fillRect(24 + i * sz, 50, sz - 3, sz - 3); TX(c, q.win ? "W" : "L", 24 + i * sz + (sz - 3) / 2, 50 + sz / 2 + 2, "#0b1020", "center", "600 11px"); });

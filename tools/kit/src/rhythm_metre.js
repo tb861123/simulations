@@ -72,8 +72,13 @@ const ui = K.app({
       { lvl: "adv", tag: "A level Music", text: "Hemiola: two bars of 3/4 felt as three bars of 2/4 (a 3 against 2 shift), common at baroque cadences. Irregular metres (5/4, 7/8) group beats unequally." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "What do the two numbers of the time signature 3/4 tell you?", ans: "<ul><li>top: three beats in each bar</li><li>bottom: each beat is a crotchet</li></ul>" },
+      { lvl: "std", marks: 2, q: "Give the Italian tempo marking for very slow, walking pace and very fast.", ans: "<ul><li>very slow: largo (or lento)</li><li>walking pace: andante</li><li>very fast: presto</li></ul>" },
+      { lvl: "std", marks: 2, q: "What is syncopation? Name a style where you often hear it.", ans: "<ul><li>accents on weak beats or off the beat, often with the strong beat left silent</li><li>e.g. ragtime, jazz, reggae, funk or pop</li></ul>" },
       { lvl: "std", marks: 2, q: () => `A piece is played at ${P.bpm} BPM in 4/4. How long is one beat, and one bar?`, ans: () => `<ul><li>one beat = 60 ÷ ${P.bpm} = ${(60 / P.bpm).toFixed(3)} s</li><li>one bar = 4 beats = ${(240 / P.bpm).toFixed(3)} s</li></ul>` },
       { lvl: "std", marks: 2, q: "Explain the difference between 3/4 and 6/8 time.", ans: "<ul><li>3/4: three crotchet beats, each divided into two quavers (simple triple)</li><li>6/8: two dotted-crotchet beats, each divided into three quavers (compound duple)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "What is a hemiola, and where is it often found?", ans: "<ul><li>two bars of triple time (3/4) are accented as three groups of two, so they sound like one bar of 3/2</li><li>the shift of accent broadens the rhythm</li><li>often at cadences in Baroque dances and choruses (e.g. Handel's minuets and courantes)</li></ul>" },
+      { lvl: "adv", marks: 2, q: "Quavers are played with a 2:1 swing at 120 BPM. How long are the long and the short quaver?", ans: "<ul><li>one beat = 60 ÷ 120 = 0.5 s</li><li>long = 2/3 × 0.5 = 0.33 s; short = 1/3 × 0.5 = 0.17 s</li></ul>" },
       { lvl: "adv", marks: 2, q: "In a 4 against 3 polyrhythm lasting one bar of 2 s, how often do the two pulses coincide, and what is the shortest gap between any two notes?", ans: "<ul><li>they coincide only at the start of each bar (lcm(4, 3) = 12 parts)</li><li>shortest gap = 1/12 of a bar = 0.167 s</li></ul>" }
     ]
   },

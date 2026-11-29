@@ -71,8 +71,13 @@ const ui = K.app({
       { lvl: "adv", tag: "A660", text: "Other 20th-century techniques: whole-tone and modal scales (Debussy), polytonality and polyrhythm (Stravinsky), aleatoric (chance) music (Cage), tone clusters, extended techniques." }
     ],
     questions: [
-      { lvl: "adv", marks: 2, q: () => `The prime form of a row begins ${row.slice(0, 4).map(x => NAMES[x]).join(" ")}. Give the first four notes of its inversion starting on the same note.`, ans: () => `<ul><li>reverse the direction of each interval</li><li>${forms(row, "I", 0).slice(0, 4).map(x => NAMES[x]).join(" ")}</li></ul>` },
+      { lvl: "std", marks: 2, q: "What is an ostinato? Name a style that uses ostinati a great deal.", ans: "<ul><li>a short musical pattern (rhythm or melody) repeated many times</li><li>e.g. minimalism (also riffs in rock and pop, ground basses in Baroque music)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Describe additive melody in minimalist music.", ans: "<ul><li>a short cell is repeated, with one note added each time, so it grows gradually</li><li>(subtractive melody takes notes away again)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Give two features of minimalist music.", ans: "<ul><li>short repeated cells (ostinati) with very gradual change, e.g. phasing or additive process</li><li>a steady pulse, layering, and mostly consonant, slowly changing harmony</li></ul>" },
       { lvl: "std", marks: 3, q: "Describe how Steve Reich uses phasing in 'Piano Phase'.", ans: "<ul><li>two pianists play the same repeating 12-note pattern in unison</li><li>one speeds up very slightly until it is one note ahead, then holds the new position</li><li>the process repeats, creating new combined patterns, until they are back in unison</li></ul>" },
+      { lvl: "adv", marks: 2, q: "How many different forms of a twelve-note row are there, and how are they produced?", ans: "<ul><li>48</li><li>the prime, retrograde, inversion and retrograde inversion, each transposed to start on any of the 12 notes (4 × 12)</li></ul>" },
+      { lvl: "adv", marks: 2, q: "What is aleatoric music? Name a composer known for it.", ans: "<ul><li>music in which some elements are left to chance or to the performer's choice</li><li>e.g. John Cage (Music of Changes, 4′33″), or Lutosławski</li></ul>" },
+      { lvl: "adv", marks: 2, q: () => `The prime form of a row begins ${row.slice(0, 4).map(x => NAMES[x]).join(" ")}. Give the first four notes of its inversion starting on the same note.`, ans: () => `<ul><li>reverse the direction of each interval</li><li>${forms(row, "I", 0).slice(0, 4).map(x => NAMES[x]).join(" ")}</li></ul>` },
       { lvl: "adv", marks: 3, q: "Explain why serial music sounds atonal.", ans: "<ul><li>all twelve pitch classes are used equally, in turn</li><li>so no note is emphasised as a tonic</li><li>there are no functional chord progressions or cadences to establish a key</li></ul>" }
     ]
   },
