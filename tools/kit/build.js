@@ -196,6 +196,7 @@ const SIMS = [ // [source file, output folder, output html, page title, subject 
   ["thin_film_colours.js", "thin_film_colours", "thin-film-colours.html", "Thin-Film Interference Colours", "physics"],
   ["aurora_magnetosphere.js", "aurora_magnetosphere", "aurora-magnetosphere.html", "Aurora and the Magnetosphere", "physics"],
   ["cloud_chamber.js", "cloud_chamber", "cloud-chamber.html", "Cloud Chamber", "physics"],
+  ["faraday_waves.js", "faraday_waves", "faraday-waves.html", "Faraday Waves", "physics"],
   ["fourier_epicycles.js", "fourier_epicycles", "fourier-epicycles.html", "Fourier Epicycles", "explore"],
   ["gravity_slingshots.js", "gravity_slingshots", "gravity-slingshots.html", "Gravity-Assist Sandbox", "astrophysics"],
   ["bridge_builder.js", "bridge_builder", "bridge-builder.html", "Bridge Builder", "engineering"],
