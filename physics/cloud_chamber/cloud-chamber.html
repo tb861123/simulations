@@ -1,0 +1,1396 @@
+<!doctype html>
+<!-- Cloud Chamber: one self-contained file, works offline. Built from tools/kit (kit.css, kit.js, src/cloud_chamber.js); edit those and run "node build.js". -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cloud Chamber</title>
+<style>
+/* ===== Enhanced (kit-built) simulations: shared look and feel (inlined into every page by build.js) ===== */
+:root{
+  --bg:#0a0f1c; --panel:#111a2c; --panel2:#17223a; --line:#24324f; --text:#e9eef8; --muted:#8fa0bf; --grid:#1f2c47;
+  --accent:#5ad1ff; --accent-ink:#04121c; --good:#6ee7a0; --warn:#ffb454; --bad:#ff6b81;
+  --s0:#5ad1ff; --s1:#ffb454; --s2:#7ee787; --s3:#ff7b9c; --s4:#c4a1ff; --s5:#ffe66d;
+  --shadow:0 10px 30px rgba(0,0,0,.45); --r:12px;
+}
+:root[data-theme=light]{
+  --bg:#eef2f8; --panel:#ffffff; --panel2:#f3f6fb; --line:#d5dceb; --text:#172033; --muted:#5d6b85; --grid:#e3e8f2;
+  --accent:#0a72ae; --accent-ink:#ffffff; --good:#12924c; --warn:#a05c00; --bad:#d1344d;
+  --s0:#0b7fc2; --s1:#d97a00; --s2:#1b9e4b; --s3:#d6336c; --s4:#7048c8; --s5:#a08800;
+  --shadow:0 8px 24px rgba(30,50,90,.15);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+button,input,select{font:inherit;color:inherit}
+.k-top{display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;min-height:52px}
+.k-home{color:var(--muted);text-decoration:none;font-size:13px;white-space:nowrap}.k-home:hover{color:var(--accent)}
+.k-title{display:flex;align-items:baseline;gap:10px;min-width:0;flex:1}
+.k-title h1{font-size:19px;margin:0;font-weight:650;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.k-chip{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--accent);border:1px solid var(--accent);border-radius:99px;padding:1px 9px;white-space:nowrap;align-self:center}
+.k-blurb{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.k-actions{display:flex;gap:6px;flex:none;align-items:center}
+.k-btn{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:6px 12px;cursor:pointer;white-space:nowrap;transition:.12s;user-select:none}
+.k-btn:hover{border-color:var(--accent);color:var(--accent)}
+.k-btn:active{transform:translateY(1px)}
+.k-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.k-btn.primary:hover{filter:brightness(1.1);color:var(--accent-ink)}
+.k-btn.on{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--panel2))}
+:root[data-theme=light] .k-btn.on{color:color-mix(in srgb,var(--accent) 80%,#000)}
+.k-btn.small{padding:3px 9px;font-size:12.5px}
+.k-btn.danger:hover{border-color:var(--bad);color:var(--bad)}
+.k-main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 340px;min-height:0}
+.k-left{display:flex;flex-direction:column;min-width:0;min-height:0}
+.k-stage{flex:1;position:relative;min-height:0;background:#060a14;overflow:hidden}
+.k-stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.k-dock{flex:none;height:190px;display:flex;gap:1px;background:var(--line);border-top:1px solid var(--line)}
+.k-dock:empty{display:none}
+.k-dock>*{flex:1;min-width:0;background:var(--panel)}
+.k-chart{position:relative;height:100%;min-height:80px}
+.k-chart canvas{position:absolute;inset:0;width:100%;height:100%}
+.k-side{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.k-tabs{display:flex;border-bottom:1px solid var(--line);flex:none}
+.k-tabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;padding:10px 4px;cursor:pointer;color:var(--muted);font-weight:600}
+.k-tabs button.on{color:var(--accent);border-bottom-color:var(--accent)}
+.k-pane{flex:1;overflow-y:auto;padding:12px 14px 20px;display:none;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.k-pane.on{display:block}
+.k-group{margin-bottom:14px}
+.k-group>h3{font-size:11px;text-transform:uppercase;letter-spacing:1.1px;color:var(--muted);margin:0 0 8px;font-weight:700}
+.k-ctl{margin-bottom:10px}
+.k-ctl label{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-bottom:2px}
+.k-ctl label b{font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums}
+.k-ctl label b.k-typein{cursor:text;border-bottom:1px dashed currentColor;padding:0 1px}
+.k-ctl label b.k-typein:hover,.k-ctl label b.k-typein:focus{outline:1px solid var(--accent);outline-offset:1px;border-radius:3px}
+.k-typebox{width:9em;font:inherit;font-size:12.5px;padding:1px 4px;border-radius:4px;border:1px solid var(--accent);background:var(--panel-2,#1b2438);color:var(--text)}
+.k-ctl small{display:block;color:var(--muted);font-size:11.5px;line-height:1.3;margin-top:1px}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:none;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:9px;background:var(--line)}
+input[type=range]::-moz-range-track{height:5px;border-radius:9px;background:var(--line)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--accent);margin-top:-6.5px;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--accent)}
+input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;background:var(--accent);border:2px solid var(--panel);box-shadow:0 0 0 1px var(--accent)}
+.k-seg{display:flex;flex-wrap:wrap;gap:4px}
+.k-seg .k-btn{flex:1 1 auto;padding:5px 8px;font-size:13px;text-align:center}
+.k-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.k-row .k-btn{flex:1 1 auto;text-align:center}
+.k-toggle{display:flex;align-items:center;gap:9px;cursor:pointer;margin-bottom:9px;font-size:13px;user-select:none}
+.k-toggle i{flex:none;width:34px;height:19px;border-radius:99px;background:var(--line);position:relative;transition:.15s}
+.k-toggle i::after{content:"";position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:50%;background:var(--muted);transition:.15s}
+.k-toggle.on i{background:var(--accent)}.k-toggle.on i::after{left:17px;background:var(--accent-ink)}
+.k-read{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
+.k-read div{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:6px 9px}
+.k-read span{display:block;font-size:11px;color:var(--muted)}
+.k-read b{font-size:16px;font-variant-numeric:tabular-nums;font-weight:650}
+.k-mcard{border:1px solid var(--line);background:var(--panel2);border-radius:var(--r);padding:11px 12px;margin-bottom:10px}
+.k-mcard h4{margin:0 0 4px;font-size:14.5px;display:flex;gap:8px;align-items:center}
+.k-mcard h4 em{font-style:normal;flex:none;width:22px;height:22px;border-radius:50%;background:var(--line);display:grid;place-items:center;font-size:12px}
+.k-mcard.done h4 em{background:var(--good);color:#04130a}
+.k-mcard p{margin:0 0 8px;color:var(--muted);font-size:13px}
+.k-banner{position:absolute;left:12px;top:12px;max-width:min(520px,70%);background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--accent);border-radius:var(--r);padding:10px 34px 10px 13px;box-shadow:var(--shadow);z-index:5;backdrop-filter:blur(6px);font-size:13.5px}
+.k-banner b{color:var(--accent)}
+.k-banner .x{position:absolute;right:8px;top:6px;cursor:pointer;color:var(--muted);background:none;border:0;font-size:16px}
+.k-banner{padding-right:56px}.k-banner .fold{position:absolute;right:30px;top:5px;cursor:pointer;color:var(--muted);background:none;border:0;font-size:17px;line-height:1;padding:2px 4px}.k-banner .fold:hover,.k-banner .x:hover{color:var(--accent)}
+.k-banner.folded .k-bbody{display:none}.k-banner.folded .k-btitle{cursor:pointer}.k-banner.folded{padding-top:7px;padding-bottom:7px}
+.k-banner details{margin-top:6px;color:var(--muted)}.k-banner summary{cursor:pointer;color:var(--warn)}
+.k-tip{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(8,14,26,.82);color:#dfe8f7;border:1px solid #2b3a5c;border-radius:99px;padding:6px 16px;font-size:13px;pointer-events:none;z-index:4;transition:opacity .6s;white-space:nowrap}
+.k-hud{position:absolute;right:12px;top:12px;background:rgba(8,14,26,.72);color:#dfe8f7;border:1px solid #2b3a5c;border-radius:10px;padding:7px 11px;font-size:12.5px;z-index:3;pointer-events:none;font-variant-numeric:tabular-nums;line-height:1.5;text-align:right}
+.k-notes h3{font-size:14px;margin:14px 0 4px;color:var(--accent)}.k-notes h3:first-child{margin-top:0}
+.k-notes p,.k-notes li{font-size:13px;color:var(--text)}.k-notes ul{padding-left:18px;margin:4px 0}
+.k-pane a,.k-banner a{color:var(--accent);text-underline-offset:2px}.k-pane a:hover,.k-banner a:hover{text-decoration-thickness:2px}
+.k-notes code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12.5px}
+.k-overlay{position:fixed;inset:0;background:rgba(3,6,12,.7);display:none;z-index:50;backdrop-filter:blur(3px)}
+.k-overlay.on{display:grid;place-items:center}
+.k-modal{width:min(1180px,95vw);height:min(700px,92vh);background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);display:grid;grid-template-columns:290px 1fr;overflow:hidden}
+.k-blist{border-right:1px solid var(--line);overflow-y:auto;padding:14px}
+.k-blist h2{font-size:16px;margin:0 0 4px}.k-blist>p{color:var(--muted);font-size:12.5px;margin:0 0 12px}
+.k-bitem{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:8px;cursor:pointer}
+.k-bitem.on{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.k-bitem b{display:block;font-size:13.5px}.k-bitem span{color:var(--muted);font-size:12.5px}
+.k-bmain{display:flex;flex-direction:column;min-width:0;min-height:0;padding:14px 16px}
+.k-bhead{display:flex;gap:10px;align-items:flex-start}
+.k-bhead h3{margin:0;font-size:17px;flex:1}.k-bhead p{margin:3px 0 0;color:var(--muted);font-size:13px;font-weight:400}
+.k-bbar{display:flex;gap:10px;align-items:center;margin:10px 0 8px}
+.k-prog{flex:1;height:6px;background:var(--line);border-radius:9px;overflow:hidden}.k-prog i{display:block;height:100%;width:0;background:var(--accent)}
+.k-bchart{flex:1;min-height:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.k-bfoot{display:grid;grid-template-columns:1.2fr 1fr;gap:12px;height:150px;margin-top:10px}
+.k-btable{overflow:auto;border:1px solid var(--line);border-radius:10px;font-size:12.5px}
+.k-btable table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.k-btable th,.k-btable td{padding:3px 8px;text-align:right;border-bottom:1px solid var(--line)}
+.k-btable th{position:sticky;top:0;background:var(--panel2);color:var(--muted);font-weight:600}
+.k-bnote{overflow:auto;font-size:13px;color:var(--muted);background:var(--panel2);border-radius:10px;padding:9px 12px}
+.k-bnote b{color:var(--text)}
+kbd{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:12px}
+.k-tag{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.02em;padding:1px 7px;border-radius:99px;vertical-align:1px;white-space:nowrap;background:#35505a;color:#c9ecdf}
+.k-tag.adv{background:#4b3a78;color:#e3d6ff}.k-tag.beyond{background:#39465c;color:#cfdaf0}
+.k-idea{font-size:13px;margin:0 0 8px;line-height:1.4}.k-spec{font-size:12px;color:var(--muted);margin:0 0 10px}
+.k-pane>h3{font-size:14px;margin:14px 0 8px;color:var(--accent)}
+.k-q h4{font-size:12px}.k-q .k-marks{margin-left:auto;color:var(--muted);font-weight:400}.k-q p{color:var(--text);font-size:13.5px}
+.k-q details{font-size:13px;color:var(--muted)}.k-q summary{cursor:pointer;color:var(--warn)}.k-q details ul{padding-left:18px;margin:4px 0}
+.k-level{padding-bottom:4px}
+.k-tabs button{font-size:13px;padding-left:2px;padding-right:2px}
+.k-wsrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 10px;font-size:12.5px;color:var(--muted)}
+.k-mcard .btn+.btn,.k-mcard button+button{margin-left:6px}
+/* playback-speed control moved into the header (ui.headerSpeed) */
+.k-hspeed{display:flex;align-items:center;gap:10px;padding:0 6px 0 10px;margin:0 4px;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.k-hspeed .k-ctl{display:flex;align-items:center;gap:7px;margin:0}
+.k-hspeed .k-ctl.k-hoff{display:none}
+.k-hspeed .k-ctl label{display:contents}
+.k-hspeed .k-ctl label span{order:0;font-size:12.5px;color:var(--muted);white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.k-hspeed .k-ctl input[type=range]{order:1;width:96px}
+.k-hspeed .k-ctl label b,.k-hspeed .k-typebox{order:2;font-size:12.5px;white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.k-hspeed .k-typebox{width:6.5em}
+.k-hspeed .k-hunit{order:3;font-style:normal;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.k-hspeed .k-ctl>small{display:none}
+.k-hspeed .k-seg{order:1;flex-wrap:nowrap;gap:3px}
+.k-hspeed .k-seg .k-btn{flex:none;padding:3px 8px;font-size:12px}
+.k-group.k-emptied{display:none}
+@media (max-width:1400px){.k-blurb{display:none}.k-top{gap:10px}.k-top:has(.k-hspeed:not([style*="none"])) .k-chip{display:none}}
+</style></head><body>
+<script>
+"use strict";
+/* =====================================================================
+   K: the small shared toolkit behind the ★ enhanced simulations.
+   It builds the page frame (header, stage, chart dock, side panel),
+   the sliders and buttons, the live charts, the Investigations cards
+   and the Batch run window. Each simulation's own code (below this
+   script in the page) holds the science.
+   ===================================================================== */
+const K = (() => {
+  const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+  const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const col = i => cssVar("--s" + (i % 6));
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  // ---- Repeatable random numbers: the same seed always gives the same run ----
+  function rng(seed) {
+    let a = (seed >>> 0) || 1;
+    const r = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    r.gauss = () => { let u = 0; while (!u) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307179586 * r()); };
+    r.int = n => Math.floor(r() * n);
+    r.pick = arr => arr[Math.floor(r() * arr.length)];
+    return r;
+  }
+  // ---- Simple statistics ----
+  const mean = a => a.reduce((s, v) => s + v, 0) / (a.length || 1);
+  const sd = a => { if (a.length < 2) return 0; const m = mean(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) * (v - m), 0) / (a.length - 1)); };
+  const se = a => sd(a) / Math.sqrt(a.length || 1);
+  function linfit(pts) { // least-squares straight line through [x,y] points
+    const n = pts.length, mx = mean(pts.map(p => p[0])), my = mean(pts.map(p => p[1]));
+    let sxy = 0, sxx = 0, syy = 0; for (const [x, y] of pts) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; syy += (y - my) ** 2; }
+    const m = sxy / (sxx || 1); return { m, c: my - m * mx, r: sxy / Math.sqrt((sxx * syy) || 1), n };
+  }
+  function download(name, text) { const a = $("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+  const sig = (v, n = 3) => { if (v == null || !isFinite(v)) return "–"; if (v === 0) return "0"; const a = Math.abs(v); if (a >= 1e5 || a < 1e-3) return v.toExponential(n - 1); return String(+v.toPrecision(n)); };
+
+  // ---- Controls ----
+  /* Typing a value into a slider: read a displayed value ("2.2 mF", "4.7 × 10⁵ Pa", "£30,000", "−12 °C") as a number,
+     then search the slider's positions for the one whose display matches (copes with log scales and unit prefixes). */
+  const PRE = { p: 1e-12, n: 1e-9, "μ": 1e-6, "µ": 1e-6, u: 1e-6, m: 1e-3, k: 1e3, M: 1e6, G: 1e9 }, SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+  function parseVal(text) {
+    const t = String(text).replace(/[−–]/g, "-").replace(/[   ]/g, " ");
+    const m = t.match(/-?(?:\d{1,3}(?:[, ]\d{3})+|\d+)(?:\.\d+)?|-?\.\d+/);
+    if (!m) return null;
+    let v = parseFloat(m[0].replace(/[, ]/g, "")), rest = t.slice(m.index + m[0].length);
+    const pw = m[0] === "10" && rest.match(/^(?:\^\s*(-?\d+(?:\.\d+)?)|(⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))/);         // a bare power of ten: 10⁻⁹ or 10^6.5
+    if (pw) { v = Math.pow(10, pw[1] != null ? +pw[1] : (pw[2][0] === "⁻" ? -1 : 1) * +[...pw[2].replace("⁻", "")].map(c => SUP.indexOf(c)).join("")); rest = rest.slice(pw[0].length); }
+    const ex = rest.match(/^\s*(?:[×x*]\s*10\s*(?:\^\s*(-?\d+)|(⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))|[eE]([-+]?\d+))/);
+    if (ex) { const p = ex[1] != null ? +ex[1] : ex[3] != null ? +ex[3] : (ex[2][0] === "⁻" ? -1 : 1) * +[...ex[2].replace("⁻", "")].map(c => SUP.indexOf(c)).join(""); v *= Math.pow(10, p); rest = rest.slice(ex[0].length); }
+    const wd = rest.match(/^\s*(thousand|million|billion|trillion)\b/i);    // "1 million K"
+    if (wd) { v *= { thousand: 1e3, million: 1e6, billion: 1e9, trillion: 1e12 }[wd[1].toLowerCase()]; rest = rest.slice(wd[0].length); }
+    const pm = !wd && rest.match(/^\s*([pnμµumkMG])(?=[A-Za-zΩ°])/);
+    if (pm) v *= PRE[pm[1]];
+    return isFinite(v) ? { v, unit: rest } : null;
+  }
+  // what was typed, in the units on display unless a unit was typed too ("2.2", "2.2 mF" and "1e-6" all work)
+  function typedVal(raw, shown) {
+    const q = parseVal(raw); if (!q) return null;
+    if (/[A-Za-zμµΩ°%£$€]/.test(q.unit)) return q;
+    const s = parseVal(shown); return parseVal(raw + (s ? " " + s.unit.trim() : ""));
+  }
+  function invertSlider(lo, hi, st, g, target) {
+    const n = Math.max(1, Math.round((hi - lo) / st)), pos = i => +(lo + i * st).toFixed(10);
+    let e0 = 0, e1 = n;                                                       // ends may show words ("off"): step in to the first numbers
+    while (e0 < n && g(pos(e0)) == null && e0 < 60) e0++;
+    while (e1 > e0 && g(pos(e1)) == null && n - e1 < 60) e1--;
+    const a = g(pos(e0)), b = g(pos(e1));
+    if (a == null || b == null || a === b) return null;
+    const up = b > a;
+    if (up ? target < a : target > a) return pos(e0 > 0 ? 0 : e0);
+    if (up ? target > b : target < b) return pos(e1 < n ? n : e1);
+    let i0 = e0, i1 = e1, v0 = a, v1 = b;
+    while (i1 - i0 > 1) { const im = (i0 + i1) >> 1, vm = g(pos(im)); if (vm == null) break; if ((vm < target) === up) { i0 = im; v0 = vm; } else { i1 = im; v1 = vm; } }
+    return Math.abs(v0 - target) <= Math.abs(v1 - target) ? pos(i0) : pos(i1);
+  }
+  // try every position (cheap here: only the format function runs) and take the closest display; ties go to the one nearest the current setting
+  function nearestSlider(lo, hi, st, g, target, cur) {
+    const n = Math.max(1, Math.round((hi - lo) / st)); if (n > 20000) return invertSlider(lo, hi, st, g, target);
+    let best = null, be = Infinity, bd = Infinity;
+    for (let i = 0; i <= n; i++) { const p = +(lo + i * st).toFixed(10), v = g(p); if (v == null) continue; const e = Math.abs(v - target), d = Math.abs(p - cur); if (e < be - 1e-12 * Math.abs(target) || (Math.abs(e - be) <= 1e-12 * Math.abs(target) && d < bd)) { best = p; be = e; bd = d; } }
+    return best;
+  }
+  const scratch = document.createElement("div");
+  const textOf = html => { scratch.innerHTML = html; scratch.querySelectorAll("sup").forEach(x => x.replaceWith("^" + x.textContent)); return scratch.textContent; };
+  function slider(parent, o) {
+    const w = $("div", "k-ctl"), lab = $("label"), name = $("span", "", o.label), val = $("b", "k-typein"), inp = $("input");
+    inp.type = "range"; inp.min = o.min; inp.max = o.max; inp.step = o.step || 1; inp.value = o.value;
+    const fmt = o.fmt || (v => sig(v, 4) + (o.unit ? " " + o.unit : ""));
+    const show = () => val.innerHTML = fmt(+inp.value);
+    lab.append(name, val); w.append(lab, inp); if (o.tip) w.append($("small", "", o.tip)); parent.append(w); show();
+    inp.addEventListener("input", () => { show(); o.on && o.on(+inp.value); });
+    // click the value (or Tab to it and press Enter) to type one
+    const g = p => { let q = null; try { q = parseVal(textOf(fmt(p))); } catch (e) { } return q ? q.v : null; };
+    let numeric = true; try { const ends = [+o.min, (+o.min + +o.max) / 2, +o.max].map(g).filter(v => v != null); numeric = new Set(ends).size > 1; } catch (e) { }
+    if (!numeric) val.classList.remove("k-typein"); else { val.tabIndex = 0; val.title = "Click to type a value"; }
+    function edit() {
+      if (w.querySelector(".k-typebox")) return;
+      const shown = textOf(val.innerHTML), box = $("input", "k-typebox"); box.type = "text"; box.value = shown.trim(); box.setAttribute("aria-label", "Type a value for " + o.label);
+      val.style.display = "none"; val.after(box); box.focus(); box.select(); let done = false;
+      const finish = ok => {
+        if (done) return; done = true; const raw = box.value.trim(); box.remove(); val.style.display = "";
+        if (!ok || !raw || raw === shown.trim()) return; const t = typedVal(raw, shown); if (!t) return;
+        const p = nearestSlider(+o.min, +o.max, +(o.step || 1), g, t.v, +inp.value); if (p == null) return;
+        inp.value = p; show(); o.on && o.on(+inp.value);
+      };
+      box.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
+      box.addEventListener("blur", () => finish(true)); box.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); });
+    }
+    if (numeric) val.addEventListener("click", e => { e.preventDefault(); edit(); });
+    if (numeric) val.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); edit(); } });
+    return { el: w, get value() { return +inp.value; }, set(v, fire) { inp.value = v; show(); if (fire) o.on && o.on(+inp.value); } };
+  }
+  function seg(parent, o) {
+    const w = $("div", "k-ctl"); if (o.label) w.append($("label", "", `<span>${o.label}</span>`));
+    const row = $("div", "k-seg"); w.append(row); if (o.tip) w.append($("small", "", o.tip)); parent.append(w);
+    let value = o.value; const btns = [];
+    const paint = () => btns.forEach(([v, b]) => b.classList.toggle("on", v === value));
+    for (const [v, label, title] of o.options) { const b = $("button", "k-btn", label); if (title) b.title = title; b.onclick = () => { value = v; paint(); o.on && o.on(v); }; row.append(b); btns.push([v, b]); }
+    paint();
+    return { el: w, get value() { return value; }, set(v, fire) { value = v; paint(); if (fire) o.on && o.on(v); } };
+  }
+  function toggle(parent, o) {
+    const w = $("div", "k-toggle" + (o.value ? " on" : ""), `<i></i><span>${o.label}</span>`); parent.append(w); let value = !!o.value;
+    w.onclick = () => { value = !value; w.classList.toggle("on", value); o.on && o.on(value); };
+    return { el: w, get value() { return value; }, set(v, fire) { value = !!v; w.classList.toggle("on", value); if (fire) o.on && o.on(value); } };
+  }
+  function btn(parent, label, on, cls) { const b = $("button", "k-btn " + (cls || ""), label); b.onclick = on; parent.append(b); return b; }
+  function row(parent) { const r = $("div", "k-row"); parent.append(r); return r; }
+  function readout(parent, items) { // small tiles of live numbers
+    const g = $("div", "k-read"), map = {}; parent.append(g);
+    for (const [id, label] of items) { const d = $("div", "", `<span>${label}</span><b>–</b>`); g.append(d); map[id] = d.lastChild; }
+    return { el: g, set(id, v) { if (map[id].textContent !== String(v)) map[id].innerHTML = v; } };
+  }
+  function note(parent, html) { const s = $("small", "", html); s.style.cssText = "display:block;color:var(--muted);margin:-2px 0 10px;font-size:12px;line-height:1.35"; parent.append(s); return s; }
+
+  // ---- A canvas that stays sharp on high-DPI screens and follows its container's size ----
+  function canvas(parent, onresize) {
+    const cv = $("canvas"); parent.append(cv); const c = { el: cv, ctx: cv.getContext("2d"), w: 1, h: 1, dpr: 1 };
+    const fit = () => {
+      const w = parent.clientWidth, h = parent.clientHeight; if (!w || !h) return;
+      c.dpr = Math.min(window.devicePixelRatio || 1, 2); c.w = w; c.h = h; cv.width = Math.round(w * c.dpr); cv.height = Math.round(h * c.dpr);
+      c.ctx.setTransform(c.dpr, 0, 0, c.dpr, 0, 0); onresize && onresize(c);
+    };
+    new ResizeObserver(fit).observe(parent); fit(); return c;
+  }
+  // Pointer handling in the element's own pixel coordinates
+  function pointer(el, h) {
+    const pos = e => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, e }; };
+    let down = false;
+    el.addEventListener("pointerdown", e => { down = true; el.setPointerCapture(e.pointerId); h.down && h.down(pos(e)); });
+    el.addEventListener("pointermove", e => { const p = pos(e); if (down) h.drag && h.drag(p); else h.hover && h.hover(p); });
+    const up = e => { if (down) { down = false; h.up && h.up(pos(e)); } };
+    el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+    el.addEventListener("pointerleave", e => h.leave && h.leave(pos(e)));
+    el.addEventListener("contextmenu", e => e.preventDefault());
+  }
+
+  // ---- Charts ----
+  const charts = new Set();
+  function niceTicks(a, b, n) {
+    const span = (b - a) || 1, raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+    const step = (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p, t = [];
+    for (let v = Math.ceil(a / step - 1e-9) * step; v <= b + step * 1e-6; v += step) t.push(Math.abs(v) < step * 1e-9 ? 0 : v);
+    return { t, step };
+  }
+  // tick labels: very big or very small numbers in standard form, with enough digits that neighbouring ticks differ (2.4e+5, 2.6e+5…)
+  const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
+  /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
+     series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
+  function chart(parent, o = {}) {
+    const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
+    const ctx = cv.getContext("2d"); let last = [[], {}];
+    const api = { el: wrap, opts: o, draw(series, extra) { last = [series || [], extra || {}]; render(); }, redraw: () => render(), map: null };
+    function render() {
+      const W = wrap.clientWidth, H = wrap.clientHeight; if (W < 40 || H < 40) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+      const [series, ex] = last, q = Object.assign({}, o, ex);
+      const text = cssVar("--text"), muted = cssVar("--muted"), grid = cssVar("--grid");
+      // work out the axis ranges from the data unless they are fixed
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const s of series) for (const p of s.pts) { if (p[1] == null || !isFinite(p[1]) || !isFinite(p[0])) continue; const e = p[2] || 0, hw = s.type === "bars" ? (s.w || 0) / 2 : 0; if (p[0] - hw < x0) x0 = p[0] - hw; if (p[0] + hw > x1) x1 = p[0] + hw; if (p[1] - e < y0) y0 = p[1] - e; if (p[1] + e > y1) y1 = p[1] + e; }
+      for (const l of q.hlines || []) { if (l.y < y0) y0 = l.y; if (l.y > y1) y1 = l.y; }
+      if (!isFinite(x0)) { x0 = 0; x1 = 1; } if (!isFinite(y0)) { y0 = 0; y1 = 1; }
+      if (q.yZero || series.some(s => s.type === "bars")) { y0 = Math.min(0, y0); y1 = Math.max(0, y1); }
+      const py = (y1 - y0) * 0.08 || Math.abs(y1) * 0.1 || 1; if (q.yMin == null && y0 !== 0) y0 -= py; if (q.yMax == null) y1 += py;
+      if (x1 === x0) { x0 -= 0.5; x1 += 0.5; }
+      if (q.xMin != null) x0 = q.xMin; if (q.xMax != null) x1 = q.xMax; if (q.yMin != null) y0 = q.yMin; if (q.yMax != null) y1 = q.yMax;
+      const R = 12, T = 24, B = q.xLabel ? 34 : 22, ph = H - T - B, yt = niceTicks(y0, y1, Math.max(2, Math.floor(ph / 28)));
+      ctx.font = "11px Segoe UI,system-ui,sans-serif"; let yw = 0; for (const v of yt.t) yw = Math.max(yw, ctx.measureText(q.yFmt ? q.yFmt(v) : tickFmt(v, yt.step)).width);
+      const L = Math.max(54, Math.ceil(yw) + 26), pw = W - L - R;   // the left margin widens if the tick labels are long, so they never cover the axis title
+      const X = x => L + (x - x0) / (x1 - x0) * pw, Y = y => T + ph - (y - y0) / (y1 - y0) * ph;
+      api.map = { X, Y, x0, x1, y0, y1, L, T, pw, ph };
+      ctx.font = "11px Segoe UI,system-ui,sans-serif"; ctx.lineWidth = 1;
+      for (const b of q.bands || []) { ctx.fillStyle = b.color; ctx.fillRect(X(Math.max(x0, b.x0)), T, X(Math.min(x1, b.x1)) - X(Math.max(x0, b.x0)), ph); }
+      const xt = niceTicks(x0, x1, Math.max(2, Math.floor(pw / 70)));
+      ctx.strokeStyle = grid; ctx.fillStyle = muted; ctx.beginPath();
+      ctx.textAlign = "center"; ctx.textBaseline = "top";
+      for (const v of xt.t) { const x = Math.round(X(v)) + .5; ctx.moveTo(x, T); ctx.lineTo(x, T + ph); ctx.fillText(q.xFmt ? q.xFmt(v) : tickFmt(v, xt.step), x, T + ph + 4); }
+      ctx.textAlign = "right"; ctx.textBaseline = "middle";
+      for (const v of yt.t) { const y = Math.round(Y(v)) + .5; ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.fillText(q.yFmt ? q.yFmt(v) : tickFmt(v, yt.step), L - 5, y); }
+      ctx.stroke(); ctx.strokeStyle = muted; ctx.strokeRect(L + .5, T + .5, pw, ph);
+      if (q.xLabel) { ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.fillText(q.xLabel, L + pw / 2, H - 3); }
+      if (q.yLabel) { ctx.save(); ctx.translate(11, T + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(q.yLabel, 0, 0); ctx.restore(); }
+      ctx.save(); ctx.beginPath(); ctx.rect(L, T, pw, ph); ctx.clip();
+      series.forEach((s, i) => {
+        const c = s.color || col(i); ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = s.width || 1.8; ctx.setLineDash(s.dash || []); ctx.globalAlpha = s.alpha == null ? 1 : s.alpha;
+        const P = s.pts;
+        if (s.type === "bars") { const w = Math.max(1, Math.abs(X(s.w || 1) - X(0)) - 1); for (const p of P) { const yy = Y(p[1]); ctx.fillRect(X(p[0]) - w / 2, Math.min(yy, Y(0)), w, Math.abs(Y(0) - yy)); } }
+        else if (s.type === "dots" || s.type === "err") {
+          const r = s.r || 3;
+          for (const p of P) { if (p[1] == null || !isFinite(p[1])) continue; const x = X(p[0]), y = Y(p[1]); if (s.type === "err" && p[2]) { const e = Math.abs(Y(p[1] + p[2]) - y); ctx.beginPath(); ctx.moveTo(x, y - e); ctx.lineTo(x, y + e); ctx.moveTo(x - 4, y - e); ctx.lineTo(x + 4, y - e); ctx.moveTo(x - 4, y + e); ctx.lineTo(x + 4, y + e); ctx.stroke(); } ctx.beginPath(); ctx.arc(x, y, r, 0, 6.3); ctx.fill(); }
+        } else {
+          ctx.beginPath(); let pen = false;   // a missing value (null, NaN) leaves a gap in the line
+          for (const p of P) { if (p[1] == null || !isFinite(p[1])) { pen = false; continue; } const x = X(p[0]), y = Y(p[1]); pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; }
+          if (s.type === "area" && P.length) { ctx.stroke(); ctx.lineTo(X(P[P.length - 1][0]), Y(Math.max(y0, 0))); ctx.lineTo(X(P[0][0]), Y(Math.max(y0, 0))); ctx.globalAlpha *= s.fillAlpha == null ? .22 : s.fillAlpha; ctx.fill(); } else ctx.stroke();
+        }
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
+      });
+      for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
+      ctx.restore();
+      // title on the left, legend on the right
+      ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
+      for (let i = series.length - 1; i >= 0; i--) { const s = series[i]; if (!s.label) continue; const w = ctx.measureText(s.label).width; lx -= w; ctx.fillStyle = muted; ctx.fillText(s.label, lx, 12); lx -= 12; ctx.fillStyle = s.color || col(i); ctx.fillRect(lx, 8, 8, 8); lx -= 10; }
+      if (q.title) { // the title gives way (with an ellipsis) if the legend needs the room
+        ctx.font = "600 12px Segoe UI,system-ui,sans-serif"; ctx.fillStyle = text; let t = q.title; const room = lx - L - 8;
+        if (ctx.measureText(t).width > room) { while (t.length > 3 && ctx.measureText(t + "…").width > room) t = t.slice(0, -1); t = t.length > 3 ? t + "…" : ""; }
+        ctx.fillText(t, L, 12);
+      }
+    }
+    new ResizeObserver(render).observe(wrap); charts.add(api); return api;
+  }
+  function histogram(vals, bins, lo, hi) { // returns bar points [centre, count] and the bin width
+    if (lo == null) lo = Math.min(...vals); if (hi == null) hi = Math.max(...vals); if (hi === lo) { hi += .5; lo -= .5; }
+    const w = (hi - lo) / bins, c = new Array(bins).fill(0);
+    for (const v of vals) { const i = Math.floor((v - lo) / w); if (i >= 0 && i <= bins) c[Math.min(i, bins - 1)]++; }
+    return { pts: c.map((n, i) => [lo + (i + .5) * w, n]), w };
+  }
+
+  // ---- The page frame ----
+
+  let K_last = null;
+  /* ---- Worksheets ----
+     worksheetDoc(o, picks, opt) returns a printable HTML page: one A4 sheet per investigation card (o.missions) and per batch
+     experiment (o.batch), then teacher notes. picks = [{ kind: "m" | "b", item }]. opt = { file, teacher, results: { [batch title]: summary } } */
+  const wsCSS = `body{font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:#111;margin:0;background:#eee}.sheet{background:#fff;width:186mm;min-height:270mm;margin:12px auto;padding:12mm;box-sizing:border-box;page-break-after:always}
+  .top{display:flex;justify-content:space-between;color:#555;font-size:12px;border-bottom:1px solid #999;padding-bottom:4px}h1{font-size:20px;margin:10px 0 4px}h2{font-size:15px;margin:16px 0 6px;color:#14467a}.tag{font-size:11px;border:1px solid #14467a;border-radius:9px;padding:0 6px;color:#14467a;vertical-align:middle}
+  .q{background:#eef4fb;border-left:4px solid #14467a;padding:8px 10px}.lines div{border-bottom:1px solid #aaa;height:26px}.box{border:1px solid #aaa;height:110px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #888;padding:4px 6px;height:24px;text-align:center;font-size:13px}th{background:#f2f2f2}
+  ol{margin:4px 0 4px 20px;padding:0}.bar{position:sticky;top:0;background:#14467a;color:#fff;padding:8px 16px;display:flex;gap:12px;align-items:center}.bar button{font:inherit;padding:4px 12px;cursor:pointer}.note{background:#fafafa;border:1px solid #ccc;padding:8px 10px;margin:8px 0}
+  .grid{height:200px;border:1px solid #888;background-image:linear-gradient(#ddd 1px,transparent 1px),linear-gradient(90deg,#ddd 1px,transparent 1px);background-size:20px 20px;position:relative}
+  @media print{body{background:#fff}.bar{display:none}.sheet{margin:0;width:auto;min-height:0}}`;
+  const wsLines = n => `<div class="lines">${"<div></div>".repeat(n)}</div>`;
+  function worksheetDoc(o, picks, opt = {}) {
+    const file = opt.file || (location.pathname.split("/").pop() || "the simulation"), nM = (o.missions || []).length, nB = (o.batch || []).length;
+    const tagA = x => x.lvl === "adv" ? ' <span class="tag">A level</span>' : "", head = (k, n, of) => `<div class="top"><span>${o.title} · ${k} ${n} of ${of}</span><span>Name ____________________ &nbsp; Date __________</span></div>`;
+    const sheets = picks.map(({ kind, item: x }) => {
+      if (kind === "m") {
+        const n = o.missions.indexOf(x) + 1;
+        return `<div class="sheet">${head("Investigation", n, nM)}<h1>${x.title}${tagA(x)}</h1>
+<h2>1 · Set it up</h2><ol><li>Open <b>${file}</b>${x.lvl === "adv" ? " and choose <b>Advanced (A level)</b> in the Controls tab" : ""}.</li><li>Open the <b>Investigate</b> tab and press <b>Set it up ▸</b> on “${x.title}”. It sets everything up for you.</li><li>You can still change the controls afterwards to test your ideas.</li></ol>
+<h2>2 · The question</h2><div class="q">${x.q}</div>
+<h2>3 · Predict</h2><p>Before you watch, write what you think will happen, and why.</p>${wsLines(3)}
+<h2>4 · Observe and record</h2><p>Watch the simulation and try the controls. Record what you changed, what you saw and any readings (from the Readings panel or the graphs).</p>
+<table><tr><th style="width:30%">What I changed</th><th>What I saw or measured</th><th style="width:22%">Reading</th></tr>${"<tr><td></td><td></td><td></td></tr>".repeat(5)}</table>
+<h2>5 · Answer the question</h2>${wsLines(4)}
+<h2>6 · Explain</h2><p>Use the science to explain your answer. Open <b>The model</b> tab: which rule or assumption in the model causes what you saw? Would the real world behave the same way?</p>${wsLines(4)}</div>`;
+      }
+      const n = o.batch.indexOf(x) + 1, reps = x.reps || (x.xs ? 6 : 200);
+      const rec = x.xs ? `<table><tr><th>${x.xLabel}</th><th>mean</th><th>SD</th><th>SE</th>${x.theory ? "<th>theory</th>" : ""}<th>difference from theory, in SEs</th></tr>${x.xs.map(v => `<tr><td>${v}</td><td></td><td></td><td></td>${x.theory ? "<td></td>" : ""}<td></td></tr>`).join("")}</table>`
+        : `<table><tr><th>runs</th><th>mean</th><th>SD</th><th>SE</th><th>min</th><th>max</th>${x.theory != null ? "<th>theory</th>" : ""}</tr><tr><td></td><td></td><td></td><td></td><td></td><td></td>${x.theory != null ? "<td></td>" : ""}</tr></table><p>Sketch the histogram:</p><div class="grid"></div>`;
+      return `<div class="sheet">${head("Batch experiment", n, nB)}<h1>${x.title}</h1>
+<h2>1 · Set it up</h2><ol><li>Open <b>${file}</b> and press <b>📊 Batch run</b>.</li><li>Click the experiment “${x.title}”. It sets everything up for you.</li><li>Press <b>▶ Run</b> and wait for it to finish (${x.xs ? `${x.xs.length} settings × ${reps} runs` : `${reps} runs`}).</li></ol>
+<div class="q"><b>${x.question}</b>${x.how ? `<br><small>${x.how}</small>` : ""}</div>
+<h2>2 · Predict before you run it</h2><p>${x.xs ? `How do you think <b>${x.yLabel}</b> will change as <b>${x.xLabel}</b> goes from ${x.xs[0]} to ${x.xs[x.xs.length - 1]}? Sketch your prediction, then give your reason.` : `What average do you expect for <b>${x.yLabel}</b>? Will every run give the same answer? Give your reason.`}</p>${x.xs ? `<div class="grid" style="height:150px"></div>` : ""}${wsLines(2)}
+<h2>3 · Record the results</h2><p>Copy the numbers from the table under the graph${x.theory != null ? " (theory: " + (x.theoryLabel || "the theory line") + ")" : ""}.</p>${rec}
+<h2>4 · Think about it</h2><ol><li>Does the simulation agree with the theory${x.theory == null ? " (or with your prediction)" : ""}? Use the difference in standard errors (or how close the points are to the line) to say how well.${wsLines(2)}</li>
+<li>Why don't all the runs give the same answer? What would happen to the standard error with four times as many runs?${wsLines(2)}</li>
+<li>Open <b>The model</b> tab. Name one simplification that could make the model differ from real life.${wsLines(2)}</li></ol></div>`;
+    });
+    let notes = "";
+    if (opt.teacher !== false) {
+      notes = `<div class="sheet"><div class="top"><span>${o.title} · Teacher notes</span><span>${file}</span></div><h1>Teacher notes</h1>` + picks.map(({ kind, item: x }) => {
+        if (kind === "m") return `<h2>Investigation ${o.missions.indexOf(x) + 1}: ${x.title}${tagA(x)}</h2><div class="note"><b>What to look for:</b> ${x.hint || "–"}</div>`;
+        const r = opt.results && opt.results[x.title], th = x.theory == null ? "" : x.xs ? x.xs.map(v => `${v}: ${sig(x.theory(v))}`).join(" · ") : sig(+x.theory);
+        return `<h2>Batch experiment ${o.batch.indexOf(x) + 1}: ${x.title}</h2><div class="note">${x.note || ""}${th ? `<br><b>Theory (${x.theoryLabel || "theory"}):</b> ${th}` : ""}${r ? `<br><b>Result from a test run:</b> ${r}` : ""}</div>`;
+      }).join("") + `</div>`;
+    }
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${o.title} – worksheets</title><style>${wsCSS}</style></head><body><div class="bar"><b>${o.title} – worksheets</b><span>${picks.length} sheet${picks.length > 1 ? "s" : ""}${opt.teacher !== false ? ", then teacher notes" : ""}. Print, or save as PDF.</span><button onclick="print()">🖨 Print</button></div>${sheets.join("")}${notes}</body></html>`;
+  }
+  // run one batch experiment straight through (fixed seeds) and summarise it, for teacher notes
+  function batchSummary(e, seed0 = 12345) {
+    const rows = []; let i = 0;
+    if (e.xs) { for (let r = 0; r < (e.reps || 6); r++) for (const x of e.xs) { const y = e.run(x, rng(seed0 + (i++) * 101), rng(seed0 + 7919 * (r + 1))); if (y != null && isFinite(y)) rows.push([x, +y]); } return e.xs.map(x => { const g = rows.filter(q => q[0] === x).map(q => q[1]); return g.length ? `${x}: ${sig(mean(g))} ± ${sig(se(g))}` : `${x}: –`; }).join(" · ") + ` (mean ± SE, ${e.reps || 6} runs each)`; }
+    for (let r = 0; r < (e.reps || 200); r++) { const y = e.run(0, rng(seed0 + (i++) * 101)); if (y != null && isFinite(y)) rows.push(+y); }
+    return `mean ${sig(mean(rows))}, SD ${sig(sd(rows))}, SE ${sig(se(rows))} from ${rows.length} runs`;
+  }
+  function openDoc(html, name) { const w = window.open("", "_blank"); if (w) { w.document.open(); w.document.write(html); w.document.close(); } else download(name, html); }
+  // ---- Sound (Web Audio). Pages that ask for it (app option `sound`) get a 🔇/🔊 button in the header.
+  //      It is OFF until someone presses it, so a room full of laptops stays quiet; nothing plays while it is off.
+  //      tone(f, {dur, vol, type, at, glide}) plays a note; noise({dur, vol, filter, freq, at}) a hiss, thump or rumble;
+  //      click() a Geiger-style tick; hum() a continuous tone you retune every frame (it fades out if not updated). ----
+  const sound = (() => {
+    let ctx = null, master = null, on = false, buf = null; const live = new Set(), hums = [], fns = [];
+    const ready = () => on && ctx && ctx.state === "running";
+    async function enable(v) {
+      on = !!v;
+      if (on) { try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); if (!master) { master = ctx.createGain(); master.gain.value = 0.7; master.connect(ctx.destination); } await ctx.resume(); } catch (e) { on = false; } }
+      else stop();
+      fns.forEach(f => f(on));
+    }
+    const track = n => { live.add(n); n.onended = () => live.delete(n); };
+    function tone(f, o = {}) {
+      if (!ready() || !(f > 15) || f > ctx.sampleRate / 2) return;
+      const t = ctx.currentTime + 0.01 + (o.at || 0), dur = o.dur || 0.3, vol = o.vol == null ? 0.3 : o.vol, a = Math.min(o.attack || 0.008, dur / 2);
+      const osc = ctx.createOscillator(), g = ctx.createGain(); osc.type = o.type || "sine"; osc.frequency.setValueAtTime(f, t); if (o.glide) osc.frequency.exponentialRampToValueAtTime(Math.max(16, o.glide), t + dur);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+      osc.connect(g); g.connect(master); osc.start(t); osc.stop(t + dur + 0.02); track(osc);
+    }
+    function noise(o = {}) {
+      if (!ready()) return;
+      if (!buf) { buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate); const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+      const t = ctx.currentTime + 0.01 + (o.at || 0), dur = o.dur || 0.2, vol = o.vol == null ? 0.3 : o.vol, a = Math.min(o.attack || 0.004, dur / 2);
+      const src = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain(); src.buffer = buf; src.loop = true;
+      fl.type = o.filter || "lowpass"; fl.frequency.value = o.freq || 1000; if (o.sweep) fl.frequency.exponentialRampToValueAtTime(o.sweep, t + dur);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+      src.connect(fl); fl.connect(g); g.connect(master); src.start(t, Math.random()); src.stop(t + dur + 0.02); track(src);
+    }
+    const click = (o = {}) => noise({ dur: 0.012, vol: o.vol == null ? 0.5 : o.vol, filter: "highpass", freq: 1800, at: o.at });
+    function hum(type = "sine") {
+      let osc = null, g = null, last = 0;
+      const h = {
+        set(f, vol = 0.15) { if (!ready()) { h.kill(); return; } if (!osc) { osc = ctx.createOscillator(); g = ctx.createGain(); osc.type = type; g.gain.value = 0; osc.connect(g); g.connect(master); osc.start(); } const t = ctx.currentTime; osc.frequency.setTargetAtTime(Math.max(16, f), t, 0.02); g.gain.setTargetAtTime(vol, t, 0.04); last = performance.now(); },
+        kill() { if (osc) { try { g.gain.setTargetAtTime(0, ctx.currentTime, 0.03); osc.stop(ctx.currentTime + 0.25); } catch (e) { } osc = null; } },
+        stale() { return osc && performance.now() - last > 250; }
+      };
+      hums.push(h); return h;
+    }
+    function stop() { for (const n of live) { try { n.stop(); } catch (e) { } } live.clear(); hums.forEach(h => h.kill()); }
+    setInterval(() => hums.forEach(h => { if (h.stale()) h.kill(); }), 200);    // a hum nobody is updating (paused, other view) fades away
+    document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
+    return { enable, ready, tone, noise, click, hum, stop, get on() { return on; }, onChange: f => fns.push(f) };
+  })();
+  /* ---- WebGL helper (K.gl) ----
+     A small, stable toolkit so that simulations can draw with the graphics card without re-writing the same boilerplate.
+     Shaders are written in GLSL ES 1.00 ("precision mediump float; attribute/varying/gl_FragColor"), which runs on both
+     WebGL2 and WebGL1. Everything is documented in tools/kit/README.md ("WebGL").
+       K.gl.create(parent, { dprMax, alpha, antialias, onResize, message, fallback, onLost })  → view { el, gl, gl2, w, h, dpr, ok }  (or ok: false + a message)
+       K.gl.program(gl, vertexSrc, fragmentSrc)   → program with .use() and .set({ uName: value, uTex: texture })
+       K.gl.quad(gl)                              → full-screen quad: q.draw(program)  (vertex shader: K.gl.QUAD_VS, gives vUv)
+       K.gl.floatType(gl, { blend })              → the best renderable float format: { type, internal, format, kind: "float"|"half"|"byte" }
+       K.gl.target(gl, w, h, { float, blend, filter, wrap, data }) → one texture + framebuffer
+       K.gl.pingpong(gl, w, h, opts)              → { read, write, swap(), w, h, kind }  (step a grid simulation on the GPU)
+       K.gl.points(gl, { aName: size, ... })      → geometry: g.set("aName", Float32Array), g.draw(program, count, mode)
+       K.gl.screenshot(name, canvases…)           → saves the canvases, layered in order, as one PNG file */
+  const glKit = (() => {
+    const QUAD_VS = `attribute vec2 aPos; varying vec2 vUv; void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+    function noGL(parent, msg) {
+      const d = $("div", "k-nogl", msg || "<b>This view needs WebGL</b>, which this browser or computer has switched off.<br>Try Chrome or Edge, and check that “Use graphics acceleration” is on in the browser's settings. The Batch run still works.");
+      d.style.cssText = "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px;color:var(--muted);font-size:14px;line-height:1.5;z-index:1";
+      parent.append(d); return d;
+    }
+    // a small note in the corner of the stage (not blocking it), e.g. when a page falls back to its 2D drawing; "" hides it
+    function notice(parent, html) {
+      let n = parent.querySelector(":scope > .k-glnote");
+      if (!n) { n = $("div", "k-glnote"); n.style.cssText = "position:absolute;left:10px;bottom:10px;z-index:3;max-width:55%;padding:4px 9px;border-radius:6px;background:rgba(8,12,24,.8);color:#ffcf8a;font-size:11.5px;line-height:1.35;pointer-events:none"; parent.append(n); }
+      n.innerHTML = html || ""; n.style.display = html ? "" : "none"; return n;
+    }
+    // a WebGL canvas that fills its parent, follows its size and stays sharp (up to dprMax device pixels per CSS pixel)
+    function create(parent, o = {}) {
+      const el = $("canvas"); parent.append(el);
+      const attrs = { alpha: !!o.alpha, antialias: o.antialias !== false, preserveDrawingBuffer: true, premultipliedAlpha: false, powerPreference: "high-performance" };
+      let gl = null, gl2 = false;
+      if (!o.webgl1) { try { gl = el.getContext("webgl2", attrs); gl2 = !!gl; } catch (e) { } }
+      if (!gl) { try { gl = el.getContext("webgl", attrs) || el.getContext("experimental-webgl", attrs); } catch (e) { } }
+      const v = { el, gl, gl2, ok: !!gl, w: 1, h: 1, dpr: 1, message: null };
+      // o.fallback (html): the page can still draw without WebGL, so say so in a small corner note instead of covering the stage
+      if (!gl) { el.style.display = "none"; v.message = o.fallback ? notice(parent, o.fallback) : noGL(parent, o.message); return v; }
+      const fit = () => {
+        const w = parent.clientWidth, h = parent.clientHeight; if (!w || !h) return;
+        v.dpr = Math.min(window.devicePixelRatio || 1, o.dprMax || 1.5); v.w = w; v.h = h;
+        const W = Math.round(w * v.dpr), H = Math.round(h * v.dpr); if (el.width !== W || el.height !== H) { el.width = W; el.height = H; }
+        o.onResize && o.onResize(v);
+      };
+      v.resize = fit; new ResizeObserver(fit).observe(parent); fit();
+      el.addEventListener("webglcontextlost", e => {
+        e.preventDefault(); v.ok = false;
+        if (o.fallback) { el.style.display = "none"; v.message = notice(parent, o.lostText || "The graphics card stopped (WebGL context lost): carrying on with the simpler drawing. Reload the page to get it back."); }
+        else if (!v.message) v.message = noGL(parent, "<b>The graphics card stopped drawing this view.</b><br>Reload the page to start it again.");
+        o.onLost && o.onLost(v);   // a page with a 2D fallback switches to it here
+      });
+      return v;
+    }
+    // compile and link, with readable errors (the offending line is printed with the message)
+    function compile(gl, type, src) {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(s) || "", m = /ERROR: \d+:(\d+)/.exec(log), lines = src.split("\n");
+        const where = m ? `\n  line ${m[1]}: ${(lines[+m[1] - 1] || "").trim()}` : "";
+        throw new Error(`K.gl: ${type === gl.VERTEX_SHADER ? "vertex" : "fragment"} shader did not compile: ${log.trim()}${where}`);
+      }
+      return s;
+    }
+    function program(gl, vs, fs) {
+      const p = gl.createProgram(); gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+      gl.bindAttribLocation(p, 0, "aPos"); gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error("K.gl: shader program did not link: " + gl.getProgramInfoLog(p));
+      // find every uniform and how to set it, so .set({ uTime: 1.5, uRes: [w, h], uTex: texture }) just works
+      const U = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < n; i++) {
+        const info = gl.getActiveUniform(p, i), name = info.name.replace(/\[0\]$/, ""), loc = gl.getUniformLocation(p, info.name), t = info.type, arr = info.size > 1;
+        const f = { [gl.FLOAT]: arr ? "1fv" : "1f", [gl.FLOAT_VEC2]: "2fv", [gl.FLOAT_VEC3]: "3fv", [gl.FLOAT_VEC4]: "4fv", [gl.INT]: arr ? "1iv" : "1i", [gl.BOOL]: "1i", [gl.INT_VEC2]: "2iv", [gl.FLOAT_MAT2]: "m2", [gl.FLOAT_MAT3]: "m3", [gl.FLOAT_MAT4]: "m4", [gl.SAMPLER_2D]: "tex" }[t] || "1f";
+        U[name] = { loc, f };
+      }
+      const api = { prog: p, uniforms: U, gl };
+      api.use = () => { gl.useProgram(p); return api; };
+      api.set = vals => {
+        gl.useProgram(p); let unit = 0;
+        for (const k in U) if (U[k].f === "tex") U[k].unit = unit++;   // fixed texture units, in declaration order
+        for (const k in vals) {
+          const u = U[k]; if (!u) continue; const v = vals[k];          // a uniform the shader optimised away is quietly ignored
+          if (u.f === "tex") { gl.activeTexture(gl.TEXTURE0 + u.unit); gl.bindTexture(gl.TEXTURE_2D, v && v.tex ? v.tex : v); gl.uniform1i(u.loc, u.unit); }
+          else if (u.f === "m2" || u.f === "m3" || u.f === "m4") gl["uniformMatrix" + u.f[1] + "fv"](u.loc, false, v);
+          else if (u.f === "1f") gl.uniform1f(u.loc, +v); else if (u.f === "1i") gl.uniform1i(u.loc, v === true ? 1 : v === false ? 0 : v | 0);
+          else gl["uniform" + u.f](u.loc, v);
+        }
+        return api;
+      };
+      return api;
+    }
+    // two triangles covering the screen: every pixel runs the fragment shader once (grids, fractals, ray tracing)
+    function quad(gl) {
+      const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      return {
+        draw(pr, target) {
+          if (target !== undefined) bindTarget(gl, target);
+          pr.use(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+      };
+    }
+    // which floating-point textures can this card draw into? Checked once per context by actually trying.
+    const fcache = new WeakMap();
+    function floatType(gl, o = {}) {
+      // o.blend: the target will be drawn into with blending (e.g. adding up particle deposits). 32-bit floats only blend
+      // with EXT_float_blend, so without it the half-float format is chosen instead.
+      const key = o.blend ? "b" : "n", c = fcache.get(gl) || {}; fcache.set(gl, c); if (c[key]) return c[key];
+      const gl2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext, tries = [];
+      if (gl2) {
+        if (gl.getExtension("EXT_color_buffer_float")) tries.push({ type: gl.FLOAT, internal: gl.RGBA32F, format: gl.RGBA, kind: "float", linear: !!gl.getExtension("OES_texture_float_linear") }, { type: gl.HALF_FLOAT, internal: gl.RGBA16F, format: gl.RGBA, kind: "half", linear: true });
+        else if (gl.getExtension("EXT_color_buffer_half_float")) tries.push({ type: gl.HALF_FLOAT, internal: gl.RGBA16F, format: gl.RGBA, kind: "half", linear: true });
+      } else {
+        if (gl.getExtension("OES_texture_float")) { gl.getExtension("WEBGL_color_buffer_float"); tries.push({ type: gl.FLOAT, internal: gl.RGBA, format: gl.RGBA, kind: "float", linear: !!gl.getExtension("OES_texture_float_linear") }); }
+        const h = gl.getExtension("OES_texture_half_float"); if (h) { gl.getExtension("EXT_color_buffer_half_float"); tries.push({ type: h.HALF_FLOAT_OES, internal: gl.RGBA, format: gl.RGBA, kind: "half", linear: !!gl.getExtension("OES_texture_half_float_linear") }); }
+      }
+      let pick = { type: gl.UNSIGNED_BYTE, internal: gl.RGBA, format: gl.RGBA, kind: "byte", linear: true };
+      for (const t of tries) {
+        const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx); gl.texImage2D(gl.TEXTURE_2D, 0, t.internal, 4, 4, 0, t.format, t.type, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tx, 0);
+        const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteTexture(tx);
+        if (ok && (!o.blend || t.kind !== "float" || gl.getExtension("EXT_float_blend"))) { pick = t; break; }
+      }
+      c[key] = pick; return pick;
+    }
+    // a texture you can draw into (a framebuffer). opts: float (true = best float type), filter "nearest"|"linear", wrap "clamp"|"repeat", data (typed array to start from)
+    function target(gl, w, h, o = {}) {
+      const ft = o.float ? floatType(gl, o) : { type: gl.UNSIGNED_BYTE, internal: gl.RGBA, format: gl.RGBA, kind: "byte", linear: true };
+      const tex = gl.createTexture(), fb = gl.createFramebuffer(), lin = o.filter === "linear" && ft.linear;
+      const t = { tex, fb, w, h, kind: ft.kind, type: ft.type };
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, lin ? gl.LINEAR : gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, lin ? gl.LINEAR : gl.NEAREST);
+      const wr = o.wrap === "repeat" ? gl.REPEAT : gl.CLAMP_TO_EDGE; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wr); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wr);
+      t.upload = data => {   // data: Float32Array (float targets) or Uint8Array, 4 numbers per texel; half floats are converted for you
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        let d = data || null;
+        if (d && ft.kind === "half") { gl.texImage2D(gl.TEXTURE_2D, 0, ft.internal, w, h, 0, ft.format, ft.type, toHalf(d)); return t; }
+        if (d && ft.kind === "byte" && d instanceof Float32Array) { const b = new Uint8Array(d.length); for (let i = 0; i < d.length; i++) b[i] = Math.max(0, Math.min(255, Math.round(d[i] * 255))); d = b; }
+        gl.texImage2D(gl.TEXTURE_2D, 0, ft.internal, w, h, 0, ft.format, ft.type, d); return t;
+      };
+      t.upload(o.data);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      t.read = (x = 0, y = 0, rw = w, rh = h) => {   // copy all of it (or a rectangle) back to the CPU. Slow: tests and occasional measurements only. Floats 0–1 for byte targets.
+        bindTarget(gl, t); let out;
+        if (ft.kind === "byte") { const b = new Uint8Array(4 * rw * rh); gl.readPixels(x, y, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, b); out = Float32Array.from(b, q => q / 255); }
+        else { out = new Float32Array(4 * rw * rh); gl.readPixels(x, y, rw, rh, gl.RGBA, gl.FLOAT, out); }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); return out;
+      };
+      t.dispose = () => { gl.deleteTexture(tex); gl.deleteFramebuffer(fb); };
+      return t;
+    }
+    function toHalf(f) {   // Float32Array → Uint16Array of half floats (used only when uploading starting data)
+      const out = new Uint16Array(f.length), fv = new Float32Array(1), iv = new Uint32Array(fv.buffer);
+      for (let i = 0; i < f.length; i++) { fv[0] = f[i]; const x = iv[0], s = (x >> 16) & 0x8000, e = ((x >> 23) & 0xff) - 112, m = x & 0x7fffff; out[i] = e <= 0 ? s : e >= 31 ? s | 0x7c00 : s | (e << 10) | (m >> 13); }
+      return out;
+    }
+    // draw into a target (or null = the screen), with the viewport set to match
+    function bindTarget(gl, t) { gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fb : null); if (t) gl.viewport(0, 0, t.w, t.h); else gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight); }
+    // two targets: read the old state from .read, draw the new state into .write, then swap()
+    function pingpong(gl, w, h, o = {}) {
+      const a = target(gl, w, h, o), b = target(gl, w, h, o);
+      const pp = { read: a, write: b, w, h, kind: a.kind, swap() { const t = pp.read; pp.read = pp.write; pp.write = t; return pp; }, upload(d) { pp.read.upload(d); pp.write.upload(d); return pp; }, dispose() { a.dispose(); b.dispose(); } };
+      return pp;
+    }
+    // points (or lines, triangles): one buffer per attribute, e.g. points(gl, { aPos: 3, aCol: 4 }); g.set("aPos", positions); g.draw(prog, n)
+    function points(gl, layout) {
+      const bufs = {};
+      for (const k in layout) bufs[k] = { buf: gl.createBuffer(), size: typeof layout[k] === "number" ? layout[k] : layout[k].size, type: (layout[k].type) || gl.FLOAT, norm: !!layout[k].normalized, n: 0 };
+      const g = {
+        set(name, data, usage) { const b = bufs[name]; gl.bindBuffer(gl.ARRAY_BUFFER, b.buf); gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.DYNAMIC_DRAW); b.n = data.length / b.size; return g; },
+        draw(pr, count, mode) {
+          pr.use(); const used = [];
+          for (const k in bufs) { const loc = gl.getAttribLocation(pr.prog, k); if (loc < 0) continue; const b = bufs[k]; gl.bindBuffer(gl.ARRAY_BUFFER, b.buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, b.size, b.type, b.norm, 0, 0); used.push(loc); }
+          const n = count == null ? Math.min(...Object.values(bufs).map(b => b.n)) : count;
+          if (n > 0) gl.drawArrays(mode == null ? gl.POINTS : mode, 0, n);
+          for (const loc of used) if (loc !== 0) gl.disableVertexAttribArray(loc);
+          return g;
+        }
+      };
+      return g;
+    }
+    // layer the canvases (WebGL first, then 2D labels on top) into one PNG and download it
+    function screenshot(name, ...cvs) {
+      cvs = cvs.flat().filter(Boolean).map(c => c.el || c); if (!cvs.length) return null;
+      const W = cvs[0].width, H = cvs[0].height, out = document.createElement("canvas"); out.width = W; out.height = H; const x = out.getContext("2d");
+      x.fillStyle = getComputedStyle(cvs[0].parentNode || document.body).backgroundColor || "#000"; x.fillRect(0, 0, W, H);
+      for (const c of cvs) x.drawImage(c, 0, 0, W, H);
+      const url = out.toDataURL("image/png");
+      if (name !== false) { const a = $("a"); a.href = url; a.download = (name || "screenshot").replace(/\.png$/i, "") + ".png"; document.body.append(a); a.click(); a.remove(); }
+      return url;
+    }
+    /* GLSL you can paste into a fragment shader (before main) to read a grid texture smoothly:
+         vec4 bicubic(sampler2D t, vec2 n, vec2 p)   n = grid size in cells, p = position in cells (cell centres at 0, 1, 2…)
+       Catmull-Rom interpolation of all four channels between cell centres (edges clamped), limited to the range
+       of the four nearest cells so a sharp spike does not get dark or bright rings round it. */
+    const BICUBIC = `vec4 kCell(sampler2D t, vec2 n, vec2 i) { return texture2D(t, (clamp(i, vec2(0.0), n - 1.0) + 0.5) / n); }
+vec4 kCR(float t) { float t2 = t * t, t3 = t2 * t; return vec4(-0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1.0, -1.5 * t3 + 2.0 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2); }
+vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
+  vec2 i = floor(p), f = p - i; vec4 wx = kCR(f.x), wy = kCR(f.y), s = vec4(0.0);
+  for (int y = 0; y < 4; y++) { vec4 row = vec4(0.0); for (int x = 0; x < 4; x++) row += wx[x] * kCell(t, n, i + vec2(float(x) - 1.0, float(y) - 1.0)); s += wy[y] * row; }
+  vec4 a = kCell(t, n, i), b = kCell(t, n, i + vec2(1.0, 0.0)), c = kCell(t, n, i + vec2(0.0, 1.0)), d = kCell(t, n, i + 1.0);
+  return clamp(s, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));
+}
+`;
+    // draw into part of the screen: a rectangle in CSS pixels measured from the top left (as on a 2D canvas), e.g. a letterboxed picture
+    function viewportRect(view, x, y, w, h) { const d = view.dpr, gl = view.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(Math.round(x * d), Math.round((view.h - y - h) * d), Math.round(w * d), Math.round(h * d)); }
+    return { create, program, quad, floatType, target, pingpong, points, screenshot, bindTarget, viewportRect, noGL, notice, QUAD_VS, BICUBIC };
+  })();
+  function app(o) {
+    document.title = o.title + " · Science Simulations";
+    const saved = (() => { try { return localStorage.getItem("k-theme"); } catch (e) { return null; } })();
+    if (saved) document.documentElement.dataset.theme = saved;
+    const top = $("header", "k-top"), main = $("main", "k-main");
+    top.innerHTML = `<a class="k-home" href="${o.home || "../../index.html"}" title="Back to the list of simulations">◂ All simulations</a>
+      <div class="k-title"><span class="k-chip">${o.subject}</span><h1 title="${o.title}">${o.title}</h1><span class="k-blurb">${o.blurb || ""}</span></div><div class="k-actions"></div>`;
+    const act = top.querySelector(".k-actions");
+    const left = $("section", "k-left"), stage = $("div", "k-stage"), dock = $("div", "k-dock"), side = $("aside", "k-side");
+    left.append(stage, dock); main.append(left, side); document.body.append(top, main);
+    const ui = { stage, dock, side, playing: true, speed: 1, canvas: fn => canvas(stage, fn), config: o };
+    const wsName = o.title.replace(/\W+/g, "-").toLowerCase() + "-worksheet.html";
+    ui.worksheet = (picks, teacher) => openDoc(worksheetDoc(o, picks, { teacher }), wsName);
+    ui.allPicks = () => (o.missions || []).map(item => ({ kind: "m", item })).concat((o.batch || []).map(item => ({ kind: "b", item })));
+    // header buttons
+    const bPlay = btn(act, "⏸ Pause", () => ui.setPlaying(!ui.playing)); bPlay.title = "Space bar";
+    ui.setPlaying = p => { ui.playing = p; bPlay.innerHTML = p ? "⏸ Pause" : "▶ Play"; bPlay.classList.toggle("primary", !p); };
+    if (o.step) btn(act, "⏭ Step", () => { ui.setPlaying(false); o.step(); }).title = "Advance one step while paused";
+    if (o.reset) btn(act, "↺ Reset", () => o.reset());
+    // the simulation's playback-speed control sits here, beside Pause / Step / Reset (see ui.headerSpeed below)
+    const hSpeed = $("div", "k-hspeed"); hSpeed.style.display = "none"; act.append(hSpeed);
+    if (o.batch) btn(act, "📊 Batch run", () => openBatch(), "").title = "Run the model many times and plot the results against theory";
+    if (o.sound) { const bS = btn(act, "🔇 Sound", () => sound.enable(!sound.on)); bS.title = typeof o.sound === "string" ? o.sound : "Turn sound on or off (off to start with)"; sound.onChange(v => { bS.innerHTML = v ? "🔊 Sound" : "🔇 Sound"; bS.classList.toggle("primary", v); }); }
+    btn(act, "◐", () => { const t = document.documentElement.dataset.theme === "light" ? "" : "light"; document.documentElement.dataset.theme = t; try { localStorage.setItem("k-theme", t); } catch (e) { } charts.forEach(c => c.redraw()); ui.onTheme && ui.onTheme(); }).title = "Light / dark";
+    btn(act, "⛶", () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).title = "Full screen";
+    addEventListener("keydown", e => { if (e.code === "Space" && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { e.preventDefault(); ui.setPlaying(!ui.playing); } if (e.key === "Escape") ov.classList.remove("on"); });
+    // side panel tabs
+    const tabs = $("nav", "k-tabs"), panes = {}; side.append(tabs);
+    const names = [["controls", "Controls"], ["missions", "Investigate"]].concat(o.revise ? [["revise", "Revise"]] : [], [["notes", "The model"]]);
+    const show = id => { if (id === "revise" && ui.renderRevise) ui.renderRevise(); for (const [k] of names) { panes[k].classList.toggle("on", k === id); panes[k]._tab.classList.toggle("on", k === id); } };
+    for (const [k, label] of names) { const b = $("button", "", label); b.onclick = () => show(k); tabs.append(b); panes[k] = $("div", "k-pane" + (k === "notes" ? " k-notes" : "")); panes[k]._tab = b; side.append(panes[k]); }
+    show("controls"); ui.controls = panes.controls; ui.showTab = show;
+    ui.group = title => { const g = $("div", "k-group", title ? `<h3>${title}</h3>` : ""); panes.controls.append(g); return g; };
+    panes.notes.innerHTML = o.notes || "";
+    // investigations: each card sets the simulation up and pins its question over the stage
+    let banner = null;
+    ui.mission = m => {
+      if (banner) banner.remove(); banner = null; if (!m) return;
+      // the question box: ✕ closes it; – folds it down to its title line so it stops covering the picture (click the title to open it again)
+      banner = $("div", "k-banner", `<button class="x" title="Close">✕</button><button class="fold" title="Fold away (click the title to open again)">–</button><b class="k-btitle">${m.title}</b><div class="k-bbody">${m.q}${m.hint ? `<details><summary>What to look for</summary>${m.hint}</details>` : ""}</div>`);
+      const fold = on => { banner.classList.toggle("folded", on); banner.querySelector(".fold").textContent = on ? "+" : "–"; banner.querySelector(".fold").title = on ? "Show the question" : "Fold away (click the title to open again)"; placeHud(); };
+      banner.querySelector(".x").onclick = () => { banner.remove(); banner = null; placeHud(); };
+      banner.querySelector(".fold").onclick = () => fold(!banner.classList.contains("folded"));
+      banner.querySelector(".k-btitle").onclick = () => banner.classList.contains("folded") && fold(false);
+      stage.append(banner); placeHud();
+    };
+    if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
+    const mcards = (o.missions || []).map(m => {
+      const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
+      panes.missions.append(c); return [m, c];
+    });
+    /* ---- Level (Standard / Advanced) and the Revise tab ----
+       o.levels = { std: "Standard (iGCSE)", adv: "Advanced (A level)", specs: { std: "...", adv: "..." } }
+       o.revise = { ideas: [{ lvl: "std"|"adv"|"beyond", tag, text }], questions: [{ lvl, q, marks, ans }] }   (q and ans may be functions, so they can use the numbers on screen)
+       Advanced shows everything; Standard hides anything marked "adv". */
+    ui.level = "std"; try { const l = localStorage.getItem("k-level"); if (l === "adv" || l === "std") ui.level = l; } catch (e) { }
+    if (!o.levels) ui.level = "adv";
+    const val = v => typeof v === "function" ? v() : v;
+    function renderLevel() {
+      let k = 0; for (const [m, c] of mcards) { const on = m.lvl !== "adv" || ui.level === "adv"; c.style.display = on ? "" : "none"; if (on) { k++; if (!c.classList.contains("done")) c.querySelector("em").textContent = k; } }
+      if (!o.revise) return; const P = panes.revise, see = x => x.lvl !== "adv" || ui.level === "adv", tagName = { std: "std", adv: "adv", beyond: "beyond" };
+      P.innerHTML = (o.levels ? `<p class="k-spec">${o.levels.specs[ui.level]}</p>` : "") + `<h3>Key ideas</h3>` + o.revise.ideas.filter(see).map(x => `<div class="k-idea"><span class="k-tag ${tagName[x.lvl]}">${x.tag}</span> ${val(x.text)}</div>`).join("") +
+        `<h3>Exam practice</h3>` + o.revise.questions.filter(see).map((x, i) => `<div class="k-mcard k-q"><h4><em>${i + 1}</em><span class="k-tag ${tagName[x.lvl]}">${x.lvl === "adv" ? "A level" : x.lvl === "beyond" ? "Beyond the spec" : "GCSE"}</span><span class="k-marks">[${x.marks} mark${x.marks > 1 ? "s" : ""}]</span></h4><p>${val(x.q)}</p><details><summary>Mark scheme</summary>${val(x.ans)}</details></div>`).join("");
+      if (o.revise.questions.some(x => typeof x.q === "function")) btn(P, "↻ Use the numbers on screen now", renderLevel, "small");
+    }
+    if (o.levels) { const lg = $("div", "k-group k-level"); panes.controls.append(lg); const sg = seg(lg, { value: ui.level, options: [["std", o.levels.std], ["adv", o.levels.adv]], on: v => { ui.level = v; try { localStorage.setItem("k-level", v); } catch (e) { } hint.textContent = o.levels.specs[v]; renderLevel(); ui.onLevel && ui.onLevel(v); } }); const hint = $("small", "", o.levels.specs[ui.level]); hint.style.cssText = "display:block;color:var(--muted);font-size:11.5px;margin-top:-4px"; lg.append(hint); ui.setLevel = v => sg.set(v, true); }
+    try { renderLevel(); } catch (e) { setTimeout(renderLevel, 0); }   // questions may use values the simulation has not set up yet
+    ui.renderRevise = renderLevel;
+    /* ui.headerSpeed(control, { label }) moves a speed slider (or Slow/Fast buttons) made with K.slider / K.seg
+       from the Controls tab up into the header bar. It is the same control, so the simulation's own code
+       (ctl.speed.set(...), investigations, mode switches) keeps working. If the group it came from is hidden
+       (for example a mode that does not use it), the header copy is hidden too; a group left with only its
+       heading is hidden. A label like "Speed (minutes per second)" shows as "Speed" with the bracket after the value. */
+    const hsList = [];
+    ui.headerSpeed = (c, opt = {}) => {
+      const el = c.el, from = el.parentNode, name = el.querySelector("label > span"), tip = el.querySelector(":scope > small");
+      const full = name ? name.textContent : "", m = /^(.*?)\s*\((.+)\)$/.exec(full);
+      el.title = full + (tip ? " · " + tip.textContent : "");
+      if (name) name.textContent = opt.label || (m ? m[1] : full);
+      if (m && !opt.label) { const u = $("i", "k-hunit", m[2]); (el.querySelector("label") || el).append(u); }
+      el.classList.add("k-hctl"); hSpeed.append(el); hSpeed.style.display = ""; hsList.push({ el, from }); syncSpeed();
+      return c;
+    };
+    function syncSpeed() {
+      let any = false;
+      for (const { el, from } of hsList) {
+        if (from.classList.contains("k-group") && ![...from.children].some(x => x.tagName !== "H3")) from.classList.add("k-emptied");
+        let hide = false; for (let x = from; x && x !== panes.controls && x !== document.body; x = x.parentNode) if (x.style.display === "none" || x.hidden) { hide = true; break; }
+        el.classList.toggle("k-hoff", hide); if (!hide && el.style.display !== "none") any = true;
+      }
+      hSpeed.style.display = any ? "" : "none";
+    }
+    setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
+    function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
+      const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
+      if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
+      const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
+      if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
+    }
+    // floating hint and heads-up text over the stage
+    let tipEl = null, tipT = 0;
+    ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
+    ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
+    let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
+    // animation loop: step(dt) only while playing, draw() every frame
+    ui.run = (step, draw) => { let t0 = performance.now(); const f = t => { const dt = Math.min(0.05, (t - t0) / 1000); t0 = t; if (ui.playing && !ov.classList.contains("on")) step(dt); draw(dt); requestAnimationFrame(f); }; requestAnimationFrame(f); };
+
+    // ---- Batch run window ----
+    const ov = $("div", "k-overlay"); document.body.append(ov);
+    let bstate = null;
+    function openBatch() {
+      ov.classList.add("on"); if (bstate) return;
+      const modal = $("div", "k-modal"), list = $("div", "k-blist", `<h2>📊 Batch run</h2><p>Runs the model many times without drawing it, then compares the results with theory. Pick a question:</p>`), mainB = $("div", "k-bmain");
+      modal.append(list, mainB); ov.append(modal); ov.addEventListener("pointerdown", e => { if (e.target === ov) ov.classList.remove("on"); });
+      mainB.innerHTML = `<div class="k-bhead"><h3></h3></div><div class="k-bbar"></div><div class="k-bchart"></div><div class="k-bfoot"><div class="k-btable"></div><div class="k-bnote"></div></div>`;
+      const head = mainB.querySelector("h3"), bar = mainB.querySelector(".k-bbar"), tbl = mainB.querySelector(".k-btable"), noteEl = mainB.querySelector(".k-bnote");
+      btn(mainB.querySelector(".k-bhead"), "✕ Close", () => ov.classList.remove("on"));
+      const ch = chart(mainB.querySelector(".k-bchart"), {});
+      const bRun = btn(bar, "▶ Run", () => runExp(), "primary"), prog = $("div", "k-prog", "<i></i>"), status = $("span", "", ""); status.style.cssText = "color:var(--muted);font-size:12.5px;min-width:110px";
+      const bCsv = btn(bar, "⬇ CSV", () => bstate.rows.length && download(o.title.replace(/\W+/g, "-").toLowerCase() + "-batch.csv", bstate.csv()));
+      bar.insertBefore(prog, bCsv); bar.insertBefore(status, bCsv);
+      btn(bar, "📄 Worksheet", () => ui.worksheet([{ kind: "b", item: bstate.exp }], true)).title = "A printable worksheet for this experiment";
+      bstate = { exp: null, rows: [], token: 0, csv() { const e = this.exp; return [(e.xs ? e.xLabel + "," : "") + "repeat,seed," + e.yLabel].concat(this.rows.map(r => (e.xs ? r[0] + "," : "") + r[1] + "," + r[2] + "," + r[3])).join("\n"); } };
+      const items = o.batch.map(e => { const b = $("button", "k-bitem", `<b>${e.title}</b><span>${e.question}</span>`); b.onclick = () => pick(e); list.append(b); return [e, b]; });
+      function pick(e) { bstate.token++; bstate.exp = e; bRun.textContent = "▶ Run"; bRun.onclick = () => runExp(); bstate.rows = []; items.forEach(([x, b]) => b.classList.toggle("on", x === e)); head.innerHTML = `${e.title}<p>${e.question} ${e.how || ""}</p>`; noteEl.innerHTML = `<b>Why do the points scatter?</b> ${e.note || "Each run starts from different random numbers, so results vary. The mean of several runs is more trustworthy than any single run, and the standard error says how trustworthy."}`; tbl.innerHTML = ""; status.textContent = e.xs ? `${e.xs.length} settings × ${e.reps || 6} runs` : `${e.reps || 200} runs`; prog.firstChild.style.width = 0; paint(); }
+      function paint() {
+        const e = bstate.exp, rows = bstate.rows, series = [], extra = { title: "", xLabel: e.xs ? e.xLabel : e.yLabel, yLabel: e.xs ? e.yLabel : "number of runs" };
+        if (e.xs) {
+          const groups = e.xs.map(x => rows.filter(r => r[0] === x).map(r => r[3])), done = e.xs.map((x, i) => [x, groups[i]]).filter(g => g[1].length);
+          if (e.theory) {
+            // the theory curve is drawn smoothly between the settings; a theory that only exists AT the settings (a table, a whole number of things) is drawn through those points instead
+            const th = x => { try { const y = e.theory(x); return y == null || !isFinite(y) ? null : +y; } catch (er) { return null; } };
+            const a = Math.min(...e.xs), b = Math.max(...e.xs); let tp = []; for (let i = 0; i <= 80; i++) { const x = a + (b - a) * i / 80; tp.push([x, th(x)]); }
+            const atXs = [...e.xs].sort((u, v) => u - v).map(x => [x, th(x)]); if (tp.some(q => q[1] == null) && atXs.every(q => q[1] != null)) tp = atXs;
+            series.push({ pts: tp, color: cssVar("--s1"), label: e.theoryLabel || "theory", dash: [6, 4] }); }
+          series.push({ pts: rows.map(r => [r[0], r[3]]), type: "dots", color: cssVar("--s0"), alpha: .3, r: 2.5, label: "single runs" });
+          series.push({ pts: done.map(([x, g]) => [x, mean(g), se(g)]), type: "err", color: cssVar("--s0"), r: 4.5, label: "mean ± SE" });
+          let fitTxt = "";
+          if (e.fit && done.length > 2) { const f = linfit(done.map(([x, g]) => [x, mean(g)])), a = Math.min(...e.xs), b = Math.max(...e.xs); series.push({ pts: [[a, f.m * a + f.c], [b, f.m * b + f.c]], color: cssVar("--s2"), label: "best-fit line" }); fitTxt = `<tr><td colspan="6" style="text-align:left">Best-fit line: gradient <b>${sig(f.m)}</b>, intercept ${sig(f.c)}, r = ${f.r.toFixed(3)}</td></tr>`; }
+          extra.xMin = Math.min(...e.xs) - (Math.max(...e.xs) - Math.min(...e.xs)) * .05; extra.xMax = Math.max(...e.xs) + (Math.max(...e.xs) - Math.min(...e.xs)) * .05; if (e.yMin != null) extra.yMin = e.yMin; if (e.yMax != null) extra.yMax = e.yMax;
+          tbl.innerHTML = `<table><tr><th>${e.xLabel}</th><th>runs</th><th>mean</th><th>SD</th><th>SE</th>${e.theory ? "<th>theory</th>" : ""}</tr>` + done.map(([x, g]) => `<tr><td>${sig(x, 4)}</td><td>${g.length}</td><td>${sig(mean(g))}</td><td>${sig(sd(g))}</td><td>${sig(se(g))}</td>${e.theory ? `<td>${sig(e.theory(x))}</td>` : ""}</tr>`).join("") + fitTxt + "</table>";
+        } else {
+          const v = rows.map(r => r[3]);
+          if (v.length) { const h = histogram(v, e.bins || 24, e.lo, e.hi); series.push({ pts: h.pts, w: h.w, type: "bars", color: cssVar("--s0"), alpha: .8 }); extra.vlines = [{ x: mean(v), color: cssVar("--s2"), label: "mean " + sig(mean(v)) }]; if (e.theory != null) { extra.vlines.push({ x: +e.theory, color: cssVar("--s1"), label: (e.theoryLabel || "theory") + " " + sig(+e.theory), row: 1 }); series.push({ pts: [[+e.theory, 0]], type: "dots", r: 0.01, alpha: 0 }); } }   // an invisible point keeps the theory line on the chart even if every run misses it
+          tbl.innerHTML = v.length ? `<table><tr><th>runs</th><th>mean</th><th>SD</th><th>SE</th><th>min</th><th>max</th>${e.theory != null ? "<th>theory</th>" : ""}</tr><tr><td>${v.length}</td><td>${sig(mean(v))}</td><td>${sig(sd(v))}</td><td>${sig(se(v))}</td><td>${sig(Math.min(...v))}</td><td>${sig(Math.max(...v))}</td>${e.theory != null ? `<td>${sig(+e.theory)}</td>` : ""}</tr></table>` : "";
+        }
+        ch.opts.xFmt = null; ch.draw(series, extra);
+      }
+      function runExp() {
+        const e = bstate.exp, token = ++bstate.token; bstate.rows = []; const tasks = [];
+        if (e.xs) { for (let r = 0; r < (e.reps || 6); r++) for (const x of e.xs) tasks.push([x, r]); } else for (let r = 0; r < (e.reps || 200); r++) tasks.push([0, r]);
+        let i = 0; const seed0 = (Date.now() % 100000) * 7 + 1; bRun.textContent = "■ Stop"; bRun.onclick = () => { bstate.token++; fin(); };
+        const fin = () => { bRun.textContent = "▶ Run again"; bRun.onclick = () => runExp(); paint(); };
+        (function slice() {
+          if (token !== bstate.token) return; const t = performance.now();
+          while (i < tasks.length && performance.now() - t < 40) { const [x, r] = tasks[i], seed = seed0 + i * 101; const y = e.run(x, rng(seed), rng(seed0 + 7919 * (r + 1))); /* 3rd argument: the same random numbers for every x within one repeat */ if (y != null && isFinite(y)) bstate.rows.push([x, r + 1, seed, +(+y).toPrecision(6)]); i++; }
+          prog.firstChild.style.width = (100 * i / tasks.length) + "%"; status.textContent = `${i} / ${tasks.length} runs`; paint();
+          if (i < tasks.length) setTimeout(slice, 0); else fin();
+        })();
+      }
+      pick(o.batch[0]);
+    }
+    ui.openBatch = openBatch;
+    K_last = ui;
+    return ui;
+  }
+  return { gl: glKit, sound, $, cssVar, col, clamp, lerp, rng, mean, sd, se, linfit, download, sig, slider, seg, toggle, btn, row, readout, note, canvas, pointer, chart, histogram, app, worksheetDoc, batchSummary, get ui() { return K_last; } };
+})();
+</script>
+<script>
+/* =====================================================================
+   CLOUD CHAMBER
+   A diffusion cloud chamber: a box with a cold black floor (dry ice,
+   about −78 °C) and a felt strip round the top soaked in isopropyl
+   alcohol. Alcohol vapour sinks and cools, so just above the floor
+   there is a thin "sensitive layer" (a couple of cm deep) where the vapour
+   is SUPERSATURATED: it wants to condense but has nothing to condense on.
+
+   A charged particle passing through knocks electrons off air molecules
+   (it IONISES them). The ions are perfect seeds: alcohol droplets grow on
+   them within a fraction of a second, leaving a line of mist that shows
+   the particle's path, like a jet's vapour trail. A lamp at the side makes
+   the droplets shine against the black floor.
+
+   What the tracks tell you (all of it comes from the physics below):
+     ALPHA (helium nucleus, charge +2): heavy and slow, so it ionises
+       strongly: a short, thick, straight track. Every alpha of the same
+       energy stops at the same distance (its RANGE), and the track gets
+       thicker near the end (the Bragg peak), where it is slowest.
+     BETA (electron, charge −1): light and fast, ionises weakly: a thin,
+       faint track, knocked sideways by collisions with nuclei (multiple
+       scattering), curling up as it slows at the end.
+     MUON (cosmic ray, from showers in the upper atmosphere): very fast,
+       a thin dead-straight line, often right across the chamber.
+     GAMMA: uncharged, so it leaves no track. Now and then it knocks an
+       electron out of an atom (Compton scattering), and that electron's
+       track starts from nowhere in the middle of the chamber.
+
+   The physics used:
+     • alpha range (Geiger's rule, air at 15 °C and 101 kPa):
+                 R = 0.318 E^1.5   cm  (E in MeV, good for 4–8 MeV)
+       scaled by the air's density: R ∝ 1/ρ ∝ T/p. The sensitive layer is
+       cold (−25 °C), so tracks are about 14% shorter than the textbook value.
+     • energy loss along an alpha track follows from the same rule:
+       dE/dx ∝ (distance still to go)^(−1/3), so it peaks at the end.
+     • electrons lose energy at about 1.55 β^(−1.65) MeV cm²/g (a fit to
+       the NIST ESTAR tables for air) and scatter with the Highland angle
+       θ₀ = 13.6 MeV/(βpc) √(x/X₀) (radiation length of air X₀ = 36.6 g/cm²).
+     • a magnetic field B (pointing out of the floor) bends every charged
+       particle in a circle of radius r = p / (BQ); positive and negative
+       charges bend opposite ways.
+   ===================================================================== */
+"use strict";
+const RCH = 14;                 // radius of the sensitive area (cm)
+const LAYER = 2.5;              // depth of the sensitive layer (cm)
+const T_LAYER = 248;            // temperature of the sensitive layer (K), about −25 °C
+const P_ATM = 101.3;            // normal air pressure (kPa)
+const ME = 0.511, MALPHA = 3727.4;          // rest energies (MeV) of an electron and an alpha particle
+const C_SI = 2.998;             // r (cm) = p (MeV/c) ÷ (2.998 × Q × B (T)): from r = p / (BQ) with these units
+const SRC = { x: -11, y: 0, z: 1.0 };       // the tip of the source holder (cm)
+const SOURCE_SPREAD = 0.5;      // the holder lets particles out within ±0.5 rad (about ±29°) of straight across
+const LN2 = Math.LN2;
+const T_RN220 = 55.6, T_PO216 = 0.145;      // half-lives (s) of radon-220 (thoron) and polonium-216
+const FPS = 30;                 // the "camera" logs pair delays to the nearest frame, as a phone video would
+
+// ---------------- Air ----------------
+const rho = env => 1.225e-3 * (env.p / P_ATM) * (288 / T_LAYER);           // density of the air (g/cm³)
+const rangeScale = env => (P_ATM / env.p) * (T_LAYER / 288);                 // range compared with air at 15 °C, 101.3 kPa
+const alphaRange = (E, env) => 0.318 * Math.pow(E, 1.5) * rangeScale(env);  // Geiger's rule (cm)
+const alphaEnergyFromRange = (R, env) => Math.pow(R / (0.318 * rangeScale(env)), 2 / 3);
+// momentum (MeV/c) of a particle with kinetic energy T and rest energy m: (pc)² = T² + 2Tmc²
+const momentum = (T, m) => Math.sqrt(T * T + 2 * T * m);
+const radius = (T, m, Q, B) => B === 0 ? Infinity : momentum(T, m) / (C_SI * Math.abs(Q) * Math.abs(B));   // cm
+// electron: rough CSDA range in air (Katz–Penfold), used only to choose a sensible step length
+const eRange = (T, env) => 0.412 * Math.pow(T, 1.265 - 0.0954 * Math.log(T)) / rho(env);
+
+// ---------------- Sources ----------------
+// Thorium-232 chain (an old gas-lamp mantle): every alpha in the chain, in secular equilibrium. w = share of the alphas.
+const TH_ALPHAS = [["Th-232", 4.01, 1], ["Th-228", 5.42, 1], ["Ra-224", 5.69, 1], ["Rn-220", 6.29, 1], ["Po-216", 6.78, 1], ["Bi-212", 6.05, 0.36], ["Po-212", 8.78, 0.64]];
+const TH_BETAS = [["Ac-228", 2.13], ["Pb-212", 0.57], ["Bi-212", 2.25]];   // about one beta for every two alphas
+const RN_BG = [["Rn-222", 5.49], ["Po-218", 6.00], ["Po-214", 7.69]];       // radon in the room's air
+const SOURCES = {
+  none: { name: "No source (background only)", short: "" },
+  am: { name: "Americium-241 (alpha, 5.49 MeV)", short: "Am-241" },
+  th: { name: "Thorium gas mantle (alphas and betas)", short: "Th-232" },
+  sr: { name: "Strontium-90 (beta)", short: "Sr-90" },
+  bi: { name: "Bismuth-207 (electrons of fixed energy)", short: "Bi-207" },
+  co: { name: "Cobalt-60 (gamma)", short: "Co-60" },
+  rn: { name: "Thoron gas, radon-220 (puffed in)", short: "" },
+  mys: { name: "Mystery source", short: "?" }
+};
+const BG = { mu: 2.5, rn: 0.08, e: 0.4 };   // background tracks per second: cosmic muons, radon alphas, stray electrons
+
+// pick a beta energy (MeV) from an allowed spectrum N(T) ∝ p E (Q − T)² (no Coulomb correction), by rejection
+function betaEnergy(Q, r) { const f = T => momentum(T, ME) * (T + ME) * (Q - T) * (Q - T); let fm = 0; for (let i = 1; i < 40; i++) fm = Math.max(fm, f(Q * i / 40)); fm *= 1.1;
+  for (let k = 0; k < 500; k++) { const T = r() * Q; if (r() * fm < f(T)) return Math.max(0.005, T); } return Q / 3; }
+function thoriumAlpha(r) { let u = r() * 6, k = 0; for (; k < TH_ALPHAS.length - 1; k++) { u -= TH_ALPHAS[k][2]; if (u < 0) break; } return TH_ALPHAS[k]; }
+function poisson(m, r) { if (m <= 0) return 0; if (m > 40) return Math.max(0, Math.round(m + Math.sqrt(m) * r.gauss())); let L = Math.exp(-m), k = 0, p = 1; do { k++; p *= r(); } while (p > L); return k - 1; }
+
+/* ---------------- Tracks ----------------
+   A track is a list of points (x, y in cm on the floor; z height in the layer) with the energy lost per cm (keV/cm) at each.
+   vis[i] = 1 if point i is inside the sensitive layer (only there do droplets form). */
+function newTrack(kind, Q, E, label) { return { kind, Q, E, label, x: [], y: [], z: [], de: [], vis: [], kids: [] }; }
+function push(t, x, y, z, de) { t.x.push(x); t.y.push(y); t.z.push(z); t.de.push(de); t.vis.push(z >= 0 && z <= LAYER && x * x + y * y < RCH * RCH ? 1 : 0); }
+// straight distance between the first and last visible points: what a ruler laid on the photo measures
+function trackLength(t) { let a = -1, b = -1; for (let i = 0; i < t.x.length; i++) if (t.vis[i]) { if (a < 0) a = i; b = i; } return a < 0 ? 0 : Math.hypot(t.x[b] - t.x[a], t.y[b] - t.y[a]); }
+// unit vector from an angle in the floor's plane (ang) and an elevation above it (el)
+const dir3 = (ang, el) => [Math.cos(el) * Math.cos(ang), Math.cos(el) * Math.sin(ang), Math.sin(el)];
+// turn the direction about the vertical (the field's direction) by angle a
+function rotZ(d, a) { const c = Math.cos(a), s = Math.sin(a), x = d[0] * c - d[1] * s, y = d[0] * s + d[1] * c; d[0] = x; d[1] = y; }
+
+// ALPHA: slows steadily (Geiger's rule), so its range is fixed by its energy; the field bends it with r = p/(2eB)
+function alphaTrack(x, y, z, d, E, env, r, label) {
+  const t = newTrack("a", 2, E, label), R = alphaRange(E, env) * (1 + 0.012 * r.gauss()), k = 0.318 * rangeScale(env), ds = 0.02;   // range straggling about 1.2%
+  d = d.slice(); let s = 0;
+  while (s < R) {
+    const rem = Math.max(0.004, R - s), Es = Math.pow(rem / k, 2 / 3), dEdx = 1000 * (2 / 3) * Math.pow(1 / k, 2 / 3) * Math.pow(rem, -1 / 3);   // keV/cm
+    push(t, x, y, z, Math.min(dEdx, 4000));
+    if (env.B) rotZ(d, -C_SI * 2 * env.B * ds / momentum(Es, MALPHA));   // positive charge, field out of the floor: turns clockwise
+    const st = Math.min(ds, rem); x += d[0] * st; y += d[1] * st; z += d[2] * st; s += st;
+    if (x * x + y * y > RCH * RCH * 1.05) break;   // hit the wall
+  }
+  push(t, x, y, z, 4000); t.range = R; return t;
+}
+// ELECTRON (or positron, Q = +1): followed in small steps, losing energy, scattering and bending, in 3D (it can leave the layer)
+function electronTrack(x, y, z, d, T, Q, env, r, label, maxSteps = 5000) {
+  const t = newTrack("e", Q, T, label), rh = rho(env), X0 = 36.6 / rh; d = d.slice();
+  for (let k = 0; k < maxSteps && T > 0.004; k++) {
+    const p = momentum(T, ME), beta = p / (T + ME), dEdx = 1.55 * Math.pow(beta, -1.65) * rh;   // MeV/cm
+    push(t, x, y, z, dEdx * 1000);
+    const ds = Math.max(0.004, Math.min(0.15, eRange(T, env) / 40));
+    // multiple scattering: two small random kicks at right angles to the direction of travel (Highland, without its log term)
+    const th = 0.8 * 13.6 / (beta * p) * Math.sqrt(ds / X0), a = th * r.gauss(), b = th * r.gauss();
+    let u = Math.abs(d[2]) < 0.9 ? [-d[1], d[0], 0] : [0, -d[2], d[1]]; const ul = Math.hypot(u[0], u[1], u[2]); u = [u[0] / ul, u[1] / ul, u[2] / ul];
+    const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+    for (let i = 0; i < 3; i++) d[i] += a * u[i] + b * v[i]; const dl = Math.hypot(d[0], d[1], d[2]); d[0] /= dl; d[1] /= dl; d[2] /= dl;
+    if (env.B) rotZ(d, -Q * C_SI * env.B * ds / p);   // the magnetic force: Q = −1 turns anticlockwise
+    x += d[0] * ds; y += d[1] * ds; z += d[2] * ds; T -= dEdx * ds;
+    if (x * x + y * y > RCH * RCH * 1.1 || z < -0.05) break;   // the wall, or the floor (it stops in the cold plate)
+    if (z > 4) break;                                          // gone up into the chamber; it will not come back down to the layer
+  }
+  push(t, x, y, z, 30000); return t;
+}
+// MUON: from a cosmic-ray shower, coming down at zenith angle θ. Through a horizontal layer the rate goes as cos³θ (cos²θ flux × projected area).
+function muonTrack(env, r) {
+  const cosT = Math.pow(r(), 0.25), th = Math.acos(cosT), phi = r() * 2 * Math.PI, Q = r() < 0.56 ? 1 : -1;   // a few more positive muons than negative
+  const pMu = 1000 * (1 + 4 * -Math.log(1 - r() * 0.98));   // momentum (MeV/c): mostly a few GeV
+  const a = Math.sqrt(r()) * RCH, b = r() * 2 * Math.PI, L = LAYER / Math.max(0.03, cosT);   // path length through the layer
+  const d = [Math.sin(th) * Math.cos(phi), Math.sin(th) * Math.sin(phi), -cosT];
+  let x = a * Math.cos(b) - d[0] * L / 2, y = a * Math.sin(b) - d[1] * L / 2, z = LAYER;
+  const t = newTrack("mu", Q, pMu, (Q > 0 ? "μ⁺" : "μ⁻") + " cosmic"), ds = Math.min(0.08, L / 10), n = Math.ceil(L / ds), rh = rho(env);
+  for (let i = 0; i <= n; i++) {
+    push(t, x, y, z, 2.0 * rh * 1000);
+    // knock-on electrons (delta rays): about 0.0765 ρ (1/Tmin − 1/Tmax) per cm with T from a 1/T² spectrum, Tmin = 10 keV
+    if (r() < 0.0765 * rh * (1 / 0.01 - 1 / 0.5) * ds && i < n) { const T = 1 / (1 / 0.01 - r() * (1 / 0.01 - 1 / 0.5)), ce = Math.sqrt(T / (T + 2 * ME)), se = Math.sqrt(1 - ce * ce), w = r() * 2 * Math.PI;
+      let u = [-d[1], d[0], 0]; const ul = Math.hypot(u[0], u[1]) || 1; u = [u[0] / ul, u[1] / ul, 0]; const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+      const dd = [0, 1, 2].map(k => ce * d[k] + se * (Math.cos(w) * u[k] + Math.sin(w) * v[k])); t.kids.push(electronTrack(x, y, z, dd, T, -1, env, r, "δ-ray " + (T * 1000).toFixed(0) + " keV")); }
+    if (env.B) rotZ(d, -Q * C_SI * env.B * ds / pMu);
+    x += d[0] * ds; y += d[1] * ds; z += d[2] * ds;
+  }
+  return t;
+}
+// a direction leaving the source holder: within ±SOURCE_SPREAD of straight across, and nearly level (±5°)
+const fromSource = r => dir3((r() * 2 - 1) * SOURCE_SPREAD, (r() * 2 - 1) * 0.09);
+const randomDir = r => { const c = r() * 2 - 1; return dir3(r() * 2 * Math.PI, Math.asin(c)); };
+const randomPoint = r => { const a = Math.sqrt(r()) * (RCH - 0.5), b = r() * 2 * Math.PI; return [a * Math.cos(b), a * Math.sin(b), r() * LAYER]; };
+
+// one decay (or interaction) from a source: returns a list of tracks
+function sourceTracks(src, env, r) {
+  const { x, y, z } = SRC;
+  if (src === "am") return [alphaTrack(x, y, z, fromSource(r), 5.49, env, r, "α Am-241 5.49 MeV")];
+  if (src === "th") { if (r() < 1 / 3) { const [n, Q] = TH_BETAS[r.int(3)], T = betaEnergy(Q, r); return [electronTrack(x, y, z, fromSource(r), T, -1, env, r, `β⁻ ${n} ${(T * 1000).toFixed(0)} keV`)]; }
+    const [n, E] = thoriumAlpha(r); return [alphaTrack(x, y, z, fromSource(r), E, env, r, `α ${n} ${E} MeV`)]; }
+  if (src === "sr") { const Q = r() < 0.5 ? 0.546 : 2.28, T = betaEnergy(Q, r); return [electronTrack(x, y, z, fromSource(r), T, -1, env, r, `β⁻ ${Q > 1 ? "Y-90" : "Sr-90"} ${(T * 1000).toFixed(0)} keV`)]; }
+  if (src === "bi") { const u = r(), T = u < 0.7 ? 0.976 : u < 0.9 ? 0.482 : 1.048; return [electronTrack(x, y, z, fromSource(r), T, -1, env, r, `e⁻ Bi-207 ${(T * 1000).toFixed(0)} keV`)]; }
+  if (src === "co") return [comptonTrack(r() < 0.5 ? 1.17 : 1.33, env, r)];
+  return [];
+}
+// GAMMA from the cobalt source: the photon leaves no track; where it Compton-scatters, an electron appears from nowhere
+function comptonTrack(Eg, env, r) {
+  const a = Eg / ME, Tmax = Eg * 2 * a / (1 + 2 * a);
+  const ang = (r() * 2 - 1) * 0.7, s = 1 + r() * 24, px = SRC.x + s * Math.cos(ang), py = SRC.y + s * Math.sin(ang);   // where the photon interacts
+  const T = Math.max(0.01, r() * Tmax), cphi = (1 + 1 / a) * Math.sqrt(T / (T + 2 * ME));   // electron's angle to the photon: cos φ = ((E + mc²)/E) √(T/(T + 2mc²))
+  const phi = Math.acos(Math.min(1, cphi * 0.999)) * (r() < 0.5 ? -1 : 1), el = (r() * 2 - 1) * 0.6;
+  return electronTrack(px, py, r() * LAYER, dir3(ang + phi, el), T, -1, env, r, `e⁻ (from γ ${Eg} MeV) ${(T * 1000).toFixed(0)} keV`);
+}
+function backgroundTrack(kind, env, r) {
+  if (kind === "mu") return muonTrack(env, r);
+  if (kind === "rn") { const [n, E] = r.pick(RN_BG), [x, y, z] = randomPoint(r); return alphaTrack(x, y, z, randomDir(r), E, env, r, `α ${n} (radon in the air) ${E} MeV`); }
+  const [x, y, z] = randomPoint(r), T = 0.03 + r() * 0.8; return electronTrack(x, y, z, randomDir(r), T, -1, env, r, `e⁻ background ${(T * 1000).toFixed(0)} keV`);
+}
+// THORON: a radon-220 atom anywhere in the layer gives an alpha (6.29 MeV); its daughter polonium-216 follows from the same spot a fraction of a second later
+const thoronPair = (env, r) => { const [x, y, z] = randomPoint(r), delay = -Math.log(1 - r()) * T_PO216 / LN2;
+  return { delay, logged: Math.round(delay * FPS) / FPS, a: alphaTrack(x, y, z, randomDir(r), 6.29, env, r, "α Rn-220 6.29 MeV"), b: () => alphaTrack(x + 0.01 * r.gauss(), y + 0.01 * r.gauss(), z, randomDir(r), 6.78, env, r, "α Po-216 6.78 MeV") }; };
+
+// ---------------- Measurements used by the batch runs ----------------
+// fit a circle to points (Kåsa's method: least squares on x² + y² + Dx + Ey + F = 0) and return its radius
+function fitCircle(P) { let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0, sz = 0; const n = P.length;
+  for (const [x, y] of P) { const z = x * x + y * y; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; sxz += x * z; syz += y * z; sz += z; }
+  const A = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]], b = [-sxz, -syz, -sz], det = M => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+  const D0 = det(A), sol = [0, 1, 2].map(c => det(A.map((row, i) => row.map((v, j) => j === c ? b[i] : v))) / D0), [D, E, F] = sol;
+  return Math.sqrt(Math.max(0, D * D / 4 + E * E / 4 - F)); }
+// the radius of a fixed-energy electron's track, measured over its first arc (as a student would with the circle tool)
+function measureRadius(T, B, env, r) {
+  const t = electronTrack(0, 0, 1.2, [1, 0, 0], T, -1, Object.assign({}, env, { B }), r, "", 900), R0 = radius(T, ME, 1, B), L = Math.min(3, 1.2 * R0);
+  const P = []; let s = 0; for (let i = 0; i < t.x.length && s < L; i++) { P.push([t.x[i], t.y[i]]); if (i) s += Math.hypot(t.x[i] - t.x[i - 1], t.y[i] - t.y[i - 1]); }
+  return fitCircle(P); }
+// mean straight length of n alpha tracks of energy E from the source
+function meanAlphaLength(E, env, n, r) { let s = 0; for (let i = 0; i < n; i++) s += trackLength(alphaTrack(SRC.x, SRC.y, SRC.z, fromSource(r), E, env, r, "")); return s / n; }
+
+if (typeof module !== "undefined") module.exports = { alphaRange, alphaEnergyFromRange, alphaTrack, electronTrack, muonTrack, sourceTracks, backgroundTrack, thoronPair, trackLength, fitCircle, measureRadius, meanAlphaLength, radius, momentum, betaEnergy, rho, rangeScale, TH_ALPHAS, ME };
+else page();
+
+function page() {
+// ---------------- State ----------------
+let env = { p: P_ATM, B: 0 }, src = "am", mystery = "am", strength = 4, bgOn = true, speed = 1, colourBy = false, labels = false, simT = 0;
+let rnAtoms = 0, pendingPo = [], live = [], countLog = [], countBin = { a: 0, e: 0, mu: 0 }, binT = 0, alphaLens = [], pairDelays = [], measures = [], tool = "look";
+const view = { x: 0, y: 0, s: 1, fit: true };   // camera: centre (cm) and scale (CSS px per cm)
+const R = K.rng((Math.random() * 1e9) | 0);   // the live view's random numbers
+const srcNow = () => src === "mys" ? mystery : src;
+
+const ui = K.app({
+  title: "Cloud Chamber", subject: "Physics",
+  blurb: "Watch alpha, beta and cosmic-ray tracks form in a supersaturated mist, then measure them",
+  sound: "A soft tick for every track",
+  reset: () => setUp({ src: "am", p: P_ATM, B: 0, strength: 4, bg: true }),
+  levels: { std: "Standard (GCSE)", adv: "Advanced (A level)", specs: { std: "GCSE / iGCSE Physics, radioactivity: α, β and γ radiation, how strongly each ionises and how far it travels in air, background radiation (radon and cosmic rays), random decay and half-life.", adv: "A level Physics, nuclear and particle physics: α-particle range and energy, r = p / BQ and the momentum of relativistic electrons, the sign of a particle's charge from its curvature, half-life from a decay chain, detectors." } },
+  missions: [
+    { title: "Alpha, beta or cosmic ray?", q: "Start with no source and watch the background for a minute. Then try americium-241 and strontium-90. Describe the three kinds of track you see. Which kind ionises the air most strongly, and how can you tell?", hint: "Background: thin straight lines, often across the whole chamber (cosmic-ray muons), short stubs (steep muons), a few faint wiggly ones (stray electrons) and now and then a short fat track from radon in the air. Am-241: short, thick, straight alpha tracks that all stop at the same distance. Sr-90: long, thin, wandering beta tracks. The thickness of a track shows how many ions it made per cm: alphas ionise thousands of times more strongly than betas, which is why they stop so soon.", setup() { setUp({ src: "none", p: P_ATM, B: 0, strength: 4, bg: true }); } },
+    { title: "How far does an alpha go?", q: "With americium-241, pause and use 📏 Ruler to measure the length of ten alpha tracks, from the source to the end. Find the mean and its uncertainty. Why do they all stop at nearly the same distance, when betas do not?", hint: "About 3.5 cm here. Each alpha loses energy steadily, in thousands of tiny collisions, so all alphas of the same energy (5.49 MeV) run out at the same distance, give or take about 1%. Electrons are knocked about and lose energy in big uneven lumps, so their paths have no fixed length. The textbook range of 4.1 cm is for air at 15 °C; the sensitive layer is at about −25 °C, so its denser air stops them sooner.", setup() { setUp({ src: "am", p: P_ATM, B: 0, strength: 3, bg: false }); setTool("ruler"); } },
+    { title: "Thinner air, longer tracks", q: "Measure the alpha range at 50, 100 and 150 kPa. How does the range depend on pressure? Predict the range at 200 kPa, then check.", hint: "The range is inversely proportional to the pressure (to the density of the air): halving the pressure doubles the range, because an alpha meets half as many molecules per cm. A graph of range against 1/pressure is a straight line through the origin. At 200 kPa expect about 1.8 cm.", setup() { setUp({ src: "am", p: 50, B: 0, strength: 3, bg: false }); setTool("ruler"); } },
+    { title: "What's in a gas mantle?", q: "Old camping-lamp mantles contain thorium. Watch the alpha tracks from one. How many different track lengths can you see? What does that tell you about the source?", hint: "The thorium-232 decay chain has seven alpha emitters with different energies, from 4.0 MeV (Th-232, about 2.2 cm) to 8.8 MeV (Po-212, about 7.1 cm, the longest by far). Each energy gives its own range, so the histogram of track lengths shows several peaks. One source, many different nuclei: a decay chain. Open the batch run 'Unpicking the thorium chain' to see the peaks clearly.", setup() { setUp({ src: "th", p: P_ATM, B: 0, strength: 6, bg: false }); } },
+    { title: "Where are the gamma rays?", q: "Choose cobalt-60, a gamma source. Do you see tracks coming from the source? What do you see instead, and why?", hint: "Gamma rays are uncharged and ionise very weakly, so they leave no track. Occasionally one gives all or part of its energy to an electron (Compton scattering) and that electron makes a thin, wandering track that starts in the middle of the chamber, mostly heading away from the source. This is why gamma rays pass easily through matter: they interact only rarely.", setup() { setUp({ src: "co", p: P_ATM, B: 0, strength: 6, bg: false }); } },
+    { title: "Radon in the room", q: "Puff thoron (radon-220) into the chamber. Watch the 'Tracks per 10 s' graph as the gas decays. Read the half-life from the graph.", hint: "The alpha count rate halves about every 56 s (the half-life of radon-220). The number of decays is random, so the graph is noisy: read the time for the rate to fall from, say, 40 to 20 per 10 s, then from 20 to 10, and average. Radon-222 from rocks such as granite is the biggest source of background radiation in the UK.", setup() { setUp({ src: "rn", p: P_ATM, B: 0, strength: 4, bg: false }); } },
+    { lvl: "adv", title: "Thoron pairs: a 0.15 s half-life", q: "With thoron in the chamber, set the speed to × 0.25. Look for two alpha tracks from the same point, one just after the other. The second graph collects the delays. Use them to find the half-life of polonium-216.", hint: "Radon-220 decays to polonium-216, which decays by alpha emission with a half-life of 0.145 s, from almost the same spot: a 'V'. The delays are exponentially distributed; their mean is T½ / ln 2 = 0.209 s, so T½ = 0.693 × mean delay. With 30 pairs, expect about ±18% uncertainty (1/√30). Measured with a 30 frames-per-second camera, as in real school experiments.", setup() { setUp({ src: "rn", p: P_ATM, B: 0, strength: 4, bg: false }); setSpeed(0.25); } },
+    { lvl: "adv", title: "Measuring momentum: r = p / BQ", q: "Choose bismuth-207, which gives electrons of fixed energy (mostly 976 keV), and set B = 0.20 T. Pause, choose ◯ Circle and click three points along the start of a track. Use r to find p = BQr, and compare with the momentum from pc = √(T² + 2Tmc²).", hint: "pc = √(0.976² + 2 × 0.976 × 0.511) = 1.40 MeV, p = 7.45 × 10⁻²² kg m/s, so r = p/(BQ) = 7.45 × 10⁻²² / (0.20 × 1.60 × 10⁻¹⁹) = 2.3 cm. The non-relativistic formula p = √(2mT) would give 5.3 × 10⁻²² kg m/s, far too small: these electrons move at 94% of the speed of light. The radius shrinks as the electron loses energy, and scattering jiggles it, so measure near the start.", setup() { setUp({ src: "bi", p: P_ATM, B: 0.2, strength: 3, bg: false }); setTool("circle"); } },
+    { lvl: "adv", title: "Which way do they bend?", q: "Use the thorium mantle with B = 1.0 T. Which way do the alpha tracks bend, and which way the beta tracks? Why are the alpha tracks so much straighter, even though alphas are slower?", hint: "Positive alphas curve clockwise (seen from above with the field pointing out of the floor); negative electrons curve anticlockwise, from F = BQv and Fleming's left-hand rule. An alpha has about 200 times the momentum of a 1 MeV electron (pc ≈ 200 MeV against 1.4 MeV) but only twice the charge, so its radius r = p/BQ is about 70 times bigger: 34 cm at 1 T for a 5.5 MeV alpha.", setup() { setUp({ src: "th", p: P_ATM, B: 1, strength: 6, bg: false }); } },
+    { title: "Identify the mystery source", q: "Choose 'Mystery source'. Watch and measure the tracks. Is it alpha, beta or gamma, or a mixture? Which isotope is it most likely to be? (Labels on will tell you, once you have decided.)", hint: "Alpha: short thick tracks of a fixed length from the holder. Beta: long thin tracks from the holder. Gamma: thin tracks starting out in the chamber, not at the holder. Several alpha lengths: a decay chain (thorium). Each press of the button picks a new source at random.", setup() { setUp({ src: "mys", p: P_ATM, B: 0, strength: 5, bg: true }); } }
+  ],
+  batch: [
+    { title: "Alpha range and air pressure", question: "How does the range of americium-241 alphas depend on the pressure of the air?", how: "Each run: 20 alpha tracks from the source at that pressure; the result is their mean straight length (as a ruler would measure it).", xLabel: "air pressure (kPa)", yLabel: "mean alpha track length (cm)", xs: [40, 60, 80, 100, 125, 150, 200], reps: 3, yMin: 0, theory: p => alphaRange(5.49, { p }), theoryLabel: "R ∝ 1/p (Geiger's rule)", run: (p, r) => meanAlphaLength(5.49, { p, B: 0 }, 20, r), note: "Range is inversely proportional to pressure: 8.8 cm at 40 kPa, 3.5 cm at 101 kPa, 1.8 cm at 200 kPa. Plot range against 1/p for a straight line through the origin. The scatter is range straggling (about 1%), so 20 tracks give a mean good to about 0.1%." },
+    { title: "Range and energy (Geiger's rule)", question: "How does an alpha's range depend on its energy?", how: "Each run: 10 alpha tracks of the chosen energy at 101 kPa; the result is their mean length.", xLabel: "alpha energy (MeV)", yLabel: "mean track length (cm)", xs: [4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.8], reps: 3, yMin: 0, theory: E => alphaRange(E, { p: P_ATM }), theoryLabel: "R = 0.318E^1.5 × (cold air)", run: (E, r) => meanAlphaLength(E, { p: P_ATM, B: 0 }, 10, r), note: "Range rises faster than energy: R ∝ E^1.5. A graph of ln R against ln E is a straight line of gradient 1.5. Faster alphas spend less time near each molecule, so they lose energy more slowly per cm at first. Use it backwards to find an unknown alpha's energy from its track length." },
+    { lvl: "adv", title: "Bending electrons: r = p / BQ", question: "How does the radius of a 976 keV electron's track depend on the magnetic field strength?", how: "Each run: one bismuth-207 electron (976 keV) starts level; a circle is fitted to the first part of its track (up to 3 cm, as you would with the circle tool) and its radius found.", xLabel: "magnetic field B (T)", yLabel: "radius of track (cm)", xs: [0.08, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5], reps: 6, yMin: 0, theory: B => radius(0.976, ME, 1, B), theoryLabel: "r = p/BQ, pc = 1.40 MeV", run: (B, r) => measureRadius(0.976, B, { p: P_ATM }, r), note: "Doubling B halves r: r × B is constant (0.47 cm T), giving p = 7.45 × 10⁻²² kg m/s. Multiple scattering kicks the electron at random, so single measurements scatter by several per cent, more at weak fields where the arc used is less curved. The relativistic momentum is needed: p = √(2mT) would predict radii 30% smaller." },
+    { lvl: "adv", title: "Half-life of polonium-216 from thoron pairs", question: "If you time 40 thoron pairs and work out the half-life, how close do you get to 0.145 s?", how: "Each run: 40 thoron 'V' pairs; each delay is timed to the nearest frame of a 30 frames-per-second video; T½ = ln 2 × mean delay.", xLabel: "", yLabel: "measured half-life of Po-216 (s)", reps: 300, bins: 28, lo: 0.06, hi: 0.24, theory: T_PO216, theoryLabel: "T½ = 0.145 s", run(x, r) { let s = 0; for (let i = 0; i < 40; i++) s += Math.round(-Math.log(1 - r()) * T_PO216 / LN2 * FPS) / FPS; return LN2 * s / 40; }, note: "Decay is random, so each set of 40 delays gives a different answer, spread by about 1/√40 = 16%. The mean of an exponential distribution is T½ / ln 2, which is why T½ = 0.693 × mean. Timing to the nearest frame (0.033 s) adds a little extra scatter but no bias." },
+    { title: "Radon-220 decaying", question: "How does the number of alpha tracks per 10 s fall after a puff of thoron?", how: "Each run: 400 radon-220 atoms puffed in at time 0; the result is how many decay in the 10 s starting at the chosen time.", xLabel: "time after the puff (s)", yLabel: "radon decays in 10 s", xs: [0, 30, 60, 90, 120, 150, 180, 240], reps: 5, yMin: 0, theory: t => 400 * (Math.exp(-LN2 * t / T_RN220) - Math.exp(-LN2 * (t + 10) / T_RN220)), theoryLabel: "half-life 55.6 s", run(t, r) { let n = 0; const p0 = Math.exp(-LN2 * t / T_RN220), p1 = Math.exp(-LN2 * (t + 10) / T_RN220); for (let i = 0; i < 400; i++) { const u = r(); if (u < p0 && u >= p1) n++; } return n; }, note: "The count halves every 55.6 s, whatever count you start from: exponential decay. The counts are random (Poisson), so a single 10 s count is uncertain by about its square root; late on, when counts are small, the percentage uncertainty is large. (Each radon decay is followed by a polonium-216 alpha, so you see twice this many alpha tracks.)" },
+    { title: "Counting the background", question: "If you count background tracks for one minute again and again, how much does the count vary?", how: "Each run: tracks are generated at random times for 60 s (cosmic muons 2.5 per second, radon alphas 0.08, stray electrons 0.4); the result is the number counted.", xLabel: "", yLabel: "background tracks in 60 s", reps: 300, bins: 24, theory: 60 * (BG.mu + BG.rn + BG.e), theoryLabel: "mean 179", run(x, r) { let n = 0, t = -Math.log(1 - r()) / (BG.mu + BG.rn + BG.e); while (t < 60) { n++; t += -Math.log(1 - r()) / (BG.mu + BG.rn + BG.e); } return n; }, note: "Counts follow a Poisson distribution: the standard deviation is about √179 ≈ 13. This is why a background count must be measured for a good while and subtracted from a source's count. Most background tracks here are cosmic-ray muons; in a real room radon is a bigger share of the dose, because its alphas are absorbed in the lungs." },
+    { title: "Unpicking the thorium chain", question: "What does the spread of alpha track lengths from a thorium mantle look like?", how: "Each run: one alpha from the thorium mantle; the result is its track length. Many runs build up a histogram.", xLabel: "", yLabel: "alpha track length (cm)", reps: 1500, bins: 60, lo: 1.5, hi: 8, run: (x, r) => { const [, E] = thoriumAlpha(r); return trackLength(alphaTrack(SRC.x, SRC.y, SRC.z, fromSource(r), E, { p: P_ATM, B: 0 }, r, "")); }, note: "Separate peaks, one for each alpha energy in the chain: about 2.2 cm (Th-232, 4.0 MeV), 3.4–3.7 cm (Th-228 and Ra-224, too close to separate), 4.1 cm (Bi-212), 4.3 cm (Rn-220), 4.8 cm (Po-216) and a lone peak at 7.1 cm (Po-212, 8.8 MeV). Bi-212 and Po-212 are smaller because Bi-212 branches between them. Read each range and use Geiger's rule backwards to find each energy." }
+  ],
+  revise: {
+    ideas: [
+      { lvl: "std", tag: "Radioactivity", text: "Alpha (α) particles are helium nuclei (2 protons, 2 neutrons). They are strongly ionising, travel only a few cm in air and are stopped by paper or skin." },
+      { lvl: "std", tag: "Radioactivity", text: "Beta (β⁻) particles are fast electrons from the nucleus. They are moderately ionising, travel about a metre in air and are stopped by a few mm of aluminium." },
+      { lvl: "std", tag: "Radioactivity", text: "Gamma (γ) rays are electromagnetic waves. They are weakly ionising, very penetrating and only reduced (never completely stopped) by thick lead or concrete." },
+      { lvl: "std", tag: "Radioactivity", text: "Ionising radiation knocks electrons off atoms, making ions. In a cloud chamber the ions seed droplets in supersaturated vapour, so the path shows as a line of mist: thick for strongly ionising alphas, thin for betas, none at all for gamma rays." },
+      { lvl: "std", tag: "Background", text: "Background radiation is always present: from radon gas (from rocks such as granite), cosmic rays, food and drink, buildings, and medical uses. Measure it and subtract it from a source's count." },
+      { lvl: "std", tag: "Half-life", text: "Decay is random: you cannot predict when a nucleus will decay. The half-life is the time for the number of undecayed nuclei, or the activity, to halve." },
+      { lvl: "adv", tag: "Range", text: "Alphas of one energy all have the same range, because they lose energy steadily in many small collisions. Range ∝ 1/density of the medium; in air R ≈ 0.318 E^1.5 cm (E in MeV), so a track's length gives its energy." },
+      { lvl: "adv", tag: "B-fields", text: "A charged particle moving at right angles to a magnetic field moves in a circle: BQv = mv²/r, so r = p/(BQ). Positive and negative particles curve opposite ways; the radius gives the momentum." },
+      { lvl: "adv", tag: "Relativity", text: "Beta electrons of about 1 MeV travel at over 90% of the speed of light, so their momentum must be found relativistically: (pc)² = T² + 2T mc², not p = √(2mT)." },
+      { lvl: "adv", tag: "Decay chains", text: "In a decay chain each daughter has its own half-life. A very short-lived daughter (Po-216, 0.145 s) decays soon after its parent, giving a pair of tracks from one point; the delays between them are exponentially distributed with mean T½ / ln 2." }
+    ],
+    questions: [
+      { lvl: "std", marks: 3, q: "Describe the tracks made by alpha particles and beta particles in a cloud chamber, and explain the difference.", ans: "<ul><li>Alpha tracks are short, thick and straight, all about the same length</li><li>Beta tracks are long, thin and wandering, of different lengths</li><li>Alphas are much more strongly ionising: they make many more ions per cm, so more droplets, and lose their energy in a short distance</li></ul>" },
+      { lvl: "std", marks: 2, q: "A cobalt-60 source emits gamma rays. Explain why no tracks are seen coming from it in a cloud chamber.", ans: "<ul><li>Gamma rays are uncharged / electromagnetic waves, so they are only weakly ionising</li><li>They make too few ions along their path to leave a track (only the occasional electron they knock out is seen)</li></ul>" },
+      { lvl: "std", marks: 2, q: () => `With no source, ${Math.round(60 * (BG.mu + BG.rn + BG.e))} tracks are counted in one minute. Name two sources of this background radiation.`, ans: "<ul><li>Cosmic rays (muons from showers in the atmosphere)</li><li>Radon gas in the air (from rocks such as granite); also rocks, buildings, food</li></ul>" },
+      { lvl: "std", marks: 3, q: "The count of alpha tracks from thoron gas falls from 48 to 12 per 10 s in 112 s. Find the half-life.", ans: "<ul><li>48 → 24 → 12 is two half-lives</li><li>2 half-lives = 112 s</li><li>half-life = 56 s</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain why the alpha tracks from americium-241 all stop at about the same distance from the source.", ans: "<ul><li>All the alphas have the same energy (5.49 MeV)</li><li>Each loses energy steadily in many small collisions with air molecules, so they all run out of energy after the same distance</li></ul>" },
+      { lvl: "adv", marks: 4, q: () => `An alpha track is ${(alphaRange(5.49, env) * 1).toFixed(1)} cm long in air at ${env.p.toFixed(0)} kPa. Predict its length at ${(env.p * 2).toFixed(0)} kPa and at ${(env.p / 2).toFixed(0)} kPa, and explain.`, ans: () => `<ul><li>Range is inversely proportional to the density (pressure) of the air</li><li>At ${(env.p * 2).toFixed(0)} kPa: ${(alphaRange(5.49, env) / 2).toFixed(2)} cm</li><li>At ${(env.p / 2).toFixed(0)} kPa: ${(alphaRange(5.49, env) * 2).toFixed(1)} cm</li><li>The alpha meets twice / half as many molecules per cm, so loses its energy in half / twice the distance</li></ul>` },
+      { lvl: "adv", marks: 4, q: "An electron track in a field of 0.15 T has a radius of 3.1 cm. Calculate the electron's momentum, and show that it is relativistic. (e = 1.60 × 10⁻¹⁹ C, mₑ = 9.11 × 10⁻³¹ kg)", ans: "<ul><li>p = BQr = 0.15 × 1.60 × 10⁻¹⁹ × 0.031 = 7.4 × 10⁻²² kg m/s</li><li>Classically v = p/m = 7.4 × 10⁻²² / 9.11 × 10⁻³¹ = 8.2 × 10⁸ m/s</li><li>which is greater than c, impossible</li><li>so the electron must be relativistic (it moves at about 0.94c)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "An alpha particle and an electron enter the same magnetic field. Explain why the electron's track is curved far more, although the alpha particle has twice the charge.", ans: "<ul><li>r = p / BQ</li><li>The alpha's momentum is far larger (its mass is about 7300 times bigger; pc ≈ 200 MeV against about 1.4 MeV)</li><li>so its radius is much larger (tens of cm against a few cm), and it curves the opposite way because its charge is positive</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Thoron pairs: the mean delay between the radon-220 track and the polonium-216 track in 50 pairs is 0.21 s. Find the half-life of polonium-216 and estimate its uncertainty.", ans: "<ul><li>For exponential decay the mean lifetime τ = T½ / ln 2</li><li>T½ = 0.693 × 0.21 = 0.146 s</li><li>Uncertainty about 1/√50 ≈ 14%, so ±0.02 s</li></ul>" }
+    ]
+  },
+  notes: `<h3>What is being modelled</h3>
+<ul><li><b>The chamber:</b> a diffusion cloud chamber 28 cm across. Only the sensitive layer just above the cold floor (2.5 cm deep, about −25 °C) is modelled; tracks show only while the particle is in it. The view is from above, lit by a lamp at the bottom of the picture.</li>
+<li><b>Alpha particles</b> follow Geiger's rule, range R = 0.318 E^1.5 cm in air at 15 °C and 101 kPa, scaled by T/p for the cold layer and the pressure you set (so about 3.5 cm for americium-241 at 101 kPa). The energy left at each point comes from the same rule, and so does the number of droplets per cm, which is proportional to the energy lost per cm (dE/dx ∝ (distance still to go)^(−1/3)): the Bragg peak at the end. Each range varies at random by about 1.2% (straggling).</li>
+<li><b>Electrons</b> (beta particles, Compton electrons, delta rays) are followed in small steps in 3D: they lose energy at 1.55 β^(−1.65) MeV cm²/g (a fit to the NIST ESTAR values for air, within about 15% from 10 keV to 2 MeV), are scattered by random kicks of size 0.8 × 13.6 MeV/(βpc) √(step/X₀) (Highland's formula without its log term) and can leave the layer and stop showing.</li>
+<li><b>The magnetic field</b> points out of the floor. Every charged particle's direction turns by Q B Δs / p (in suitable units) each step, so tracks follow r = p / BQ with p from (pc)² = T² + 2T mc².</li>
+<li><b>Cosmic muons</b> (2.5 per second here) arrive with a cos³θ spread of zenith angles through the layer, a few GeV of momentum, and the occasional knock-on electron (delta ray) at the rate 0.0765 ρ (1/T_min − 1/T_max) per cm for 10–500 keV. Steep muons cross the thin layer in a short distance and make stubs.</li>
+<li><b>Sources:</b> americium-241 (5.49 MeV alphas); a thorium mantle (the alphas of the Th-232 chain in equilibrium, with Bi-212 branching 36% / 64%, and about one beta for every two alphas); strontium-90 / yttrium-90 (beta spectra with end points 0.546 and 2.28 MeV, shape p E (Q − T)², no Coulomb correction); bismuth-207 (conversion electrons, 976 keV mostly, with 482 and 1048 keV); cobalt-60 (photons of 1.17 and 1.33 MeV that Compton-scatter somewhere in front of the holder, giving electrons with energies spread evenly up to the Compton edge); thoron (radon-220 atoms decaying with T½ = 55.6 s anywhere in the layer, each followed by polonium-216, T½ = 0.145 s, from the same point). 'Source strength' is in tracks per second.</li>
+<li><b>Background:</b> 2.5 cosmic muons, 0.08 radon alphas (Rn-222, Po-218, Po-214) and 0.4 stray electrons per second.</li>
+<li><b>Droplets:</b> a track seeds about 22 × (dE/dx ÷ 2.8 keV/cm)^0.45 droplets per cm (in reality the ions per cm are proportional to dE/dx, but very dense tracks saturate). The droplets grow over a fifth of a second, spread out by diffusion, drift on slow air currents and fade after about 2.6 s. The graphics card draws every droplet, plus the falling 'drizzle' of a real chamber, and adds the glow.</li></ul>
+<h3>Measuring</h3>
+<ul><li>📏 <b>Ruler</b>: drag along a track; the length (cm) is logged. ◯ <b>Circle</b>: click three points along a curved track; the radius is logged. ⬇ CSV saves your measurements. Pause first: tracks fade in under 3 s.</li>
+<li>The 'Alpha track lengths' graph is filled automatically, as if every frame were photographed and measured; with thoron, the second graph shows the pair delays (to the nearest 1/30 s, as a phone video would).</li></ul>
+<h3>Assumptions and simplifications</h3>
+<ul><li>The sensitive layer is uniform, always sensitive and exactly 2.5 cm deep; in a real chamber it is patchy, sensitive mainly near the middle, and needs a few minutes to settle. The cosmic-ray rate is set below the real sea-level flux through this area (about 7 per second) for that reason.</li>
+<li>Alpha tracks are not scattered (alphas are deflected by nuclei only very rarely); electrons have no hard single scatters, no bremsstrahlung, and no Fermi function in their spectra.</li>
+<li>A field of up to 1 T over a whole cloud chamber needs a large electromagnet: school chambers have none. Research chambers (where the positron and the muon were discovered, in 1932 and 1936) did.</li>
+<li>Gamma rays only make Compton electrons in the air in front of the holder; in a real chamber many more come from the walls and floor. Each source emits only what is listed (Am-241's 60 keV gamma rays, for example, are left out).</li>
+<li>Track timings are real seconds; the droplet picture runs at real speed unless you slow it.</li></ul>
+<p>See also <a href="../radioactive_decay/radioactive-decay.html">Radioactive Decay</a> (half-life, absorbers and the Geiger counter), <a href="../particle_physics/particle-physics.html">Particle Physics</a> and <a href="../magnetism_induction/magnetism-induction.html">Magnetism and Induction</a> (charged particles in fields).</p>`
+});
+
+// ---------------- Controls ----------------
+const ctl = {}; let g = ui.group("Source");
+ctl.src = K.seg(g, { value: src, options: [["none", "None"], ["am", "Am-241 α"], ["th", "Th mantle"], ["sr", "Sr-90 β"], ["bi", "Bi-207 e⁻"], ["co", "Co-60 γ"], ["rn", "Thoron"], ["mys", "Mystery"]], on: v => setSource(v) });
+ctl.str = K.slider(g, { label: "Source strength", min: 0.5, max: 20, step: 0.5, value: strength, fmt: v => v + " tracks per second", on: v => strength = v });
+let r1 = K.row(g); const bPuff = K.btn(r1, "💨 Puff in thoron", () => { rnAtoms += 400; if (src !== "rn") ctl.src.set("rn", true); }, "small"); bPuff.title = "Adds 400 radon-220 atoms";
+K.btn(r1, "🎲 New mystery", () => { setSource("mys"); ctl.src.set("mys"); }, "small");
+ctl.bg = K.toggle(g, { label: "Background (cosmic rays, radon)", value: bgOn, on: v => bgOn = v });
+g = ui.group("The chamber");
+ctl.p = K.slider(g, { label: "Air pressure", min: 30, max: 200, step: 1, value: env.p, fmt: v => v + " kPa" + (Math.abs(v - 101) <= 1 ? " (normal)" : ""), on: v => env.p = v });
+ctl.B = K.slider(g, { label: "Magnetic field B (out of the floor)", min: -1, max: 1, step: 0.01, value: env.B, fmt: v => (v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + " T" + (v < 0 ? " (into the floor)" : ""), on: v => env.B = v });
+ctl.speed = K.seg(g, { label: "Speed", value: 1, options: [[0.1, "× 0.1"], [0.25, "× 0.25"], [0.5, "× ½"], [1, "× 1"], [2, "× 2"]], on: v => speed = v }); ui.headerSpeed(ctl.speed, { label: "Speed" });
+g = ui.group("Measure");
+ctl.tool = K.seg(g, { value: tool, options: [["look", "✋ Look"], ["ruler", "📏 Ruler"], ["circle", "◯ Circle"]], on: v => setTool(v) });
+K.note(g, "Pause (space bar) to freeze the tracks. Ruler: drag along a track. Circle: click three points on a curved track. Scroll to zoom; with ✋ drag to move.");
+r1 = K.row(g); K.btn(r1, "⤢ Fit view", () => { view.fit = true; }, "small"); K.btn(r1, "✕ Clear", () => { measures = []; showMeasures(); }, "small");
+K.btn(r1, "⬇ CSV", () => measures.length && K.download("cloud-chamber-measurements.csv", "n,type,value (cm),pressure (kPa),B (T),source\n" + measures.map((m, i) => `${i + 1},${m.type},${m.v.toFixed(3)},${m.p},${m.B},${m.src}`).join("\n")), "small");
+const readM = K.readout(g, [["last", "last measurement"], ["mean", "mean ± SE"], ["pBQr", "p = BQr (last circle)"]]);
+g = ui.group("Show");
+ctl.col = K.toggle(g, { label: "Colour by particle", value: false, on: v => colourBy = v });
+ctl.lab = K.toggle(g, { label: "Label tracks", value: false, on: v => labels = v });
+r1 = K.row(g); K.btn(r1, "📷 Screenshot", () => K.gl.screenshot("cloud-chamber", glv, cv));
+const read = K.readout(g, [["src", "source"], ["rate", "tracks per minute (α · e · μ)"], ["range", "expected Am-241 α range"], ["rn", "thoron atoms left"]]);
+function setTool(v) { tool = v; ctl.tool.set(v); pend = []; ui.hideTip(); }
+function setSpeed(v) { speed = v; ctl.speed.set(v); }
+function setSource(v) { if (v === "mys") { const pool = ["am", "th", "sr", "bi", "co"]; mystery = pool[Math.floor(Math.random() * pool.length)]; } src = v; if (v === "rn" && rnAtoms < 50) rnAtoms += 400; alphaLens = []; pairDelays = []; }
+function setUp(o) { rnAtoms = 0; setSource(o.src); ctl.src.set(o.src); env.p = o.p; ctl.p.set(o.p); env.B = o.B; ctl.B.set(o.B); strength = o.strength; ctl.str.set(o.strength); bgOn = o.bg; ctl.bg.set(o.bg);
+  setSpeed(1); setTool("look"); live = []; pendingPo = []; countLog = []; countBin = { a: 0, e: 0, mu: 0 }; binT = simT; view.fit = true; ui.setPlaying(true); }
+function showMeasures() { const v = measures.map(m => m.v), last = measures[measures.length - 1];
+  readM.set("last", last ? `${last.type} ${last.v.toFixed(2)} cm` : "–"); readM.set("mean", v.length ? `${K.mean(v).toFixed(2)} ± ${(v.length > 1 ? K.se(v) : 0).toFixed(2)} cm (n = ${v.length})` : "–");
+  const c = [...measures].reverse().find(m => m.type === "radius"); readM.set("pBQr", c && c.B ? `${(Math.abs(c.B) * 1.602e-19 * c.v / 100).toExponential(2)} kg m/s (pc = ${(Math.abs(c.B) * C_SI * c.v).toFixed(2)} MeV)` : "–"); }
+
+// ---------------- The graphics card ----------------
+const glv = K.gl.create(ui.stage, { dprMax: 2 });
+const cv = ui.canvas(() => { });
+const gl = glv.gl, ok = glv.ok, CAP = 1 << 18;   // up to 262 144 droplets at once
+let quad, prDrop, prDriz, prBlur, prComp, scene, blurA, blurB, dropBuf, drizBuf, dropData = new Float32Array(CAP * 8), wp = 0, newFrom = 0, newCount = 0, NDRIZ = 9000;
+const HASH = `float h1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }`;
+if (ok) {
+  quad = K.gl.quad(gl);
+  // each droplet: aA = (x, y, birth time, random seed), aB = (size, colour index, brightness, spare)
+  prDrop = K.gl.program(gl, `precision highp float; attribute vec4 aA; attribute vec4 aB; uniform float uTime, uLife, uSize, uColour; uniform vec2 uView, uHalf; uniform float uPx; varying vec3 vCol; varying float vI; ${HASH}
+    void main() {
+      float age = uTime - aA.z;
+      if (age < 0.0 || age > uLife) { gl_Position = vec4(3.0, 3.0, 3.0, 1.0); gl_PointSize = 0.0; vI = 0.0; vCol = vec3(0.0); return; }
+      float s = aA.w, grow = smoothstep(0.0, 0.2, age), fade = 1.0 - smoothstep(uLife * 0.3, uLife, age);
+      vec2 p = aA.xy + (vec2(h1(s), h1(s + 3.7)) - 0.5) * 0.11 * sqrt(age);                        // diffusion spreads the trail
+      p += 0.14 * vec2(sin(0.23 * p.y + 1.3 + 0.03 * aA.z), sin(0.19 * p.x - 0.7 + 0.02 * aA.z)) * age;   // slow air currents
+      p.y -= 0.05 * age * age;
+      gl_Position = vec4((p - uView) * uPx / uHalf, 0.0, 1.0);
+      gl_PointSize = max(1.0, uSize * aB.x * (0.45 + 0.75 * grow) * (0.7 + 0.6 * h1(s + 9.1)));
+      float lamp = 0.3 + 0.7 * exp(-(p.y + 14.0) / 15.0);                                      // the lamp shines in from the bottom edge
+      vI = aB.z * grow * fade * lamp;
+      vec3 white = vec3(0.92, 0.96, 1.0);
+      vec3 c = aB.y < 0.5 ? vec3(1.0, 0.55, 0.3) : aB.y < 1.5 ? vec3(0.35, 0.8, 1.0) : vec3(0.5, 1.0, 0.45);
+      vCol = mix(white, c, uColour);
+    }`, `precision highp float; varying vec3 vCol; varying float vI; void main() { vec2 q = gl_PointCoord - 0.5; float r2 = dot(q, q) * 4.0; if (r2 > 1.0) discard; gl_FragColor = vec4(vCol * vI * exp(-r2 * 2.5), 1.0); }`);
+  // the drizzle: droplets that keep forming and falling all over the layer
+  prDriz = K.gl.program(gl, `precision highp float; attribute vec4 aA; uniform float uTime, uSize; uniform vec2 uView, uHalf; uniform float uPx; varying float vI; ${HASH}
+    void main() { float s = aA.x, per = 1.2 + 2.5 * h1(s + 1.0), ph = fract(uTime / per + h1(s + 2.0)), cyc = floor(uTime / per + h1(s + 2.0));
+      float a = sqrt(h1(s + cyc * 7.13)) * 13.8, b = 6.2832 * h1(s + cyc * 3.71 + 5.0); vec2 p = vec2(a * cos(b), a * sin(b));
+      p += 0.14 * vec2(sin(0.23 * p.y + 1.3), sin(0.19 * p.x - 0.7)) * ph * per; p.y -= 0.25 * ph;
+      gl_Position = vec4((p - uView) * uPx / uHalf, 0.0, 1.0); gl_PointSize = max(1.0, uSize * (0.6 + 0.8 * h1(s + 4.0)));
+      float lamp = 0.3 + 0.7 * exp(-(p.y + 14.0) / 15.0); vI = 0.16 * sin(3.1416 * ph) * sin(3.1416 * ph) * lamp; }`,
+    `precision highp float; varying float vI; void main() { vec2 q = gl_PointCoord - 0.5; float r2 = dot(q, q) * 4.0; if (r2 > 1.0) discard; gl_FragColor = vec4(vec3(0.85, 0.9, 1.0) * vI * exp(-r2 * 2.5), 1.0); }`);
+  prBlur = K.gl.program(gl, K.gl.QUAD_VS, `precision highp float; varying vec2 vUv; uniform sampler2D uSrc; uniform vec2 uStep;
+    void main() { vec3 c = texture2D(uSrc, vUv).rgb * 0.227; c += (texture2D(uSrc, vUv + uStep * 1.38).rgb + texture2D(uSrc, vUv - uStep * 1.38).rgb) * 0.316; c += (texture2D(uSrc, vUv + uStep * 3.23).rgb + texture2D(uSrc, vUv - uStep * 3.23).rgb) * 0.070; gl_FragColor = vec4(c, 1.0); }`);
+  // the final picture: the chamber floor and wall, the lamp, then the droplets and their glow
+  prComp = K.gl.program(gl, K.gl.QUAD_VS, `precision highp float; varying vec2 vUv; uniform sampler2D uScene, uBloom; uniform vec2 uView, uHalf; uniform float uPx, uLight;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y); }
+    void main() {
+      vec2 w = (vUv * 2.0 - 1.0) * uHalf / uPx + uView; float r = length(w);
+      vec3 bench = mix(vec3(0.035, 0.038, 0.045), vec3(0.06, 0.062, 0.07), vUv.y) * (0.8 + 0.2 * vnoise(w * 0.7));
+      float felt = 0.6 + 0.4 * vnoise(w * 9.0) * vnoise(w * 2.3);
+      vec3 floorC = vec3(0.010, 0.011, 0.014) * felt + vec3(0.30, 0.34, 0.42) * 0.05 * exp(-(w.y + 14.0) / 4.0) + vec3(0.2, 0.24, 0.3) * 0.018 * exp(-(w.y + 14.0) / 12.0);
+      vec3 col = r < 14.0 ? floorC : bench;
+      float rim = exp(-pow((r - 14.35) / 0.22, 2.0)), facing = 0.35 + 0.65 * smoothstep(0.4, -1.0, w.y / max(r, 0.01));
+      col += vec3(0.55, 0.62, 0.72) * rim * 0.22 * facing + vec3(0.5, 0.55, 0.65) * exp(-pow((r - 14.9) / 0.12, 2.0)) * 0.06;
+      // the lamp, low down at the bottom edge, and its glow on the glass
+      vec2 L = vec2(0.0, -15.6); float dl = length((w - L) * vec2(0.35, 1.0));
+      col += vec3(1.0, 0.95, 0.85) * (exp(-dl * dl * 6.0) * 1.4 + exp(-dl * 0.9) * 0.05) * uLight;
+      vec3 d = texture2D(uScene, vUv).rgb + texture2D(uBloom, vUv).rgb * 0.6;
+      col += d;
+      col = 1.0 - exp(-col * 1.25);                                            // soft highlights (tone mapping)
+      col *= 1.0 - 0.35 * smoothstep(0.55, 1.25, length(vUv - 0.5) * 1.6);      // vignette
+      gl_FragColor = vec4(pow(col, vec3(0.92)), 1.0);
+    }`);
+  dropBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf); for (let i = 0; i < CAP; i++) dropData[i * 8 + 2] = -1e6; gl.bufferData(gl.ARRAY_BUFFER, dropData, gl.DYNAMIC_DRAW);
+  drizBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, drizBuf); const dz = new Float32Array(NDRIZ * 4); for (let i = 0; i < NDRIZ; i++) dz[i * 4] = i * 0.6180339 % 1 * 1000 + i * 0.001; gl.bufferData(gl.ARRAY_BUFFER, dz, gl.STATIC_DRAW);
+}
+function makeTargets() { if (!ok) return; const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight; if (scene && scene.w === W && scene.h === H) return;
+  if (scene) { scene.dispose(); blurA.dispose(); blurB.dispose(); } scene = K.gl.target(gl, W, H, { float: true, blend: true, filter: "linear" });
+  const bw = Math.max(2, W >> 2), bh = Math.max(2, H >> 2); blurA = K.gl.target(gl, bw, bh, { float: true, filter: "linear" }); blurB = K.gl.target(gl, bw, bh, { float: true, filter: "linear" }); }
+// put a track's droplets into the buffer: about 22 × (dE/dx ÷ 2.8 keV/cm)^0.45 per cm, scattered across the trail's width
+const KIND_COL = { a: 0, e: 1, mu: 2 };
+function seedDroplets(t, t0) {
+  const wid = t.kind === "a" ? 0.04 : 0.012, bright = t.kind === "a" ? 0.11 : 0.75, ci = KIND_COL[t.kind], size = t.kind === "a" ? 1.15 : 1;
+  for (let i = 1; i < t.x.length; i++) { if (!t.vis[i] || !t.vis[i - 1]) continue;
+    const dx = t.x[i] - t.x[i - 1], dy = t.y[i] - t.y[i - 1], L = Math.hypot(dx, dy), n = poisson(22 * Math.pow(t.de[i - 1] / 2.8, 0.45) * L, R);
+    for (let k = 0; k < n; k++) { const f = R(), o = wid * R.gauss(), nx = L ? -dy / L : 0, ny = L ? dx / L : 0, j = wp * 8;
+      dropData[j] = t.x[i - 1] + dx * f + nx * o; dropData[j + 1] = t.y[i - 1] + dy * f + ny * o; dropData[j + 2] = t0 + 0.05 * R(); dropData[j + 3] = R() * 1000;
+      dropData[j + 4] = size; dropData[j + 5] = ci; dropData[j + 6] = bright; dropData[j + 7] = 0;
+      if (newCount < CAP) newCount++; wp = (wp + 1) % CAP; } }
+  for (const kid of t.kids) seedDroplets(kid, t0);
+}
+function uploadDroplets() { if (!newCount) return; gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf);
+  const end = newFrom + newCount; if (end <= CAP) gl.bufferSubData(gl.ARRAY_BUFFER, newFrom * 32, dropData.subarray(newFrom * 8, end * 8));
+  else { gl.bufferSubData(gl.ARRAY_BUFFER, newFrom * 32, dropData.subarray(newFrom * 8)); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dropData.subarray(0, (end - CAP) * 8)); }
+  newFrom = wp; newCount = 0; }
+function drawPoints(pr, buf, n, layout) { pr.use(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); const locs = [];
+  for (const [name, size, off, stride] of layout) { const loc = gl.getAttribLocation(pr.prog, name); if (loc < 0) continue; gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); locs.push(loc); }
+  gl.drawArrays(gl.POINTS, 0, n); for (const l of locs) if (l !== 0) gl.disableVertexAttribArray(l); }
+
+// ---------------- Camera and measuring ----------------
+function fitView() { const s = Math.min(cv.w, cv.h) / 31.5; view.s = s; view.x = 0; view.y = -0.3; }
+const toScr = (x, y) => [cv.w / 2 + (x - view.x) * view.s, cv.h / 2 - (y - view.y) * view.s];
+const toWorld = (sx, sy) => [view.x + (sx - cv.w / 2) / view.s, view.y - (sy - cv.h / 2) / view.s];
+let drag = null, pend = [], hoverPt = null;
+K.pointer(cv.el, {
+  down(p) { const w = toWorld(p.x, p.y);
+    if (tool === "look") drag = { sx: p.x, sy: p.y, x: view.x, y: view.y };
+    else if (tool === "ruler") drag = { a: w, b: w };
+    else { pend.push(w); if (pend.length === 3) { const [a, b, c] = pend, rr = circleThrough(a, b, c); if (isFinite(rr.r) && rr.r < 500) { measures.push({ type: "radius", v: rr.r, p: env.p, B: env.B, src: srcName(), c: rr }); showMeasures(); } pend = []; } } },
+  drag(p) { if (!drag) return; if (tool === "look") { view.fit = false; view.x = drag.x - (p.x - drag.sx) / view.s; view.y = drag.y + (p.y - drag.sy) / view.s; } else if (drag.a) drag.b = toWorld(p.x, p.y); },
+  up() { if (drag && drag.a) { const L = Math.hypot(drag.b[0] - drag.a[0], drag.b[1] - drag.a[1]); if (L > 0.05) { measures.push({ type: "length", v: L, p: env.p, B: env.B, src: srcName(), a: drag.a, b: drag.b }); showMeasures(); } } drag = null; },
+  hover(p) { hoverPt = toWorld(p.x, p.y); }, leave() { hoverPt = null; }
+});
+cv.el.addEventListener("wheel", e => { e.preventDefault(); const r = cv.el.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, w0 = toWorld(sx, sy);
+  view.fit = false; view.s = K.clamp(view.s * Math.exp(-e.deltaY * 0.0015), 8, 400); const w1 = toWorld(sx, sy); view.x += w0[0] - w1[0]; view.y += w0[1] - w1[1]; }, { passive: false });
+function circleThrough(a, b, c) { const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1])); if (Math.abs(d) < 1e-9) return { r: Infinity };
+  const s = q => q[0] * q[0] + q[1] * q[1], ux = (s(a) * (b[1] - c[1]) + s(b) * (c[1] - a[1]) + s(c) * (a[1] - b[1])) / d, uy = (s(a) * (c[0] - b[0]) + s(b) * (a[0] - c[0]) + s(c) * (b[0] - a[0])) / d;
+  return { x: ux, y: uy, r: Math.hypot(a[0] - ux, a[1] - uy) }; }
+const srcName = () => src === "mys" ? "mystery" : (SOURCES[src].short || src);
+
+// ---------------- Simulation ----------------
+const LIFE = 2.6;
+function addTrack(t, when) { const kind = t.kind, len = trackLength(t); countBin[kind]++; live.push({ t, born: when, len });
+  if (kind === "a" && t.vis[0] && (t.label.indexOf("radon in") < 0)) alphaLens.push(len); if (alphaLens.length > 4000) alphaLens.splice(0, 1000);
+  if (ok) seedDroplets(t, when); if (K.sound.on) K.sound.tone(kind === "a" ? 900 : 1500, { dur: 0.03, vol: kind === "a" ? 0.06 : 0.03, type: "triangle" }); }
+function step(dtReal) {
+  const dt = dtReal * speed, t0 = simT; simT += dt; const s = srcNow();
+  if (s !== "none" && s !== "rn") { const n = poisson(strength * dt, R); for (let i = 0; i < n; i++) for (const t of sourceTracks(s, env, R)) addTrack(t, t0 + R() * dt); }
+  if (rnAtoms > 0) { const n = Math.min(rnAtoms, poisson(rnAtoms * (1 - Math.exp(-LN2 * dt / T_RN220)), R)); rnAtoms -= n;
+    for (let i = 0; i < n; i++) { const pr = thoronPair(env, R), tt = t0 + R() * dt; addTrack(pr.a, tt); pendingPo.push({ at: tt + pr.delay, make: pr.b, logged: pr.logged }); } }
+  for (let i = pendingPo.length - 1; i >= 0; i--) if (pendingPo[i].at <= simT) { const q = pendingPo[i]; addTrack(q.make(), q.at); pairDelays.push(q.logged); pendingPo.splice(i, 1); }
+  if (bgOn) for (const k of ["mu", "rn", "e"]) { const n = poisson(BG[k] * dt, R); for (let i = 0; i < n; i++) addTrack(backgroundTrack(k, env, R), t0 + R() * dt); }
+  while (simT - binT >= 10) { countLog.push([binT + 10, countBin.a, countBin.e, countBin.mu]); if (countLog.length > 90) countLog.shift(); countBin = { a: 0, e: 0, mu: 0 }; binT += 10; }
+  live = live.filter(L => simT - L.born < LIFE);
+}
+
+// ---------------- Drawing ----------------
+let lastFit = "";
+function draw() {
+  const key = cv.w + "x" + cv.h; if (view.fit || key !== lastFit) { if (view.fit) fitView(); lastFit = key; }
+  const c = cv.ctx; c.clearRect(0, 0, cv.w, cv.h);
+  if (ok) {
+    makeTargets(); uploadDroplets();
+    const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, d = glv.dpr, common = { uView: [view.x, view.y], uHalf: [W / 2, H / 2], uPx: view.s * d };
+    K.gl.bindTarget(gl, scene); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    const ds = Math.max(1.5, Math.min(5, view.s * d * 0.085));
+    prDriz.set(Object.assign({ uTime: simT, uSize: ds * 0.8 }, common)); drawPoints(prDriz, drizBuf, NDRIZ, [["aA", 4, 0, 16]]);
+    prDrop.set(Object.assign({ uTime: simT, uLife: LIFE, uSize: ds, uColour: colourBy ? 1 : 0 }, common)); drawPoints(prDrop, dropBuf, CAP, [["aA", 4, 0, 32], ["aB", 4, 16, 32]]);
+    gl.disable(gl.BLEND);
+    prBlur.set({ uSrc: scene, uStep: [1 / scene.w * 2, 0] }); quad.draw(prBlur, blurA);
+    prBlur.set({ uSrc: blurA, uStep: [0, 1 / blurA.h] }); quad.draw(prBlur, blurB);
+    prBlur.set({ uSrc: blurB, uStep: [1 / blurB.w * 2, 0] }); quad.draw(prBlur, blurA);
+    prBlur.set({ uSrc: blurA, uStep: [0, 2 / blurA.h] }); quad.draw(prBlur, blurB);
+    prComp.set({ uScene: scene, uBloom: blurB, uView: [view.x, view.y], uHalf: [W / 2, H / 2], uPx: view.s * d, uLight: 1 }); quad.draw(prComp, null);
+  }
+  overlay(c);
+}
+function overlay(c) {
+  const k = view.s, s = srcNow();
+  // the source holder: a metal rod through the wall, with the source on its tip
+  if (s !== "none" && s !== "rn") { const [x0, y0] = toScr(-RCH - 2, 0), [x1] = toScr(SRC.x, 0), hh = Math.max(3, 0.28 * k);
+    const gr = c.createLinearGradient(0, y0 - hh, 0, y0 + hh); gr.addColorStop(0, "#9aa3ad"); gr.addColorStop(0.5, "#5d646c"); gr.addColorStop(1, "#2c3036"); c.fillStyle = gr; c.fillRect(x0, y0 - hh, x1 - x0, 2 * hh);
+    c.fillStyle = "#c9b27a"; c.beginPath(); c.arc(x1, y0, hh * 1.1, 0, 7); c.fill();
+    c.font = "12px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(220,226,235,.75)"; c.textAlign = "left"; c.textBaseline = "bottom"; c.fillText(src === "mys" ? "mystery source" : SOURCES[s].short, x0 + 6, y0 - hh - 4); }
+  // scale bar
+  { const step = k > 60 ? 1 : 5, x0 = 18, y0 = cv.h - 18, L = step * k; c.strokeStyle = "rgba(220,226,235,.8)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0 + L, y0);
+    for (let i = 0; i <= step * (step === 1 ? 10 : 1); i++) { const x = x0 + i * L / (step === 1 ? 10 : step), tall = step === 1 ? (i % 5 ? 3 : 6) : 6; c.moveTo(x, y0); c.lineTo(x, y0 - tall); } c.stroke();
+    c.fillStyle = "rgba(220,226,235,.85)"; c.font = "12px Segoe UI,system-ui,sans-serif"; c.textAlign = "left"; c.textBaseline = "bottom"; c.fillText(step + " cm", x0 + L + 6, y0 + 4); }
+  // field direction
+  if (env.B) { const [x, y] = [cv.w - 34, cv.h - 34]; c.strokeStyle = c.fillStyle = "rgba(220,226,235,.85)"; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 11, 0, 7); c.stroke();
+    if (env.B > 0) { c.beginPath(); c.arc(x, y, 3, 0, 7); c.fill(); } else { c.beginPath(); c.moveTo(x - 6, y - 6); c.lineTo(x + 6, y + 6); c.moveTo(x + 6, y - 6); c.lineTo(x - 6, y + 6); c.stroke(); }
+    c.textAlign = "right"; c.textBaseline = "middle"; c.font = "12px Segoe UI,system-ui,sans-serif"; c.fillText(`B = ${Math.abs(env.B).toFixed(2)} T ${env.B > 0 ? "out of" : "into"} the floor`, x - 18, y); }
+  // labels on fresh tracks
+  if (labels) { c.font = "11px Segoe UI,system-ui,sans-serif"; c.textBaseline = "middle"; c.textAlign = "left";
+    for (const L of live) { const age = simT - L.born; if (age < 0 || age > 2) continue; const t = L.t; let i = t.vis.indexOf(1); if (i < 0) continue; const j = Math.min(t.x.length - 1, i + Math.floor(t.x.length * 0.35));
+      const [x, y] = toScr(t.x[j], t.y[j]); c.globalAlpha = Math.min(1, 2 - age); c.fillStyle = t.kind === "a" ? "#ffb08a" : t.kind === "e" ? "#8fdcff" : "#a6ff9a"; c.fillText(t.label, x + 6, y - 8); }
+    c.globalAlpha = 1; }
+  // measurements: the last few rulers and circles
+  c.lineWidth = 1.5; c.font = "12px Segoe UI,system-ui,sans-serif";
+  const ms = measures.slice(-4); if (drag && drag.a) ms.push({ type: "length", v: Math.hypot(drag.b[0] - drag.a[0], drag.b[1] - drag.a[1]), a: drag.a, b: drag.b, now: true });
+  for (const m of ms) { c.strokeStyle = c.fillStyle = m.now ? "#ffe066" : "rgba(255,224,102,.55)";
+    if (m.type === "length") { const [ax, ay] = toScr(...m.a), [bx, by] = toScr(...m.b); c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); const n = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / n * 5, ny = (bx - ax) / n * 5; c.beginPath(); c.moveTo(ax - nx, ay - ny); c.lineTo(ax + nx, ay + ny); c.moveTo(bx - nx, by - ny); c.lineTo(bx + nx, by + ny); c.stroke(); c.textAlign = "left"; c.textBaseline = "bottom"; c.fillText(m.v.toFixed(2) + " cm", bx + 6, by - 4); }
+    else if (m.c) { const [cx, cy] = toScr(m.c.x, m.c.y); c.setLineDash([5, 4]); c.beginPath(); c.arc(cx, cy, m.v * k, 0, 7); c.stroke(); c.setLineDash([]); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText("r = " + m.v.toFixed(2) + " cm", cx, cy - 4); } }
+  if (tool === "circle") { c.fillStyle = "#ffe066"; for (const q of pend) { const [x, y] = toScr(...q); c.beginPath(); c.arc(x, y, 3.5, 0, 7); c.fill(); }
+    if (pend.length === 2 && hoverPt) { const rr = circleThrough(pend[0], pend[1], hoverPt); if (isFinite(rr.r) && rr.r < 200) { const [cx, cy] = toScr(rr.x, rr.y); c.strokeStyle = "rgba(255,224,102,.5)"; c.setLineDash([4, 4]); c.beginPath(); c.arc(cx, cy, rr.r * k, 0, 7); c.stroke(); c.setLineDash([]); } } }
+  cv.el.style.cursor = tool === "look" ? (drag ? "grabbing" : "grab") : "crosshair";
+}
+
+// ---------------- Charts and readings ----------------
+const chC = K.chart(ui.dock, { title: "Tracks per 10 s", xLabel: "time (s)", yLabel: "tracks", yMin: 0 });
+const chL = K.chart(ui.dock, { title: "Alpha track lengths", xLabel: "length (cm)", yLabel: "tracks", yMin: 0 });
+let fr = 0;
+function charts() {
+  const s = srcNow(), cols = [K.cssVar("--s0"), K.cssVar("--s1"), K.cssVar("--s2")];
+  chC.draw([{ pts: countLog.map(q => [q[0], q[1]]), color: cols[0], label: "alpha" }, { pts: countLog.map(q => [q[0], q[2]]), color: cols[1], label: "electron" }, { pts: countLog.map(q => [q[0], q[3]]), color: cols[2], label: "muon" }], {});
+  if (src === "rn" || pairDelays.length) {
+    const h = pairDelays.length ? K.histogram(pairDelays, 16, 0, 0.8) : { pts: [], w: 0.05 }, n = pairDelays.length, lam = LN2 / T_PO216, m = n ? K.mean(pairDelays) : NaN;
+    const th = []; for (let x = 0; x <= 0.8; x += 0.01) th.push([x, n * h.w * lam * Math.exp(-lam * x)]);
+    chL.draw([{ pts: h.pts, w: h.w, type: "bars", color: cols[1] }, { pts: th, color: cols[0], dash: [5, 4], label: "T½ = 0.145 s" }], { title: `Thoron pair delays (n = ${n}${n > 1 ? `, T½ = 0.693 × mean = ${(LN2 * m).toFixed(3)} s` : ""})`, xLabel: "delay between the pair of tracks (s)", xMin: 0, xMax: 0.8, vlines: [] });
+  } else {
+    const h = alphaLens.length ? K.histogram(alphaLens, 50, 0, 9) : { pts: [], w: 0.18 }, Es = s === "am" ? [5.49] : s === "th" ? TH_ALPHAS.map(q => q[1]) : [];
+    chL.draw([{ pts: h.pts, w: h.w, type: "bars", color: cols[0] }], { title: `Alpha track lengths (n = ${alphaLens.length}${alphaLens.length ? ", mean " + K.mean(alphaLens).toFixed(2) + " cm" : ""})`, xLabel: "length (cm)", xMin: 0, xMax: 9, vlines: Es.length === 1 ? [{ x: alphaRange(Es[0], env), label: "Geiger's rule" }] : [] });
+  }
+  const rate = countLog.length ? countLog.slice(-3) : null, per = k => rate ? (K.mean(rate.map(q => q[k])) * 6).toFixed(0) : "–";
+  read.set("src", src === "mys" ? "mystery" + (labels ? " (" + SOURCES[mystery].short + ")" : "") : SOURCES[src].name);
+  read.set("rate", `${per(1)} · ${per(2)} · ${per(3)}`); read.set("range", alphaRange(5.49, env).toFixed(2) + " cm"); read.set("rn", rnAtoms ? rnAtoms.toFixed(0) : "–");
+  ui.hud(`<b style="font-size:15px">${src === "mys" ? "Mystery source" : SOURCES[src].name}</b><br>${env.p.toFixed(0)} kPa · B = ${env.B.toFixed(2)} T · t = ${simT.toFixed(0)} s`);
+}
+ui.run(dt => step(dt), () => { draw(); if (fr++ % 12 === 0) charts(); });
+showMeasures();
+window.ccTest = { env, step: s => { for (let i = 0; i < s * 30; i++) step(1 / 30); }, live: () => live.length, view, setUp, measures: () => measures, alphaLens: () => alphaLens, pairDelays: () => pairDelays, simT: () => simT };
+ui.tip("A cloud chamber seen from above: every streak of mist is the path of one charged particle · pause and measure with 📏 Ruler", 9000);
+}
+</script>
+</body></html>

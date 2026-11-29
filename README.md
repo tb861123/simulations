@@ -14,7 +14,7 @@ project's own folder.
 
 ## How the simulations are built
 
-All two hundred simulations except the Double Pendulum and Magnetic Pendulum Chaos Labs (React apps contributed separately, with their source in each folder's `source/`) are built with the shared toolkit (the
+All two hundred and one simulations except the Double Pendulum and Magnetic Pendulum Chaos Labs (React apps contributed separately, with their source in each folder's `source/`) are built with the shared toolkit (the
 front page no longer marks any as "★ Enhanced", since every one is): one hundred and two rebuilt showpieces, which replaced the earlier versions in
 their folders, and eighty-nine newer ones (Quantum Wave Lab, Special Relativity, Wind
 Tunnel, Lightning, Sound Made Visible, Murmuration, Turing Patterns, and the newer
@@ -125,6 +125,7 @@ and press **Print** (or save as PDF).
 | [`physics/double_pendulum/`](physics/double_pendulum/) | Double Pendulum Chaos Lab: six modes (sensitivity with up to 1,000 pendulums, angle and energy graphs, a grid of real pendulums, live colour map, first-flip map, divergence map) from Float64 RK4 Lagrangian integration in background workers; checkpoints, CSV/PNG export, energy-drift and step-halving checks. A React app contributed separately, not built with the kit (source in `source/`) | Open `double-pendulum.html` |
 | [`physics/magnetic_pendulum/`](physics/magnetic_pendulum/) | Magnetic Pendulum Chaos Lab: a spherical pendulum over editable magnets; basins of attraction mapped by RK4 workers with zoom, boundary confidence checks, rod or string, side view, an adaptive Dormand–Prince reference solver and calibration from measured data. A React app contributed separately, not built with the kit (source in `source/`) | Open `magnetic-pendulum.html` |
 | [`physics/aurora_magnetosphere/`](physics/aurora_magnetosphere/) | Aurora and the Magnetosphere: Dungey's open magnetosphere (dipole + uniform IMF) in 3D with an orbit camera; field lines coloured closed/open/solar wind, guiding-centre particles sliding along open lines with E×B drift, aurora glow on a night-side globe, Kp from Newell's fit; open–closed boundary against cos²λ = 1.5(|Bz|/B_E)^⅓ | Open `aurora-magnetosphere.html` |
+| [`physics/cloud_chamber/`](physics/cloud_chamber/) | Cloud Chamber: a diffusion chamber seen from above, every droplet drawn by WebGL with bloom; alpha ranges from Geiger's rule scaled by T/p with a Bragg peak, electrons stepped in 3D with ESTAR-fit energy loss and Highland multiple scattering, r = p/BQ in a field up to 1 T, cosmic muons with delta rays, Compton electrons from Co-60, the thorium chain and thoron (Rn-220/Po-216) pairs; ruler and three-point circle tools with CSV export; batch runs for range against pressure and energy, r against B, the Po-216 half-life, Rn-220 decay, background counts and the thorium range spectrum | Open `cloud-chamber.html` |
 
 ## Chemistry
 
