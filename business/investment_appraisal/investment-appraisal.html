@@ -755,7 +755,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       let k = 0; for (const [m, c] of mcards) { const on = m.lvl !== "adv" || ui.level === "adv"; c.style.display = on ? "" : "none"; if (on) { k++; if (!c.classList.contains("done")) c.querySelector("em").textContent = k; } }
       if (!o.revise) return; const P = panes.revise, see = x => x.lvl !== "adv" || ui.level === "adv", tagName = { std: "std", adv: "adv", beyond: "beyond" };
       P.innerHTML = (o.levels ? `<p class="k-spec">${o.levels.specs[ui.level]}</p>` : "") + `<h3>Key ideas</h3>` + o.revise.ideas.filter(see).map(x => `<div class="k-idea"><span class="k-tag ${tagName[x.lvl]}">${x.tag}</span> ${val(x.text)}</div>`).join("") +
-        `<h3>Exam practice</h3>` + o.revise.questions.filter(see).map((x, i) => `<div class="k-mcard k-q"><h4><em>${i + 1}</em><span class="k-tag ${tagName[x.lvl]}">${x.lvl === "adv" ? "A level" : "GCSE"}</span><span class="k-marks">[${x.marks} mark${x.marks > 1 ? "s" : ""}]</span></h4><p>${val(x.q)}</p><details><summary>Mark scheme</summary>${val(x.ans)}</details></div>`).join("");
+        `<h3>Exam practice</h3>` + o.revise.questions.filter(see).map((x, i) => `<div class="k-mcard k-q"><h4><em>${i + 1}</em><span class="k-tag ${tagName[x.lvl]}">${x.lvl === "adv" ? "A level" : x.lvl === "beyond" ? "Beyond the spec" : "GCSE"}</span><span class="k-marks">[${x.marks} mark${x.marks > 1 ? "s" : ""}]</span></h4><p>${val(x.q)}</p><details><summary>Mark scheme</summary>${val(x.ans)}</details></div>`).join("");
       if (o.revise.questions.some(x => typeof x.q === "function")) btn(P, "↻ Use the numbers on screen now", renderLevel, "small");
     }
     if (o.levels) { const lg = $("div", "k-group k-level"); panes.controls.append(lg); const sg = seg(lg, { value: ui.level, options: [["std", o.levels.std], ["adv", o.levels.adv]], on: v => { ui.level = v; try { localStorage.setItem("k-level", v); } catch (e) { } hint.textContent = o.levels.specs[v]; renderLevel(); ui.onLevel && ui.onLevel(v); } }); const hint = $("small", "", o.levels.specs[ui.level]); hint.style.cssText = "display:block;color:var(--muted);font-size:11.5px;margin-top:-4px"; lg.append(hint); ui.setLevel = v => sg.set(v, true); }
@@ -1010,7 +1010,7 @@ function drawInvest(c, w, h) {
   const p = PROJ[P.proj], cf = flows(p, P.scale), n = cf.length, adv = ui.level === "adv";
   TX(c, `${p.name}: cost ${gbp(P.cost)}${p.resid ? `, resale ${gbp(p.resid)} at the end` : ""}`, 20, 26, "#eef2f8", "left", "600 14px");
   // table
-  const x0 = 20, lw = 150, cw = Math.min(80, (w * 0.98 - lw - x0) / (n + 1)), T = 58, rh = 19;
+  const x0 = 20, lw = 150, cw = Math.min(80, (w * 0.98 - lw - x0) / (n + 1)), bh = parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0, T = bh ? bh + 46 : 58, rh = 19;   // below an investigation's question box and the formula box, if showing
   const rows = [["Year", t => t], ["Net cash flow", t => t ? gbpk(cf[t - 1]) : gbpk(-P.cost)], ["Cumulative", t => gbpk(-P.cost + cf.slice(0, t).reduce((a, v) => a + v, 0))]].concat(adv ? [["Discount factor", t => df(P.r, t).toFixed(3)], ["Present value", t => t ? gbpk(cf[t - 1] * df(P.r, t)) : gbpk(-P.cost)]] : []);
   rows.forEach(([lab, f], j) => { const y = T + j * rh; if (!j) { c.fillStyle = "#151d33"; c.fillRect(x0, y - 14, lw + cw * (n + 1), rh); } TX(c, lab, x0 + 4, y, j ? "#aab6cc" : "#eef2f8", "left", (j ? "" : "600 ") + "12px"); for (let t = 0; t <= n; t++) { const s = String(f(t)); TX(c, s, x0 + lw + (t + 1) * cw - 8, y, s.startsWith("−") ? "#ff8a70" : "#cfd8ea", "right", (j ? "" : "600 ") + "12px"); } });
   // cumulative cash-flow chart
@@ -1032,20 +1032,26 @@ function drawInvest(c, w, h) {
   // result cards
   const cx = R + 30, cwid = w - cx - 20; const cards = [["Payback", pbTxt(pb), isFinite(pb) && pb <= n / 2 ? "#7ee787" : "#ffd166", other ? `${other.name}: ${pbTxt(payback(other.cost, ocf))}` : "sooner = less risk"], ["Average rate of return", arr(P.cost, cf).toFixed(1) + "%", arr(P.cost, cf) > P.r * 100 ? "#7ee787" : "#ff8a70", other ? `${other.name}: ${arr(other.cost, ocf).toFixed(1)}%` : "compare with interest rates"]];
   if (adv) cards.push(["Net present value at " + (P.r * 100).toFixed(1) + "%", gbp(npv(P.cost, cf, P.r)), npv(P.cost, cf, P.r) >= 0 ? "#7ee787" : "#ff8a70", other ? `${other.name}: ${gbp(npv(other.cost, ocf, P.r))}` : "positive = worth doing"]);
-  cards.forEach(([t, v, col, sub], i) => { const y = cT - 4 + i * 86; c.fillStyle = "#121a2e"; c.fillRect(cx, y, cwid, 76); c.strokeStyle = col; c.strokeRect(cx + .5, y + .5, cwid - 1, 75); TX(c, t, cx + 12, y + 20, "#aab6cc", "left", "12px"); TX(c, v, cx + 12, y + 50, col, "left", "600 24px"); TX(c, sub, cx + 12, y + 68, "#8fa0bf", "left", "11px"); });
+  // the cards shrink to fit when an investigation's question pushes everything down
+  const ch = Math.max(36, Math.min(76, (h - 14 - cT) / cards.length - 8)), small = ch < 58;
+  cards.forEach(([t, v, col, sub], i) => { const y = cT - 4 + i * (ch + 8); c.fillStyle = "#121a2e"; c.fillRect(cx, y, cwid, ch); c.strokeStyle = col; c.strokeRect(cx + .5, y + .5, cwid - 1, ch - 1);
+    if (small) { TX(c, t, cx + 10, y + 14, "#aab6cc", "left", "11px"); TX(c, v, cx + 10, y + ch - 7, col, "left", "600 17px"); }   // compact: title and value only
+    else { TX(c, t, cx + 12, y + 20, "#aab6cc", "left", "12px"); TX(c, v, cx + 12, y + 50, col, "left", "600 24px"); TX(c, sub, cx + 12, y + 68, "#8fa0bf", "left", "11px"); } });
 }
 function drawTree(c, w, h) {
   const adv = ui.level === "adv", EA = emvA(P), EB = emvB(P), R = P.riskR, CA = ce(P.aP, P.aHi, P.aLo, P.aCost, R), CB = ce(P.bP, P.bHi, P.bLo, P.bCost, R);
   const vals = { launch: R ? CA : EA, upgrade: R ? CB : EB, nothing: 0 }, best = Object.entries(vals).sort((a, b) => b[1] - a[1])[0][0];
   TX(c, "Decision tree: squares are decisions, circles are chance", 20, 26, "#eef2f8", "left", "600 14px");
-  const dx = 70, dy = h * 0.47, cx = w * 0.36, ox = w * 0.66;
+  // the tree fits in the space below an investigation's question box, if one is showing
+  const bh = parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0, top = bh ? bh + 24 : 0, Yf = f => top + f * (h - top);
+  const dx = 70, dy = Yf(0.47), cx = w * 0.36, ox = w * 0.66;
   const node = (x, y, sq, col) => { c.fillStyle = col; c.strokeStyle = "#cfd8ea"; c.lineWidth = 2; if (sq) { c.fillRect(x - 14, y - 14, 28, 28); c.strokeRect(x - 14, y - 14, 28, 28); } else { c.beginPath(); c.arc(x, y, 14, 0, 6.3); c.fill(); c.stroke(); } };
   const branch = (x1, y1, x2, y2, on, lab, lab2) => { c.strokeStyle = on ? "#ffd166" : "#55627f"; c.lineWidth = on ? 3.5 : 2; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 + 30, y2); c.lineTo(x2, y2); c.stroke(); if (lab) TX(c, lab, x1 + 40, y2 - 8, "#cfd8ea", "left", "12px"); if (lab2) TX(c, lab2, x1 + 40, y2 + 16, "#8fa0bf", "left", "11.5px"); };
-  const yA = dy - h * 0.25, yB = dy + h * 0.05, yN = dy + h * 0.33;
+  const yA = Yf(0.22), yB = Yf(0.52), yN = Yf(0.80);
   branch(dx, dy, cx, yA, best === "launch", "Launch new product", `cost ${gbpk(P.aCost)}`); branch(dx, dy, cx, yB, best === "upgrade", "Upgrade existing", `cost ${gbpk(P.bCost)}`); branch(dx, dy, ox, yN, best === "nothing", "Do nothing", "£0");
   const flash = (x, y) => { c.fillStyle = "rgba(255,255,255,0.18)"; c.beginPath(); c.arc(x, y, 22, 0, 6.3); c.fill(); };
   [[yA, P.aP, P.aHi, P.aLo, "success", "failure", lastA, EA, CA], [yB, P.bP, P.bHi, P.bLo, "high demand", "low demand", lastB, EB, CB]].forEach(([y, p, hi, lo, n1, n2, last, E, C]) => {
-    const s = h * 0.09; branch(cx, y, ox, y - s, false, `${n1} ${Math.round(p * 100)}%`); branch(cx, y, ox, y + s, false, `${n2} ${Math.round((1 - p) * 100)}%`);
+    const s = (h - top) * 0.09; branch(cx, y, ox, y - s, false, `${n1} ${Math.round(p * 100)}%`); branch(cx, y, ox, y + s, false, `${n2} ${Math.round((1 - p) * 100)}%`);
     if (last != null) flash(ox + 6, last ? y - s : y + s);
     node(cx, y, false, "#2b3a5c"); TX(c, `EMV ${gbpk(E)}`, cx, y - 24, "#ffd166", "center", "600 12.5px"); if (adv && R) TX(c, `CE ${gbpk(C)}`, cx, y + 32, "#c9a0ff", "center", "600 12px");
     TX(c, gbpk(hi), ox + 10, y - s + 4, "#7ee787", "left", "600 13px"); TX(c, gbpk(lo), ox + 10, y + s + 4, "#7ee787", "left", "600 13px");

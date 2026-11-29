@@ -58,7 +58,7 @@ const best = skills => skills.indexOf(Math.max(...skills));
 function corr(xs, ys) { return K.linfit(xs.map((x, i) => [x, ys[i]])).r; }
 
 // ---------------------------------------------------------------- page
-let skills, season, cup, cupShown = 0, format = "league", speed = 4, showSkill = true, auto = true, wait = 0, tally, rows = [], acc = 0, rand = K.rng(Date.now()), seasons = 0, bounceAll = []; const S = {};
+let lastCorr = NaN, skills, season, cup, cupShown = 0, format = "league", speed = 4, showSkill = true, auto = true, wait = 0, tally, rows = [], acc = 0, rand = K.rng(Date.now()), seasons = 0, bounceAll = []; const S = {};
 const ui = K.app({
   title: "Luck, Skill and the League", subject: "Physical Education", blurb: "Does the best team win? Leagues, cups, home advantage and the truth about sacking the manager.",
   reset: () => newClubs(),
@@ -82,6 +82,23 @@ const ui = K.app({
     { title: "How much of the table is skill?", question: "How well do final points reflect true skill?", how: "30-game season. Result = correlation between clubs' true skill and their final points (1 = table is a perfect guide, 0 = no guide at all).", xLabel: "skill difference between clubs (spread)", yLabel: "correlation of skill with points", xs: [0, 0.15, 0.3, 0.45, 0.6, 0.8, 1], reps: 15, yMin: -0.5, yMax: 1,
       run: (x, r) => { const s = makeSkills(r, x || 1e-9), se = new Season(r, s).finish(); return corr(s, se.t.map(T => T.Pts)); }, note: "With only 16 clubs, a correlation worked out from one season is itself quite uncertain." },
   ],
+  // Revise tab: the statistics of luck and skill (beyond the PE specs, but it is how coaches, analysts and pundits should read results)
+  revise: {
+    ideas: [
+      { lvl: "beyond", tag: "Luck and skill", text: "A result = skill + luck. The closer the teams and the fewer the games, the bigger the share of luck. Over a long league season luck partly averages out, so the table is a better (never perfect) guide to skill." },
+      { lvl: "beyond", tag: "Leagues and cups", text: "In a knockout cup one bad day ends your run, so outsiders win far more often than in a league. Home advantage cancels out over a home-and-away league, but in a one-match cup tie the draw (who plays at home) is more luck." },
+      { lvl: "beyond", tag: "Regression to the mean", text: "An unusually good or bad run is partly luck, and luck does not persist, so the next run is usually closer to average. Teams that sack a manager after a bad run usually improve whatever the new manager does." },
+      { lvl: "beyond", tag: "Fair tests", text: "To judge a change (a new manager, a training method, a diet), compare with a control group that had the same bad start but no change, and use enough games or athletes for luck to average out." },
+      { lvl: "beyond", tag: "Correlation", text: "The correlation between true skill and points (−1 to 1) measures how well the table reflects skill: near 1, the table is a reliable guide; near 0, it is mostly luck." }
+    ],
+    questions: [
+      { lvl: "beyond", marks: 3, q: "Explain why the team with the most skilful players does not always win the league.", ans: "<ul><li>each match result depends on luck as well as skill (deflections, refereeing, injuries, the bounce of the ball) (1)</li><li>a season has a limited number of games, so luck does not fully average out (1)</li><li>a slightly less skilful team can have a lucky season and finish above the best team; the best team has the best chance, not a certainty (1)</li></ul>" },
+      { lvl: "beyond", marks: 3, q: "A club sacks its manager after five defeats in a row. Over the next five games results improve. Explain why this does not prove the new manager is better.", ans: "<ul><li>a run of five defeats is partly bad luck as well as (lack of) skill (1)</li><li>luck does not carry on, so results would be expected to move back towards the team's true level anyway: regression to the mean (1)</li><li>a fair test compares with clubs that had an equally bad run but kept their manager (1)</li></ul>" },
+      { lvl: "beyond", marks: 2, q: "Explain why upsets are more common in a knockout cup than in a league.", ans: "<ul><li>a cup winner needs only a few wins, and one bad result knocks a team out (1)</li><li>so there are fewer games for skill to outweigh luck; in a league of 30 games luck averages out more (1)</li></ul>" },
+      { lvl: "beyond", marks: 2, q: () => `In the simulation the correlation between true skill and points is ${isFinite(lastCorr) ? lastCorr.toFixed(2) : "0.65"}. Explain what this tells you about the league table.`, ans: () => { const c = isFinite(lastCorr) ? lastCorr : 0.65; return `<ul><li>${c > 0.7 ? "a strong" : c > 0.4 ? "a moderate" : c > 0.1 ? "a weak" : "almost no"} positive link between skill and points (1)</li><li>so the table ${c > 0.7 ? "mostly reflects skill, but some clubs are still placed by luck" : "is only a rough guide: luck has moved many clubs up or down"} (1)</li></ul>`; } },
+      { lvl: "beyond", marks: 4, q: "A coach says a new training method works because the athletes who were slowest last month have improved most this month. Evaluate the coach's claim.", ans: "<ul><li>the slowest last month were partly unlucky (a bad day, illness, conditions) (1)</li><li>so they would be expected to improve most anyway: regression to the mean (1)</li><li>the claim needs a control group (similar athletes without the method), random allocation and enough athletes and trials (1)</li><li>the method might still work, but this evidence cannot show it: a judgement (1)</li></ul>" }
+    ]
+  },
   notes: `<h3>The rules</h3><ul><li>Each club has a fixed true skill, drawn from a normal distribution whose width is the <b>skill difference</b> slider.</li><li>Goals for each side follow a Poisson distribution with mean <code>1.3 × e^(±(skill gap)/2 ± home advantage)</code>.</li><li>League: everyone plays everyone home and away (30 games). 3 points for a win, 1 for a draw; ties split on goal difference.</li><li>Cup: random draw, single matches, drawn ties settled by a 50:50 penalty shoot-out.</li><li>Sacking rule: 3 points or fewer from the last 5 games (and at least 10 games since the last sacking). <b>The team's skill is not changed.</b></li></ul>
   <h3>Assumptions and simplifications</h3><ul><li>Skill is one fixed number per club: no injuries, transfers, form, fatigue or tactics, and no difference between attack and defence.</li><li>The two sides' goals are independent of each other, and matches are independent of each other: there is no real 'momentum' here, so any streak you see is luck.</li><li>Home advantage is the same for every club.</li><li>Clubs and their names are invented.</li></ul>
   <h3>Ideas to take away</h3><p>sample size · regression to the mean · the difference between a good decision and a good outcome · why short competitions are less 'fair' but more exciting</p>`,
@@ -173,7 +190,7 @@ ui.run(dt => {
   if (format === "league") chR.draw(skills.map((_, i) => ({ pts: season.hist.map((p, k) => [k, p[i]]), color: tcol(i), width: i === b && (showSkill || ended) ? 3.2 : i === ch ? 2.4 : 1, alpha: i === b || i === ch ? 1 : .55 })), { title: showSkill || ended ? `The title race (thick line: ${NAMES[b]}, the truly best club)` : "The title race", xMin: 0, xMax: season.fx.length });
   else chR.draw([{ pts: skills.map((s, i) => [skillRank(skills, i), s]), type: "dots", color: K.cssVar("--s0") }], { title: "True skill of each club", xLabel: "true skill rank", yLabel: "skill", xMin: 0, xMax: NT + 1 });
   chT.draw([{ pts: tally.map((n, i) => [i + 1, n]), type: "bars", w: 0.8, color: K.cssVar("--s5") }]);
-  const r = format === "league" && season.round > 2 ? corr(skills, season.t.map(T => T.Pts)) : NaN;
+  const r = format === "league" && season.round > 2 ? corr(skills, season.t.map(T => T.Pts)) : NaN; lastCorr = r;   // kept for the Revise tab
   read.set("sn", seasons); read.set("bw", seasons ? `${tally[0]} of ${seasons} (${(tally[0] / seasons * 100).toFixed(0)}%)` : "–"); read.set("r", isFinite(r) ? r.toFixed(2) : "–");
   read.set("b", bounceAll.length ? `${K.mean(bounceAll.map(q => q[0])).toFixed(2)} → ${K.mean(bounceAll.map(q => q[1])).toFixed(2)}` : S.sack.value ? "waiting…" : "sackings off");
 });

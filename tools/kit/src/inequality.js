@@ -98,10 +98,12 @@ const ui = K.app({
       { lvl: "adv", tag: "9EC0 4.5.2", text: "Laffer curve: beyond some rate, higher taxes reduce revenue because people work, declare or earn less. Equity–efficiency trade-off: redistribution can reduce incentives." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "Explain the difference between income and wealth, giving an example of each.", ans: "<ul><li>Income is a flow of money over a period, e.g. wages, rent, interest or benefits each month (1).</li><li>Wealth is a stock of assets at a point in time, e.g. a house, savings or shares (1).</li></ul>" },
       { lvl: "std", marks: 2, q: "Explain why VAT is described as regressive.", ans: "<ul><li>poorer people spend a larger share of their income</li><li>so VAT takes a larger share of a low income than of a high one</li></ul>" },
       { lvl: "std", marks: 2, q: () => `Median disposable income in the model is £${(lastG ? lastG.md : 30000).toFixed(0)}. What is the relative poverty line?`, ans: () => `<ul><li>60% of the median</li><li>£${(0.6 * (lastG ? lastG.md : 30000)).toFixed(0)} a year</li></ul>` },
       { lvl: "adv", marks: 3, q: "Calculate the income tax paid on £60,000 in 2026/27 (personal allowance £12,570, 20% on the next £37,700, 40% above).", ans: "<ul><li>taxable £47,430</li><li>20% × £37,700 = £7,540; 40% × £9,730 = £3,892</li><li>total £11,432</li></ul>" },
-      { lvl: "adv", marks: 2, q: "If the elasticity of taxable income is 0.5, at what flat rate is revenue greatest?", ans: "<ul><li>t* = 1 ÷ (1 + e)</li><li>= 1 ÷ 1.5 ≈ 67%</li></ul>" }
+      { lvl: "adv", marks: 2, q: "If the elasticity of taxable income is 0.5, at what flat rate is revenue greatest?", ans: "<ul><li>t* = 1 ÷ (1 + e)</li><li>= 1 ÷ 1.5 ≈ 67%</li></ul>" },
+      { lvl: "adv", marks: 4, q: "On a Lorenz diagram, the area between the line of equality and the Lorenz curve is 0.16 (the whole triangle below the line of equality is 0.5). Calculate the Gini coefficient and explain what a rise in it would show.", ans: "<ul><li>Gini = area between the line and the curve ÷ area of the whole triangle (1)</li><li>= 0.16 ÷ 0.5 = 0.32 (1)</li><li>a rise means the Lorenz curve has moved further from the line of equality (1)</li><li>so income is shared less equally: the poorest groups hold a smaller share (it does not show whether the poor are worse off in absolute terms) (1)</li></ul>" },
     ]
   },
   notes: `<h3>The model (population)</h3>
