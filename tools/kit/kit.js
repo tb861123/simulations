@@ -547,6 +547,146 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     function viewportRect(view, x, y, w, h) { const d = view.dpr, gl = view.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(Math.round(x * d), Math.round((view.h - y - h) * d), Math.round(w * d), Math.round(h * d)); }
     return { create, program, quad, floatType, target, pingpong, points, screenshot, bindTarget, viewportRect, noGL, notice, QUAD_VS, BICUBIC };
   })();
+  // ---- K.fx: shared "look" helpers for 2D canvas pictures (no WebGL needed) ----
+  /* Graphics cards are fast at copying a ready-made picture and slow at blurring, so the rule is: draw
+     anything fancy (a glow, a shaded ball) ONCE into a small offscreen canvas, then stamp it with drawImage.
+       K.fx.glow(colour, r)          a glowing dot sprite: bright core of radius r, soft halo about 3r
+       K.fx.ball(colour, r)          a shaded sphere sprite, lit from the top left, with a soft contact shadow
+       K.fx.stamp(ctx, sprite, x, y[, alpha, scale])   draw a sprite centred on (x, y)
+       K.fx.sprite(key, w, h, paint) cache any picture you draw yourself: paint(ctx, w, h) runs once per key
+       K.fx.layer(cv)                an offscreen canvas the same size as a K.canvas, for bloom or trails
+       K.fx.bloom(ctx, layer, {blur, strength, w, h})   add a blurred copy of the layer on top ("light spill")
+       K.fx.fade(layer, keep)        fade what is on a layer so moving things leave trails (keep 0.85 = long)
+       K.fx.fadePath(ctx, pts, colour, {width, from, glow})  a trail that fades from its tail to its head
+       K.fx.colormap(name)           a 256-step colour scale: "viridis", "magma", "inferno", "coolwarm", "ice"
+       K.fx.ramp(stops)              your own colour scale from [[r,g,b], ...] stops
+       K.fx.field(img, values, lo, hi, map[, alpha])   colour an ImageData from a grid of numbers
+       K.fx.snap(v, lineWidth, dpr)  move a coordinate onto the pixel grid so thin lines stay crisp
+       K.fx.vignette(ctx, w, h[, strength])  gently darken the corners to pull the eye to the middle
+     Colours may be a CSS colour string or an [r, g, b] array. */
+  const fx = (() => {
+    const cache = new Map(), MAXC = 1200;
+    const mk = (w, h) => { const cv = document.createElement("canvas"); cv.width = Math.max(1, Math.ceil(w)); cv.height = Math.max(1, Math.ceil(h)); return cv; };
+    const dprNow = () => Math.min(window.devicePixelRatio || 1, 2);
+    // turn any colour into [r, g, b] by letting the browser read it (cached, so this is cheap)
+    const rgbCache = new Map(); let probe = null;
+    function rgb(c) {
+      if (Array.isArray(c)) return c; let v = rgbCache.get(c); if (v) return v;
+      probe = probe || mk(1, 1).getContext("2d", { willReadFrequently: true }); probe.clearRect(0, 0, 1, 1); probe.fillStyle = "#000"; probe.fillStyle = c; probe.fillRect(0, 0, 1, 1);
+      const d = probe.getImageData(0, 0, 1, 1).data; v = [d[0], d[1], d[2]]; rgbCache.set(c, v); return v;
+    }
+    const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+    // sprites are drawn at the screen's pixel density so they stay sharp; .half is the offset to the centre in CSS pixels
+    function sprite(key, w, h, paint) {
+      let s = cache.get(key); if (s) return s; const d = dprNow(); s = mk(w * d, h * d); const c = s.getContext("2d"); c.scale(d, d); paint(c, w, h);
+      s.cw = w; s.ch = h; s.half = w / 2; s.halfY = h / 2; if (cache.size > MAXC) cache.clear(); cache.set(key, s); return s;
+    }
+    // sizes are rounded to quarter pixels so a slowly changing radius doesn't make thousands of sprites
+    const q4 = r => Math.max(0.25, Math.round(r * 4) / 4);
+    function glow(col, r, o = {}) {
+      const c0 = rgb(col); r = q4(r); const halo = o.halo || 3, core = o.core == null ? 0.9 : o.core, R = Math.ceil(r * halo) + 1;
+      return sprite("g|" + c0 + "|" + r + "|" + halo + "|" + core, 2 * R, 2 * R, c => {
+        const hot = c0.map(v => Math.min(255, v + 90)), g = c.createRadialGradient(R, R, 0, R, R, R), e = r / R;
+        // a white-hot middle, the true colour at the edge of the core, then a halo that fades as roughly 1/distance²
+        g.addColorStop(0, css(hot, 1)); g.addColorStop(e * 0.5, css(c0, core)); g.addColorStop(Math.min(0.97, e * 0.95), css(c0, core * 0.85));
+        g.addColorStop(Math.min(0.98, e * 1.3), css(c0, 0.24)); g.addColorStop(Math.min(0.99, e * 2), css(c0, 0.08)); g.addColorStop(1, css(c0, 0));
+        c.fillStyle = g; c.fillRect(0, 0, 2 * R, 2 * R);
+      });
+    }
+    function ball(col, r, o = {}) {
+      const c0 = rgb(col); r = q4(r); const sh = o.shadow == null ? 0.35 : o.shadow, R = Math.ceil(r * 1.35) + 2;
+      return sprite("b|" + c0 + "|" + r + "|" + sh, 2 * R, 2 * R, c => {
+        if (sh > 0) { const g = c.createRadialGradient(R + r * .18, R + r * .28, r * .6, R + r * .18, R + r * .28, r * 1.3); g.addColorStop(0, `rgba(0,0,0,${sh})`); g.addColorStop(1, "rgba(0,0,0,0)"); c.fillStyle = g; c.fillRect(0, 0, 2 * R, 2 * R); }
+        // light from the top left: a bright spot, the colour itself, then a darker rim (that is what makes it look round)
+        const g = c.createRadialGradient(R - r * .38, R - r * .42, r * .05, R, R, r);
+        g.addColorStop(0, css(c0.map(v => v + (255 - v) * .75))); g.addColorStop(.35, css(c0)); g.addColorStop(1, css(c0.map(v => v * .42)));
+        c.fillStyle = g; c.beginPath(); c.arc(R, R, r, 0, 6.2832); c.fill();
+      });
+    }
+    function stamp(ctx, s, x, y, a = 1, k = 1) {
+      if (a !== 1) { const o = ctx.globalAlpha; ctx.globalAlpha = o * a; ctx.drawImage(s, x - s.half * k, y - s.halfY * k, s.cw * k, s.ch * k); ctx.globalAlpha = o; }
+      else ctx.drawImage(s, x - s.half * k, y - s.halfY * k, s.cw * k, s.ch * k);
+    }
+    // an offscreen layer that follows the size of a K.canvas (or of a {w, h, dpr} you give it)
+    function layer(cv) {
+      const L = { el: mk(1, 1), w: 0, h: 0, dpr: 1 }; L.ctx = L.el.getContext("2d");
+      L.fit = () => { const w = cv.w, h = cv.h, d = cv.dpr || dprNow(); if (w !== L.w || h !== L.h || d !== L.dpr) { L.w = w; L.h = h; L.dpr = d; L.el.width = Math.round(w * d); L.el.height = Math.round(h * d); } L.ctx.setTransform(d, 0, 0, d, 0, 0); return L; };
+      L.clear = () => { L.fit(); L.ctx.save(); L.ctx.setTransform(1, 0, 0, 1, 0, 0); L.ctx.clearRect(0, 0, L.el.width, L.el.height); L.ctx.restore(); return L.ctx; };
+      return L.fit();
+    }
+    // bloom: shrink the layer to a quarter size and blur it there (16 times less work), then add it back on top.
+    // ctx.filter works in Chrome and Edge; where it doesn't, the shrink-and-stretch alone still gives a soft glow.
+    let small = null; const hasFilter = typeof CanvasRenderingContext2D !== "undefined" && "filter" in CanvasRenderingContext2D.prototype;
+    function bloom(ctx, L, o = {}) {
+      const w = o.w || L.w, h = o.h || L.h, blur = o.blur || 10, k = 4, sw = Math.max(1, Math.ceil(w / k)), sh = Math.max(1, Math.ceil(h / k));
+      if (!small) small = mk(sw, sh); if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
+      const s = small.getContext("2d"); s.setTransform(1, 0, 0, 1, 0, 0); s.clearRect(0, 0, sw, sh); s.imageSmoothingEnabled = true;
+      if (hasFilter) s.filter = `blur(${(blur / k).toFixed(2)}px)`; s.drawImage(L.el, 0, 0, sw, sh); if (hasFilter) s.filter = "none";
+      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      if (o.layer !== false) ctx.drawImage(L.el, 0, 0, w, h);                 // the sharp picture itself
+      const st = o.strength == null ? 1 : o.strength; for (let a = st; a > 0; a -= 1) { ctx.globalAlpha = Math.min(1, a); ctx.drawImage(small, 0, 0, w, h); }
+      ctx.restore();
+    }
+    // fade a layer towards transparent. keep = how much of last frame survives (0.9 = long trails, 0.6 = short)
+    function fade(L, keep = 0.85) {
+      L.fit(); const c = L.ctx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = "destination-out";
+      c.fillStyle = `rgba(0,0,0,${(1 - keep).toFixed(3)})`; c.fillRect(0, 0, L.el.width, L.el.height); c.restore(); return c;
+    }
+    // a path (array of [x, y] points, oldest first) drawn in a few pieces that get brighter towards the newest point
+    function fadePath(ctx, pts, col, o = {}) {
+      const n = pts.length; if (n < 2) return; const c0 = rgb(col), parts = Math.min(o.parts || 12, n - 1), from = o.from == null ? 0.05 : o.from, to = o.to == null ? 1 : o.to;
+      ctx.save(); ctx.lineCap = ctx.lineJoin = "round";
+      if (o.glow) { ctx.globalCompositeOperation = "lighter"; }
+      for (let p = 0; p < parts; p++) {
+        const i0 = Math.floor(p * (n - 1) / parts), i1 = Math.floor((p + 1) * (n - 1) / parts), t = (p + 1) / parts; if (i1 <= i0) continue;
+        ctx.strokeStyle = css(c0, from + (to - from) * t * t); ctx.lineWidth = (o.width || 1.5) * (o.taper === false ? 1 : 0.45 + 0.55 * t);
+        ctx.beginPath(); ctx.moveTo(pts[i0][0], pts[i0][1]); for (let i = i0 + 1; i <= i1; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // ---- colour scales. viridis, magma and inferno are "perceptually uniform": equal steps in value look like equal
+    // steps in colour, and they still read correctly in greyscale and for most colour-blind students. Six-term
+    // polynomial fits to the published scales (after Matt Zucker, CC0). Rainbow scales are left out on purpose: their
+    // bright yellow and cyan bands make students see edges in smooth data.
+    const POLY = {
+      viridis: [[.2777273272, .0054073445, .3340998053], [.1050930431, 1.4046135299, 1.3845901626], [-.3308618287, .2148475595, .0950951630], [-4.6342304990, -5.7991009734, -19.3324409563], [6.2282699363, 14.1799333668, 56.6905526007], [4.7763849977, -13.7451453777, -65.3530326334], [-5.4354558559, 4.6458526122, 26.3124352496]],
+      magma: [[-.0021364851, -.0007496551, -.0053861279], [.2516605407, .6775232437, 2.4940265993], [8.3537172792, -3.5777195150, .3144679030], [-27.6687330858, 14.2647307810, -13.6492131881], [52.1761398123, -27.9436060717, 12.9441694424], [-50.7685253647, 29.0465828213, 4.2341529938], [18.6557050659, -11.4897735200, -5.6019615087]],
+      inferno: [[.0002189404, .0016510046, -.0194808984], [.1065134195, .5639564368, 3.9327123889], [11.6024930825, -3.9728539657, -15.9423941063], [-41.7039961314, 17.4363988821, 44.3541451987], [77.1629356994, -33.4023589421, -81.8073092574], [-71.3194282450, 32.6260642640, 73.2095198580], [25.1311262248, -12.2426689524, -23.0703250029]],
+    };
+    const STOPS = {
+      coolwarm: [[59, 76, 192], [124, 159, 249], [192, 212, 245], [242, 203, 183], [238, 132, 104], [180, 4, 38]],   // diverging: blue below, red above, pale in the middle
+      ice: [[8, 12, 28], [22, 52, 110], [40, 120, 190], [120, 200, 235], [235, 250, 255]]                           // dark navy to white, for one-sided quantities on a dark page
+    };
+    function ramp(stops) {
+      const lut = new Uint8ClampedArray(256 * 3), m = stops.length - 1;
+      for (let i = 0; i < 256; i++) { const t = i / 255 * m, j = Math.min(m - 1, t | 0), f = t - j; for (let k = 0; k < 3; k++) lut[3 * i + k] = stops[j][k] + (stops[j + 1][k] - stops[j][k]) * f; }
+      lut.at01 = t => { const i = 3 * Math.round(clamp(t, 0, 1) * 255); return [lut[i], lut[i + 1], lut[i + 2]]; }; lut.css = (t, a = 1) => css(lut.at01(t), a); return lut;
+    }
+    const maps = {};
+    function colormap(name = "viridis") {
+      if (maps[name]) return maps[name]; if (STOPS[name]) return maps[name] = ramp(STOPS[name]);
+      const P = POLY[name]; if (!P) throw new Error("K.fx.colormap: no colour scale called " + name);
+      const st = []; for (let i = 0; i < 256; i++) { const t = i / 255, v = [0, 0, 0]; for (let k = 0; k < 3; k++) { let s = 0; for (let p = 6; p >= 0; p--) s = s * t + P[p][k]; v[k] = clamp(s, 0, 1) * 255; } st.push(v); }
+      return maps[name] = ramp(st);   // 256 stops, so ramp just copies them across
+    }
+    // colour every cell of an ImageData from a grid of numbers: lo maps to the bottom of the scale, hi to the top
+    function field(img, vals, lo, hi, map, alpha = 255) {
+      const d = img.data, n = Math.min(vals.length, d.length >> 2), sc = 255 / ((hi - lo) || 1);
+      for (let i = 0; i < n; i++) { let t = (vals[i] - lo) * sc; t = t < 0 ? 0 : t > 255 ? 255 : t | 0; const o = i << 2, m = 3 * t; d[o] = map[m]; d[o + 1] = map[m + 1]; d[o + 2] = map[m + 2]; d[o + 3] = alpha; }
+      return img;
+    }
+    // a line of odd width (in screen pixels) is only sharp if it sits on the middle of a pixel
+    function snap(v, lw = 1, dpr = dprNow()) { const p = lw * dpr, off = Math.round(p) % 2 ? 0.5 : 0; return (Math.round(v * dpr - off) + off) / dpr; }
+    function vignette(ctx, w, h, k = 0.35) {
+      const s = sprite("v|" + Math.round(w) + "|" + Math.round(h) + "|" + k, w, h, c => {
+        const g = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) / 2);
+        g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, `rgba(0,0,0,${k})`); c.fillStyle = g; c.fillRect(0, 0, w, h);
+      });
+      ctx.drawImage(s, 0, 0, w, h);
+    }
+    return { rgb, css, sprite, glow, ball, stamp, layer, bloom, fade, fadePath, colormap, ramp, field, snap, vignette, cacheSize: () => cache.size };
+  })();
+
   function app(o) {
     document.title = o.title + " · Science Simulations";
     const saved = (() => { try { return localStorage.getItem("k-theme"); } catch (e) { return null; } })();
@@ -733,5 +873,5 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     K_last = ui;
     return ui;
   }
-  return { gl: glKit, sound, $, cssVar, col, clamp, lerp, rng, mean, sd, se, linfit, download, sig, slider, seg, toggle, btn, row, readout, note, canvas, pointer, chart, histogram, app, worksheetDoc, batchSummary, get ui() { return K_last; } };
+  return { gl: glKit, sound, fx, $, cssVar, col, clamp, lerp, rng, mean, sd, se, linfit, download, sig, slider, seg, toggle, btn, row, readout, note, canvas, pointer, chart, histogram, app, worksheetDoc, batchSummary, get ui() { return K_last; } };
 })();
