@@ -153,7 +153,9 @@ function panels() {
   } else {
     const d = cross(P.n, P.n2); relabel(["n₁", "n₂", "Direction n₁ × n₂", "Angle between the planes"]); read.set("a", vs(P.n)); read.set("b", vs(P.n2)); read.set("c", vs(d)); read.set("d", f2(deg(Math.acos(Math.min(1, Math.abs(dot(P.n, P.n2)) / (len(P.n) * len(P.n2)))))) + "°");
     const A = []; for (let z = -3; z <= 3.001; z += 0.05) { const m = [P.n2[0], P.n2[1], z]; A.push([z, deg(Math.acos(Math.min(1, Math.abs(dot(P.n, m)) / (len(P.n) * len(m)))))]); }
-    chA.opts.title = "Angle between the planes as Π₂ tilts"; chA.opts.xLabel = "z-component of n₂"; chA.opts.yLabel = "angle (°)"; chA.draw([{ pts: A, color: K.cssVar("--s1") }], { vlines: [{ x: P.n2[2] }], yMin: 0, yMax: 90 }); chB.opts.title = ""; chB.draw([]);
+    chA.opts.title = "Angle between the planes as Π₂ tilts"; chA.opts.xLabel = "z-component of n₂"; chA.opts.yLabel = "angle (°)"; chA.draw([{ pts: A, color: K.cssVar("--s1") }], { vlines: [{ x: P.n2[2] }], yMin: 0, yMax: 90 }); // distance of each plane from the origin, |p| ÷ |n|: sliding p₂ moves Π₂ parallel to itself (the angle above does not change)
+    const DB = []; for (let q = -6; q <= 6.001; q += 0.25) DB.push([q, Math.abs(q) / len(P.n2)]);
+    chB.opts.title = "Distance of Π₂ from the origin as p₂ changes"; chB.opts.xLabel = "p₂"; chB.opts.yLabel = "distance |p₂| ÷ |n₂|"; chB.draw([{ pts: DB, color: "#ffb454", label: "Π₂" }, { pts: [[-6, Math.abs(P.p) / len(P.n)], [6, Math.abs(P.p) / len(P.n)]], color: "#5ad1ff", label: "Π₁" }], { vlines: [{ x: P.p2 }], yMin: 0 });
   }
 }
 let frame = 0;

@@ -920,7 +920,9 @@ const KBASE = [0.625, 0.94, 1.25, 1.875, 2.5, 3.75, 5, 7.5];      // how steeply
 function kSet(spread) { const g = Math.exp(K.mean(KBASE.map(Math.log))), k = KBASE.map(x => g * Math.pow(x / g, spread)), s = k.reduce((t, x) => t + 1 / x, 0); return k.map(x => x * s / 5); }
 function permitPrice(cap, ks) { const need = ETOT - cap; if (need <= 0) return 0; let lo = 0, hi = 2000; for (let it = 0; it < 60; it++) { const p = (lo + hi) / 2, a = E0.reduce((t, e, i) => t + Math.min(e, p / ks[i]), 0); if (a < need) lo = p; else hi = p; } return (lo + hi) / 2; }
 class Permits {
-  constructor(cap, spread, r) { this.ks = kSet(spread); this.cap = cap; this.r = r; this.a = E0.map(e => e - cap * e / ETOT); this.trades = []; this.idle = 0; this.flying = []; }
+  // each firm's permits are a fair share of the cap, and it must cut what it emits above them; never less than nothing:
+  // a firm will not pollute MORE than it wants to just because it holds spare permits
+  constructor(cap, spread, r) { this.ks = kSet(spread); this.cap = cap; this.r = r; this.a = E0.map(e => Math.max(0, e - cap * e / ETOT)); this.trades = []; this.idle = 0; this.flying = []; }
   mac(i) { return this.ks[i] * this.a[i]; }
   cost() { return this.a.reduce((t, a, i) => t + 0.5 * this.ks[i] * a * a, 0); }          // £ thousand: area under each firm's MAC line
   equalCost() { const f = Math.max(0, (ETOT - this.cap) / ETOT); return E0.reduce((t, e, i) => t + 0.5 * this.ks[i] * (f * e) ** 2, 0); }
@@ -991,7 +993,7 @@ const ui = K.app({
     { title: "Subsidising training", question: "Apprentices bring a £24 external benefit to other firms. How large a subsidy brings training up to the social optimum (22.4 a day)?", how: "Subsidy per apprentice from £0 to £48, 6 days at each. Theory: Q = (200 + subsidy) ÷ 10.", xLabel: "subsidy (£ per apprentice)", yLabel: "apprentices trained a day", xs: [0, 8, 16, 24, 32, 40, 48], reps: 6, yMin: 15, theory: s => qPolicy({ prod: "train", sub: s }), run: (x, r) => day({ prod: "train", sub: x }, r).Q, note: "Quantity rises in a straight line, reaching the optimum when the subsidy equals the external benefit (£24)." },
     { title: "Cap and trade: where does the price settle?", question: "How does the permit price depend on the cap?", how: "Eight firms trade until no swap saves money; each run records the last trade price. Theory: the price at which the firms' cuts add up to 700 − cap.", xLabel: "cap (thousand tonnes)", yLabel: "permit price (£ a tonne)", xs: [300, 350, 400, 450, 500, 550, 600, 650, 700, 750], reps: 3, yMin: 0, theory: c => permitPrice(c, kSet(1)), run: (x, r) => { const m = new Permits(x, 1, r); while (!m.done()) m.step(); return m.trades.length ? m.trades[m.trades.length - 1].price : 0; }, note: "Tighter caps mean dearer permits. At a cap of 700 or more, firms need not cut at all and the price is zero: over-allocation." },
     { title: "Free riders: do people keep giving?", question: "In a voluntary street-lights fund, what share of their money do households give, round by round?", how: "12 households (30% free riders, 10% altruists, the rest conditional co-operators), each £1 makes £4 shared by all. The selfish (Nash) prediction is 0%; the social optimum is 100%.", xLabel: "round", yLabel: "share given (%)", xs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], reps: 10, yMin: 0, run: (x, r) => { const o = pgRun({ n: 12, m: 4, free: 0.3, alt: 0.1 }, r, x); return o[x - 1].pot / 120 * 100; }, note: "About 40% at first, falling towards 20%: contributions decay as co-operators see free riders, just as in classroom and laboratory experiments." },
-    { lvl: "adv", title: "The market for lemons", question: "How does the share of cars sold depend on how much more buyers value cars than owners do?", how: "60 cars, 8 rounds of offers, no inspection reports. Theory: (r ÷ 2)⁸ of the cars remain, because each round the offer falls by a factor r ÷ 2.", xLabel: "buyer value ÷ owner value (r)", yLabel: "share of cars sold (%)", xs: [1, 1.25, 1.5, 1.75, 1.9, 2, 2.25, 2.5, 3], reps: 8, yMin: 0, theory: x => 100 * Math.min(1, Math.pow(x / 2, 8)), run: (x, r) => 100 * lemons({ r: x, cert: 0 }, r).sold, note: "Unless buyers value cars at least twice as much as owners, the market unravels and most good trades never happen." }
+    { lvl: "adv", title: "The market for lemons", question: "How does the share of cars sold depend on how much more buyers value cars than owners do?", how: "60 cars, 8 rounds of offers, no inspection reports. Theory: (r ÷ 2)⁸ of the cars remain, because each round the offer falls by a factor r ÷ 2.", xLabel: "buyer value ÷ owner value (r)", yLabel: "share of cars sold (%)", xs: [1, 1.25, 1.5, 1.75, 1.9, 2, 2.25, 2.5, 3], reps: 8, yMin: 0, theory: x => 100 * Math.min(1, Math.pow(x / 2, 8)), run: (x, r) => 100 * lemons({ r: x, cert: 0 }, r).sold, theoryLabel: "(r ÷ 2)⁸, a very large market", note: "Unless buyers value cars at least twice as much as owners, the market unravels and most good trades never happen. With only 60 cars the points differ from the large-market theory in two ways: near r = 2 the unravelling can stop early (if by chance the offer is above the value of every car still for sale, nobody withdraws and the market freezes there), so more cars are sold than the line; at r = 1 the worst car is always worth less than the average, so at least one car (1.7%) sells. At exactly r = 2 a lucky low average can still start a slow unravelling." }
   ],
   revise: {
     ideas: [
@@ -1121,7 +1123,8 @@ function drawExt(c, w, h) {
   const o = pol(); T(c, o.tax ? `Tax £${o.tax} a unit` : o.sub ? `Subsidy £${o.sub} a unit` : o.cap != null ? `Limit: ${o.cap} a day` : o.info ? `Information campaign: ${Math.round(o.info * 100)}% of the gap closed` : "No policy: a free market", 30, h - 8, "#ffd166", "left", "600 12.5px");
 }
 function drawPermits(c, w, h) {
-  const m = pm, bw = (w - 60) / 8, base = h - 70, sc = (h - 230) / 125, p = permitPrice(P.pcap, m.ks);
+  const m = pm, bw = (w - 60) / 8, base = h - 70, sc = (h - 300) / 125, p = permitPrice(P.pcap, m.ks);
+  const top = Math.max(70, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 18);   // headline below the readout box, and below an investigation's question if one is showing
   for (let i = 0; i < 8; i++) {
     const x = 30 + i * bw + bw / 2, emit = E0[i] - m.a[i];
     c.fillStyle = "#56607a"; c.fillRect(x - 22, base - 40, 44, 40); c.fillStyle = "#7d8aa5"; c.fillRect(x + 8, base - 40 - 24, 10, 24);    // factory and chimney
@@ -1132,8 +1135,8 @@ function drawPermits(c, w, h) {
     T(c, `MAC £${m.mac(i).toFixed(0)}`, x, base - 12, Math.abs(m.mac(i) - p) < 4 ? "#7fe3a0" : "#ffd166", "center", "600 11px");
   }
   for (const f of pmFly) { const x = 30 + (f.s + (f.b - f.s) * f.f) * bw + bw / 2, y = base - 60 - Math.sin(f.f * Math.PI) * 80; c.fillStyle = "#ffd166"; c.fillRect(x - 9, y - 6, 18, 12); T(c, "£" + f.price.toFixed(0), x, y - 10, "#ffd166", "center", "10.5px"); }
-  T(c, `Cap ${P.pcap} kt (firms emit ${ETOT} kt with no cuts)`, w / 2, 26, "#eef2f8", "center", "600 14px");
-  T(c, "MAC = marginal abatement cost: what cutting one more tonne would cost each firm. Trading stops when they are all equal.", w / 2, 46, "#aab6cc", "center", "12px");
+  T(c, `Cap ${P.pcap} kt (firms emit ${ETOT} kt with no cuts)`, w / 2, top, "#eef2f8", "center", "600 14px");
+  T(c, "MAC = marginal abatement cost: what cutting one more tonne would cost each firm. Trading stops when they are all equal.", w / 2, top + 20, "#aab6cc", "center", "12px");
 }
 function drawPG(c, w, h) {
   const R = pg.rounds, k = Math.min(R.length - 1, Math.floor(pg.t / 2)), rd = R[k], n = rd.give.length, hw = (w - 60) / n, base = h - 90, lit = rd.pot / (10 * n);
@@ -1145,9 +1148,10 @@ function drawPG(c, w, h) {
     c.fillStyle = "#ffd166"; const coins = Math.round(rd.give[i]); for (let j = 0; j < coins; j++) { c.beginPath(); c.ellipse(x, base + 12 + j * -4 + 40, Math.min(9, hw * 0.3), 3, 0, 0, 6.3); c.fill(); }
     T(c, "£" + rd.give[i].toFixed(0), x, base + 70, "#eef2f8", "center", "11px");
   }
-  T(c, `Round ${k + 1} of ${R.length}: £${rd.pot.toFixed(0)} given of £${10 * n} → £${(rd.pot * P.m).toFixed(0)} of lighting, £${(rd.pot * P.m / n).toFixed(2)} for each household`, w / 2, 30, "#eef2f8", "center", "600 14px");
-  T(c, "■ free rider   ■ conditional co-operator   ■ altruist", w / 2, 52, "#aab6cc", "center"); for (const [col, dx] of [["#ff5d6c", -170], ["#6fb1ff", -82], ["#7fe3a0", 80]]) { c.fillStyle = col; c.fillRect(w / 2 + dx - 5, 43, 10, 10); }
-  if (P.ptax) T(c, `Compulsory tax: everyone pays £${P.ptax}`, w / 2, 74, "#ffd166", "center", "600 13px");
+  T(c, `Round ${k + 1} of ${R.length}: £${rd.pot.toFixed(0)} given of £${10 * n} → £${(rd.pot * P.m).toFixed(0)} of lighting, £${(rd.pot * P.m / n).toFixed(2)} for each household`, w / 2, 160, "#eef2f8", "center", "600 14px");   // below the lamp arms, clear of the question box and readout at the top
+  { const items = [["free rider", cols.free], ["conditional co-operator", cols.cond], ["altruist", cols.alt]]; c.font = "12px Segoe UI,sans-serif"; const wid = items.map(([t]) => c.measureText(t).width + 16), tot = wid.reduce((a, b) => a + b, 0) + 24 * (items.length - 1); let x = w / 2 - tot / 2;
+    items.forEach(([t, col], i) => { c.fillStyle = col; c.fillRect(x, 173, 10, 10); T(c, t, x + 15, 182, "#aab6cc", "left", "12px"); x += wid[i] + 24; }); }   // legend: a coloured square before each label
+  if (P.ptax) T(c, `Compulsory tax: everyone pays £${P.ptax}`, w / 2, 204, "#ffd166", "center", "600 13px");
 }
 function drawLemons(c, w, h) {
   const L = lem.res, rd = Math.min(L.hist.length, Math.floor(lem.t / 1.5)), cw = Math.min(70, (w - 60) / 12), chh = Math.min(42, (h - 160) / 5);
@@ -1159,8 +1163,8 @@ function drawLemons(c, w, h) {
     if (car.cert) T(c, "✔", x + cw - 8, y + 10, "#fff", "center", "600 11px"); c.globalAlpha = 1;
   });
   const hst = rd ? L.hist[rd - 1] : null;
-  T(c, rd ? `Round ${rd}: buyers offer £${hst.offer.toFixed(0)} (${P.r} × the average quality on sale)` : "Buyers cannot see quality. Each round they offer r × the value of an average car still for sale.", w / 2, 30, "#eef2f8", "center", "600 14px");
-  T(c, "colour = quality (green good, red lemon) · faded = owner withdrew it · ✔ = inspection report", w / 2, 52, "#aab6cc", "center");
+  T(c, rd ? `Round ${rd}: buyers offer £${hst.offer.toFixed(0)} (${P.r} × the average quality on sale)` : "Buyers cannot see quality. Each round they offer r × the value of an average car still for sale.", w / 2, 90 + 5 * (chh + 8) + 22, "#eef2f8", "center", "600 14px");   // under the cars, clear of the question box and readout at the top
+  T(c, "colour = quality (green good, red lemon) · faded = owner withdrew it · ✔ = inspection report", w / 2, 90 + 5 * (chh + 8) + 44, "#aab6cc", "center");
 }
 function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h); ({ ext: drawExt, permits: drawPermits, pg: drawPG, lemons: drawLemons })[P.mode](c, w, h); }
 
@@ -1194,7 +1198,7 @@ ui.run(dt => {
     chA.draw([{ pts: pmHist.map(q => [q[0], q[1]]), type: "dots", color: "#ffd166", r: 3, label: "trade price" }], { yMin: 0, xMin: 0, hlines: [{ y: p, color: "#7fe3a0", label: "theory £" + p.toFixed(1) }] });
     chB.draw([{ pts: [[0, pm.equalCost() / 1000]].concat(pmHist.map(q => [q[0], q[2] / 1000])), color: "#6fb1ff", label: "with trading" }], { yMin: 0, xMin: 0, hlines: [{ y: pm.equalCost() / 1000, color: "#ff8a70", label: "equal cuts" }] });
     read.set("a", last ? "£" + last[1].toFixed(1) : "–"); read.set("b", pmHist.length); read.set("c", "£" + (pm.cost() / 1000).toFixed(1) + " m"); read.set("d", "£" + (pm.equalCost() / 1000).toFixed(1) + " m");
-    ui.hud(`${pm.done() ? "<b>Trading has stopped</b>" : "Firms are trading…"}<br>price ${last ? "£" + last[1].toFixed(1) : "–"} (theory £${p.toFixed(1)})<br>saving vs equal cuts: <b>${(100 * (1 - pm.cost() / Math.max(1e-9, pm.equalCost()))).toFixed(0)}%</b>`);
+    ui.hud(`${pm.done() ? "<b>Trading has stopped</b>" : "Firms are trading…"}<br>price ${last ? "£" + last[1].toFixed(1) : "–"} (theory £${p.toFixed(1)})<br>${pm.equalCost() < 1e-6 ? "no cuts needed: the cap is above what firms emit" : `saving vs equal cuts: <b>${(100 * (1 - pm.cost() / pm.equalCost())).toFixed(0)}%</b>`}`);   // a cap above total emissions needs no cuts, so there is nothing to compare
   } else if (P.mode === "pg") {
     const R = pg.rounds, k = Math.min(R.length - 1, Math.floor(pg.t / 2)), n = P.n, shown = R.slice(0, k + 1);
     chA.opts.xLabel = "round"; chA.opts.yLabel = "share given (%)"; chB.opts.xLabel = "round"; chB.opts.yLabel = "earnings (£)";
