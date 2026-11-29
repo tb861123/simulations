@@ -1039,6 +1039,55 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    The body is built from 14 segments with standard lengths and masses
    (fractions of height and mass, after Dempster and Winter).
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left, with a soft contact shadow underneath if asked
+  function ball(c, x, y, r, col, o = {}) {
+    const R = Math.max(1, Math.round(r * 2) / 2), k = `b${col},${R}`; let s = cache.get(k);
+    if (!s) { const pad = 2, [o2, g] = off(2 * R + 2 * pad, 2 * R + 2 * pad), cx = R + pad; const gr = g.createRadialGradient(cx - R * 0.38, cx - R * 0.42, R * 0.08, cx, cx, R); gr.addColorStop(0, shade(col, 0.6, 1)); gr.addColorStop(0.35, shade(col, 0.08, 1)); gr.addColorStop(0.85, shade(col, -0.3, 1)); gr.addColorStop(1, shade(col, -0.5, 1)); g.fillStyle = gr; g.beginPath(); g.arc(cx, cx, R, 0, 6.2832); g.fill(); s = { o: o2, pad }; cache.set(k, s); }
+    if (o.ground) blob(c, x + r * 0.15, y + r * 0.95, r * 0.9, r * 0.3, 0.35);
+    const a = rgbOf(col)[3]; if (a < 1) c.globalAlpha *= a; c.drawImage(s.o, x - R - s.pad, y - R - s.pad, 2 * (R + s.pad), 2 * (R + s.pad)); if (a < 1) c.globalAlpha /= a;
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a sprite drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key
+  function sprite(key, w, h, draw) { let s = cache.get("p" + key); if (!s) { const [o2, g] = off(w, h); draw(g, w, h); s = o2; cache.set("p" + key, s); } return s; }
+  return { rr, shade, shadow, card, ball, blob, svg, pic, sprite };
+})();
 const whole = f => v => Math.abs(v - Math.round(v)) < 0.01 ? f(v) : "";
 const g0 = 9.81;
 // segments: [name, length (× height), mass (× body mass), centre of mass (fraction from the proximal end)]
@@ -1233,12 +1282,19 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const arrow = (c, x1, y1, x2, y2, col, w = 3) => { c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); const a = Math.atan2(y2 - y1, x2 - x1); c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - 10 * Math.cos(a - 0.4), y2 - 10 * Math.sin(a - 0.4)); c.lineTo(x2 - 10 * Math.cos(a + 0.4), y2 - 10 * Math.sin(a + 0.4)); c.fill(); c.lineWidth = 1; };
+const KIT = { shirt: "#3d7bd9", shorts: "#1d2b4a", skin: "#e0ac85", shoe: "#eef2f8" };   // the athlete's colours
+// a floor or ground: a gentle gradient, lighter at the top edge where the light catches it
+function floor(c, y, w, h, col) { const g = c.createLinearGradient(0, y, 0, h); g.addColorStop(0, LOOK.shade(col, 0.15)); g.addColorStop(0.08, col); g.addColorStop(1, LOOK.shade(col, -0.35)); c.fillStyle = g; c.fillRect(0, y, w, h - y); }
 // draw a body (from body()) at screen position (x, y) of its hip, scale px per metre, rotated by rot about its centre of mass
 function drawBody(c, b, x, y, s, rot = 0, col = "#cfd8ea") {
   const cx = b.com[0], cy = b.com[1], tr = p => { const dx = p[0] - cx, dy = p[1] - cy, X = dx * Math.cos(rot) - dy * Math.sin(rot), Y = dx * Math.sin(rot) + dy * Math.cos(rot); return [x + (X + cx) * s, y - (Y + cy) * s]; };
   for (const q of [...b.segs].sort((a, d) => (a.side === "2" ? -1 : 0) - (d.side === "2" ? -1 : 0))) {
-    const [ax, ay] = tr(q.a), [bx, by] = tr(q.b); c.strokeStyle = q.side === "2" ? "#7d8aa5" : col; c.lineWidth = q.n === "trunk" ? 9 : q.n === "thigh" ? 7 : 5; c.lineCap = "round"; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
-    if (q.n === "head") { c.fillStyle = col; c.beginPath(); c.arc((ax + bx) / 2, (ay + by) / 2, 0.06 * s * b.segs[0].L / 0.525, 0, 6.3); c.fill(); }
+    const [ax, ay] = tr(q.a), [bx, by] = tr(q.b), wd = q.n === "trunk" ? 11 : q.n === "thigh" ? 8 : q.n === "upper" ? 6.5 : 5.5;
+    /* colours: shirt on the trunk and upper arms, shorts on the thighs, skin elsewhere; the far side (2) is in shadow */
+    const base = q.n === "trunk" || q.n === "upper" ? KIT.shirt : q.n === "thigh" ? KIT.shorts : q.n === "foot" ? KIT.shoe : KIT.skin, cc = q.side === "2" ? LOOK.shade(base, -0.3) : base;
+    c.lineCap = "round"; c.strokeStyle = LOOK.shade(cc, -0.25); c.lineWidth = wd + 2; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+    c.strokeStyle = cc; c.lineWidth = wd; c.stroke(); c.strokeStyle = LOOK.shade(cc, 0.25); c.lineWidth = wd * 0.3; c.beginPath(); c.moveTo(ax - wd * 0.2, ay - wd * 0.2); c.lineTo(bx - wd * 0.2, by - wd * 0.2); c.stroke();
+    if (q.n === "head") LOOK.ball(c, (ax + bx) / 2, (ay + by) / 2, 0.06 * s * b.segs[0].L / 0.525, KIT.skin);
   }
   c.lineWidth = 1; const [mx, my] = tr(b.com); return [mx, my];
 }
@@ -1251,12 +1307,25 @@ function drawLevers(c, w, h) {
   const pos = lv.cls === 1 ? { F: 0, E: -P.eArm, L: P.lArm } : lv.cls === 2 ? { F: 0, L: P.lArm, E: Math.max(P.eArm, P.lArm + 0.02) } : { F: 0, E: P.eArm, L: P.lArm };
   if (lv.cls === 2) pos.E = P.eArm; const X = m => fx + m * k, wob = Math.sin(t0 * 2) * 0.12;
   c.save(); c.translate(fx, by); c.rotate(-wob); c.translate(-fx, -by);
-  c.fillStyle = "#3a4a6b"; c.fillRect(Math.min(X(pos.E), X(pos.L), X(0)) - 20, by - 7, Math.abs(Math.max(X(pos.E), X(pos.L)) - Math.min(X(pos.E), X(pos.L), X(0))) + 40, 14);
+  const bx0 = Math.min(X(pos.E), X(pos.L), X(0)) - 20, bx1 = Math.max(X(pos.E), X(pos.L), X(0)) + 20;
+  /* the lever is a bone: an ivory shaft with knobbly ends, shaded so it looks round */
+  LOOK.shadow(c, bx0, by - 7, bx1 - bx0, 14, 7, { dy: 6 }); const bg = c.createLinearGradient(0, by - 8, 0, by + 8); bg.addColorStop(0, "#f6efdc"); bg.addColorStop(0.5, "#ddd0ae"); bg.addColorStop(1, "#a89a78"); c.fillStyle = bg;
+  LOOK.rr(c, bx0 + 6, by - 6, bx1 - bx0 - 12, 12, 6); c.fill(); for (const ex of [bx0 + 6, bx1 - 6]) for (const ey of [-6, 6]) { c.beginPath(); c.arc(ex, by + ey * 0.7, 7.5, 0, 6.2832); c.fill(); }
+  /* the muscle that supplies the effort: a red bundle from the effort point along the bone */
+  const mA = X(pos.E), mEnd = mA + (Math.sign(mA - X(pos.L)) || -1) * Math.min(130, (bx1 - bx0) * 0.35), sd = lv.cls === 1 ? 1 : -1, my0 = by + sd * 6, mid = (mA + mEnd) / 2;
+  const mg = c.createLinearGradient(0, my0, 0, my0 + sd * 30); mg.addColorStop(0, "#7d1f2a"); mg.addColorStop(0.5, "#c23b45"); mg.addColorStop(1, "#e86a6a"); c.fillStyle = mg;
+  c.beginPath(); c.moveTo(mA, my0); c.quadraticCurveTo(mid, my0 + sd * 44, mEnd, my0 + sd * 4); c.quadraticCurveTo(mid, my0 + sd * 6, mA, my0); c.fill();
+  c.strokeStyle = "rgba(255,210,210,.35)"; c.lineWidth = 1; for (let i = 1; i < 4; i++) { c.beginPath(); c.moveTo(mA, my0); c.quadraticCurveTo(mid, my0 + sd * (8 + i * 9), mEnd, my0 + sd * 4); c.stroke(); }
+  c.strokeStyle = "#efe6d0"; c.lineWidth = 2.5; c.beginPath(); c.moveTo(mA, my0); c.lineTo(mA, by); c.stroke(); c.lineWidth = 1;   /* the tendon */
+  /* the load, drawn as the object being moved */
+  const LX = X(pos.L); if (P.lever === "curl") { c.fillStyle = "#4b566c"; c.fillRect(LX - 3, by - 2, 6, 34); for (const dy2 of [26, 40]) LOOK.card(c, LX - 18, by + dy2 - 6, 36, 10, { r: 3, fill: "#2a3142", blur: 4 }); }
+  else if (P.lever === "head" || P.lever === "kick" || P.lever === "elbowExt") LOOK.ball(c, LX + (P.lever === "kick" ? 18 : 0), by - (P.lever === "elbowExt" ? 16 : -2), P.lever === "elbowExt" ? 9 : 13, P.lever === "elbowExt" ? "#d6f05a" : "#f2f4f8");
+  else LOOK.card(c, LX - 22, by - 52, 44, 40, { r: 5, fill: "#5a6a8b" });
   const effUp = lv.cls !== 1 || true, eLen = Math.min(170, 30 + E / Math.max(E, P.load) * 140), lLen = Math.min(170, 30 + P.load / Math.max(E, P.load) * 140);
   arrow(c, X(pos.E), by - (lv.cls === 1 ? -eLen - 10 : 10), X(pos.E), by - (lv.cls === 1 ? -10 : eLen + 10), "#7ee787"); TX(c, `E = ${E.toFixed(0)} N`, X(pos.E) + 8, by + (lv.cls === 1 ? eLen * 0.6 : -eLen * 0.6), "#7ee787", "left", "600 13px");
   arrow(c, X(pos.L), by + 10, X(pos.L), by + 10 + lLen, "#ff8a70"); TX(c, `L = ${P.load} N`, X(pos.L) + 8, by + lLen * 0.6, "#ff8a70", "left", "600 13px");
   c.restore();
-  c.fillStyle = "#ffd166"; c.beginPath(); c.moveTo(fx, by + 8); c.lineTo(fx - 16, by + 36); c.lineTo(fx + 16, by + 36); c.fill(); TX(c, "F", fx, by + 54, "#ffd166", "center", "600 14px");
+  LOOK.blob(c, fx, by + 37, 22, 4, 0.5); const fg = c.createLinearGradient(fx - 16, 0, fx + 16, 0); fg.addColorStop(0, "#ffe39a"); fg.addColorStop(1, "#d9a440"); c.fillStyle = fg; c.beginPath(); c.moveTo(fx, by + 8); c.lineTo(fx - 16, by + 36); c.lineTo(fx + 16, by + 36); c.fill(); LOOK.ball(c, fx, by, 9, "#f6efdc");   /* the joint (fulcrum) */ TX(c, "F", fx, by + 54, "#ffd166", "center", "600 14px");
   // arms
   const dim = (a, b, y, col, txt) => { c.strokeStyle = col; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(X(a), y); c.lineTo(X(b), y); c.stroke(); c.setLineDash([]); TX(c, txt, (X(a) + X(b)) / 2, y - 5, col, "center", "11.5px"); };
   dim(0, pos.E, by - 70, "#7ee787", `effort arm ${(P.eArm * 100).toFixed(1)} cm`); dim(0, pos.L, by + 90, "#ff8a70", `load arm ${(P.lArm * 100).toFixed(1)} cm`);
@@ -1303,7 +1372,7 @@ function drawPlanes(c, w, h) {
   c.strokeStyle = "rgba(255,255,255,.15)"; for (let i = -2; i <= 2; i++) { const p1 = proj([i * 0.5, 0, -1]), p2 = proj([i * 0.5, 0, 1]), p3 = proj([-1, 0, i * 0.5]), p4 = proj([1, 0, i * 0.5]); c.beginPath(); c.moveTo(p1[0], p1[1]); c.lineTo(p2[0], p2[1]); c.moveTo(p3[0], p3[1]); c.lineTo(p4[0], p4[1]); c.stroke(); }
   const bone = (a, b, wd, col = "#cfd8ea") => { const p = proj(J[a]), q = proj(J[b]); c.strokeStyle = col; c.lineWidth = wd; c.lineCap = "round"; c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(q[0], q[1]); c.stroke(); };
   bone("lsh", "rsh", 6); bone("lh", "rh", 6); bone("hip", "sh", 9); bone("lsh", "lel", 5, "#9aa8c2"); bone("lel", "lwr", 5, "#9aa8c2"); bone("rsh", "rel", 5); bone("rel", "rwr", 5); bone("lh", "lkn", 7, "#9aa8c2"); bone("lkn", "lan", 6, "#9aa8c2"); bone("rh", "rkn", 7); bone("rkn", "ran", 6);
-  const hd = proj(J.head); c.fillStyle = "#cfd8ea"; c.beginPath(); c.arc(hd[0], hd[1], 0.1 * S, 0, 6.3); c.fill(); c.lineWidth = 1; const cm = proj(com); comMark(c, cm[0], cm[1]);
+  const hd = proj(J.head); LOOK.ball(c, hd[0], hd[1], 0.1 * S, "#cfd8ea"); c.lineWidth = 1; const cm = proj(com); comMark(c, cm[0], cm[1]);
   const axisName = { sagittal: "transverse axis", frontal: "frontal axis", transverse: "longitudinal axis" }[pl];
   TX(c, `${{ run: "Running", curl: "Biceps curl", somersault: "Front somersault", star: "Star jump", cartwheel: "Cartwheel", twist: "Full twist", golf: "Golf swing" }[P.move]}`, 20, 28, "#eef2f8", "left", "600 15px");
   TX(c, `${pl} plane`, 20, 52, pl === "sagittal" ? "#5ad1ff" : pl === "frontal" ? "#7ee787" : "#c9a0ff", "left", "600 14px"); TX(c, axisName + " (dashed yellow, at right angles to the plane)", 20, 74, "#ffd166", "left", "600 13px");
@@ -1323,7 +1392,7 @@ function stabGeom(key) {
 function drawStability(c, w, h) {
   const G = stabGeom(P.stab), W = P.M * g0, need = W * G.d / G.hc, tip = P.push > need || !G.inside, gy = h * 0.82, S = h * 0.36, ox = w * 0.4;
   const X = x => ox + x * S, tilt = tip ? Math.min(1.3, (t0 % 3) * 0.6) : 0, pivot = [X(G.x1), gy];
-  c.fillStyle = "#24324f"; c.fillRect(0, gy, w, h - gy);
+  floor(c, gy, w, h, "#24324f");
   c.fillStyle = "rgba(126,231,135,.45)"; c.fillRect(X(G.x0), gy - 4, (G.x1 - G.x0) * S, 8); TX(c, "base of support", (X(G.x0) + X(G.x1)) / 2, gy + 22, "#7ee787", "center", "12px");
   c.save(); c.translate(pivot[0], pivot[1]); c.rotate(tilt); c.translate(-pivot[0], -pivot[1]);
   if (G.flip < 0) { c.save(); c.translate(0, 2 * gy); c.scale(1, -1); drawBody(c, G.b, X(0), gy - G.low * S, S); c.restore(); } else drawBody(c, G.b, X(0), gy + G.low * S, S);
@@ -1347,10 +1416,10 @@ function impulseData() {
 function drawImpulse(c, w, h) {
   const d = impulseData(), M = P.M; TX(c, { jump: "Countermovement jump on a force plate", land: "Landing from a 0.6 m box", sprint: "Sprint start: horizontal force on the track" }[d.kind], 20, 28, "#eef2f8", "left", "600 15px");
   const gy = h * 0.82, S = h * 0.36, cx = w * 0.5, b0 = body(POSES.stand, P.H, M);
-  c.fillStyle = "#24324f"; c.fillRect(0, gy, w, h - gy); c.fillStyle = "#3a4a6b"; c.fillRect(cx - 60, gy - 6, 120, 6); TX(c, d.kind === "sprint" ? "track" : "force plate", cx, gy + 18, "#8fa0bf", "center", "11px");
+  floor(c, gy, w, h, "#24324f"); LOOK.card(c, cx - 60, gy - 7, 120, 7, { r: 2, fill: "#4a5a7b", dy: 1, blur: 4 }); TX(c, d.kind === "sprint" ? "track" : "force plate", cx, gy + 18, "#8fa0bf", "center", "11px");
   let y = 0, k = 0; const T = d.F[d.F.length - 1][0], tt = (t0 * 0.5) % (T + 1.2);
   if (d.kind === "jump") { const r = d.info, vt = r.v; if (tt < T) { let v = 0, s = 0; for (const [t, f] of d.F) { if (t > tt) break; v += (f - d.W) / M * 0.002; s += v * 0.002; } y = s; k = Math.min(1, Math.max(0, -s * 4)); } else { const tf = tt - T; y = Math.max(0, vt * tf - 0.5 * g0 * tf * tf); } }
-  if (d.kind === "land") { const tf = Math.sqrt(2 * 0.6 / g0); y = tt < tf ? 0.6 - 0.5 * g0 * tt * tt : 0; k = tt > tf ? Math.min(1, (tt - tf) / d.info.tc) * (P.knees === "stiff" ? 0.1 : 0.6) : 0; c.fillStyle = "#3a4a6b"; c.fillRect(cx - 150, gy - 0.6 * S, 80, 0.6 * S); }
+  if (d.kind === "land") { const tf = Math.sqrt(2 * 0.6 / g0); y = tt < tf ? 0.6 - 0.5 * g0 * tt * tt : 0; k = tt > tf ? Math.min(1, (tt - tf) / d.info.tc) * (P.knees === "stiff" ? 0.1 : 0.6) : 0; LOOK.card(c, cx - 150, gy - 0.6 * S, 80, 0.6 * S, { r: 3, fill: "#3a4a6b" }); }
   const pose = mixPose(POSES.stand, { trunk: 0.5, head: 0.3, ua: -0.6, fa: -0.3, th: 1.2, sh: -0.4, ua2: -0.6, fa2: -0.3, th2: 1.2, sh2: -0.4 }, k), bd = body(pose, P.H, M), low = Math.min(...bd.segs.map(q => Math.min(q.a[1], q.b[1])));
   drawBody(c, bd, cx - (d.kind === "land" && tt < Math.sqrt(2 * 0.6 / g0) ? 110 : 0), gy - (y - low) * S, S);
   const last = d.F.filter(p => p[0] <= Math.min(tt, T)).pop(); if (last && d.kind !== "sprint") { const len = Math.min(140, last[1] / d.W * 45); arrow(c, cx + 80, gy, cx + 80, gy - len, "#7ee787"); TX(c, `R = ${(last[1] / d.W).toFixed(2)} × W`, cx + 88, gy - len / 2, "#7ee787", "left", "600 12px"); arrow(c, cx + 120, gy - 100, cx + 120, gy - 55, "#ff8a70"); TX(c, "W", cx + 128, gy - 70, "#ff8a70", "left", "600 12px"); }
@@ -1358,11 +1427,11 @@ function drawImpulse(c, w, h) {
 }
 function drawProj(c, w, h) {
   const sp = SPORTS[P.sport], f = flight, xm = Math.max(f.range, noAirRange(P.v, P.ang, P.h)) * 1.1 + 1, ym = Math.max(...f.pts.map(p => p[1])) * 1.25 + 0.5, s = Math.min((w - 80) / xm, (h - 90) / ym), X = x => 50 + x * s, Y = y => h - 40 - y * s;
-  c.fillStyle = "#1a3a24"; c.fillRect(0, h - 40, w, 40); c.strokeStyle = "rgba(255,255,255,.12)"; for (let x = 0; x <= xm; x += xm > 40 ? 10 : xm > 10 ? 5 : 1) { c.beginPath(); c.moveTo(X(x), h - 40); c.lineTo(X(x), h - 34); c.stroke(); TX(c, x + " m", X(x), h - 22, "#8fa0bf", "center", "10.5px"); }
+  floor(c, h - 40, w, h, "#24502f"); c.strokeStyle = "rgba(255,255,255,.12)"; for (let x = 0; x <= xm; x += xm > 40 ? 10 : xm > 10 ? 5 : 1) { c.beginPath(); c.moveTo(X(x), h - 40); c.lineTo(X(x), h - 34); c.stroke(); TX(c, x + " m", X(x), h - 22, "#8fa0bf", "center", "10.5px"); }
   // no-air parabola (dashed) and the real flight
   c.strokeStyle = "rgba(255,255,255,.35)"; c.setLineDash([5, 4]); c.beginPath(); const a = P.ang * Math.PI / 180; for (let t = 0; ; t += 0.01) { const x = P.v * Math.cos(a) * t, y = P.h + P.v * Math.sin(a) * t - 0.5 * g0 * t * t; if (y < 0) break; t ? c.lineTo(X(x), Y(y)) : c.moveTo(X(x), Y(y)); } c.stroke(); c.setLineDash([]);
   const n = Math.min(f.pts.length, Math.floor(flightT / (f.t / f.pts.length))); c.strokeStyle = "#ffd166"; c.lineWidth = 2.5; c.beginPath(); f.pts.slice(0, Math.max(1, n)).forEach(([x, y], i) => i ? c.lineTo(X(x), Y(y)) : c.moveTo(X(x), Y(y))); c.stroke(); c.lineWidth = 1;
-  const pt = f.pts[Math.min(f.pts.length - 1, Math.max(0, n - 1))]; c.fillStyle = "#fff"; c.beginPath(); c.arc(X(pt[0]), Y(pt[1]), 6, 0, 6.3); c.fill();
+  const pt = f.pts[Math.min(f.pts.length - 1, Math.max(0, n - 1))]; LOOK.blob(c, X(pt[0]), h - 38, 8, 2.5, 0.4); LOOK.ball(c, X(pt[0]), Y(pt[1]), 6, "#f4f6fa");
   arrow(c, X(0), Y(P.h), X(0) + Math.cos(a) * 60, Y(P.h) - Math.sin(a) * 60, "#7ee787", 2); TX(c, `${P.ang}°`, X(0) + 66, Y(P.h) - 10, "#7ee787", "left", "600 12px");
   TX(c, sp.name, 20, 28, "#eef2f8", "left", "600 15px"); TX(c, `distance ${f.range.toFixed(2)} m (no air ${noAirRange(f.v, P.ang, P.h).toFixed(2)} m) · flight ${f.t.toFixed(2)} s${P.real && P.ang > 37 ? ` · release speed reduced to ${f.v.toFixed(2)} m/s` : ""}`, 20, 50, "#aab6cc", "left", "12.5px");
   if (P.spin) TX(c, P.spin > 0 ? "topspin: Magnus force downwards, the ball dips" : "backspin: Magnus force upwards, the ball floats", 20, 70, "#c9a0ff", "left", "12px");
@@ -1371,12 +1440,13 @@ function drawRotation(c, w, h) {
   const M = P.M, H = P.H; TX(c, P.shape === "skater" ? "Figure skater: arms out → arms in" : `Diver from the 10 m platform (${P.shape})`, 20, 28, "#eef2f8", "left", "600 15px");
   if (P.shape === "skater") {
     const k = 0.5 - 0.5 * Math.cos(Math.min(1, (t0 % 6) / 3) * Math.PI), I = 3.5 + (1.2 - 3.5) * k, L = 3.5 * 2 * Math.PI * 0.8, wv = L / I; skAng += wv * 0.016;
-    const cx = w * 0.45, cy = h * 0.5, R = 80 + 80 * (1 - k); c.strokeStyle = "#cfd8ea"; c.lineWidth = 6; for (const s of [1, -1]) { c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + s * R * Math.cos(skAng), cy + s * R * Math.sin(skAng) * 0.35); c.stroke(); } c.lineWidth = 1; c.fillStyle = "#ffd166"; c.beginPath(); c.arc(cx, cy, 14, 0, 6.3); c.fill();
+    const cx = w * 0.45, cy = h * 0.5, R = 80 + 80 * (1 - k); c.strokeStyle = "#cfd8ea"; c.lineWidth = 6; for (const s of [1, -1]) { c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + s * R * Math.cos(skAng), cy + s * R * Math.sin(skAng) * 0.35); c.stroke(); } c.lineWidth = 1; LOOK.blob(c, cx, cy + 70, 60, 10, 0.35); LOOK.ball(c, cx, cy, 14, "#ffd166");
     TX(c, `I = ${I.toFixed(2)} kg m² · ω = ${(wv / (2 * Math.PI)).toFixed(2)} turns per second · L = Iω = ${L.toFixed(1)} kg m²/s (constant)`, 20, h - 16, "#ffd166", "left", "600 13px"); return { I, w: wv, L };
   }
   const d = diveRun, T = d.out[d.out.length - 1].t, tt = (t0 * 0.6) % (T + 1), i = Math.min(d.out.length - 1, Math.floor(tt / 0.005)), st = d.out[i];
   const S = h / 13, X0 = w * 0.42, Y = y => h - 30 - y * S;
-  c.fillStyle = "#3a4a6b"; c.fillRect(X0 - 160, Y(10), 120, 8); c.fillStyle = "#1c4a7a"; c.fillRect(0, Y(0), w, h - Y(0));
+  LOOK.card(c, X0 - 160, Y(10), 120, 8, { r: 2, fill: "#5a6a8b" }); c.fillStyle = "#2f3d5c"; c.fillRect(X0 - 150, Y(10) + 8, 14, Y(0) - Y(10) - 8);   /* the platform and its tower */
+  const wg = c.createLinearGradient(0, Y(0), 0, h); wg.addColorStop(0, "#3a8bc4"); wg.addColorStop(0.15, "#1c5a8f"); wg.addColorStop(1, "#0d2c4d"); c.fillStyle = wg; c.fillRect(0, Y(0), w, h - Y(0));   /* the pool water */
   for (let k = 0; k < d.out.length; k += 40) { const q = d.out[k]; c.fillStyle = "rgba(255,209,102,.25)"; c.beginPath(); c.arc(X0 + q.t * 25, Y(q.y), 3, 0, 6.3); c.fill(); }
   const shapePose = P.shape === "pike" ? POSES.pike : POSES.tuck, pose = mixPose(POSES.layout, mixPose(POSES.layout, shapePose, P.tight), st.k), b = body(pose, H, M);
   drawBody(c, b, X0 + st.t * 25 - b.com[0] * S * 2.2, Y(st.y) + b.com[1] * S * 2.2, S * 2.2, -st.ang); comMark(c, X0 + st.t * 25, Y(st.y));
@@ -1386,9 +1456,9 @@ function drawRotation(c, w, h) {
 let skAng = 0;
 function drawBounce(c, w, h) {
   const b = bounce, tt = (t0 * 0.8) % (b.T + 0.5), S = (h - 80) / 2.6, X0 = w * 0.3, Y = y => h - 40 - y * S;
-  c.fillStyle = "#24324f"; c.fillRect(0, Y(0), w, h - Y(0));
+  floor(c, Y(0), w, h, "#3a4560");
   c.strokeStyle = "#ffd166"; c.fillStyle = "#ffd166"; for (let y = 0; y <= 2.5; y += 0.1) { c.beginPath(); c.moveTo(X0 - 40, Y(y)); c.lineTo(X0 - 40 + (Math.round(y * 10) % 5 === 0 ? 14 : 7), Y(y)); c.stroke(); if (Math.round(y * 10) % 5 === 0) TX(c, y.toFixed(1) + " m", X0 - 46, Y(y) + 4, "#ffd166", "right", "10.5px"); }
-  let pos = 0; for (const p of b.pts) { if (p[0] > tt) break; pos = p[1]; } c.fillStyle = { tennis: "#d6f05a", basket: "#ff8a3a", golf: "#fff", squashC: "#333", squashW: "#555" }[P.ball]; c.beginPath(); c.arc(X0, Y(pos) - 10, 10, 0, 6.3); c.fill();
+  let pos = 0; for (const p of b.pts) { if (p[0] > tt) break; pos = p[1]; } LOOK.blob(c, X0, Y(0) + 2, 12 - 3 * Math.min(1, pos), 3, 0.45 - 0.3 * Math.min(1, pos)); LOOK.ball(c, X0, Y(pos) - 10, 10, { tennis: "#d6f05a", basket: "#ff8a3a", golf: "#f4f6fa", squashC: "#3a3a3a", squashW: "#5a5a5a" }[P.ball]);
   b.tops.slice(0, 5).forEach((hh, i) => { c.strokeStyle = "rgba(255,255,255,.25)"; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(X0 + 20, Y(hh)); c.lineTo(X0 + 260, Y(hh)); c.stroke(); c.setLineDash([]); TX(c, `h${i} = ${hh.toFixed(3)} m`, X0 + 266, Y(hh) + 4, "#cfd8ea", "left", "11.5px"); });
   TX(c, "Coefficient of restitution", 20, 28, "#eef2f8", "left", "600 15px"); TX(c, `e = √(h₁ ÷ h₀) = √(${b.tops[1].toFixed(3)} ÷ ${b.tops[0].toFixed(3)}) = ${b.e.toFixed(2)}; each bounce keeps e² = ${(b.e * b.e * 100).toFixed(0)}% of the kinetic energy`, 20, 50, "#aab6cc", "left", "12.5px");
 }

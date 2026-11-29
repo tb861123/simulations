@@ -21,6 +21,74 @@
    UNITS: power in watts per kg of body mass (W/kg); 1 ml of oxygen
    releases about 20.9 J, so 60 ml/kg/min of oxygen = 20.9 W/kg.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left, with a soft contact shadow underneath if asked
+  function ball(c, x, y, r, col, o = {}) {
+    const R = Math.max(1, Math.round(r * 2) / 2), k = `b${col},${R}`; let s = cache.get(k);
+    if (!s) { const pad = 2, [o2, g] = off(2 * R + 2 * pad, 2 * R + 2 * pad), cx = R + pad; const gr = g.createRadialGradient(cx - R * 0.38, cx - R * 0.42, R * 0.08, cx, cx, R); gr.addColorStop(0, shade(col, 0.6, 1)); gr.addColorStop(0.35, shade(col, 0.08, 1)); gr.addColorStop(0.85, shade(col, -0.3, 1)); gr.addColorStop(1, shade(col, -0.5, 1)); g.fillStyle = gr; g.beginPath(); g.arc(cx, cx, R, 0, 6.2832); g.fill(); s = { o: o2, pad }; cache.set(k, s); }
+    if (o.ground) blob(c, x + r * 0.15, y + r * 0.95, r * 0.9, r * 0.3, 0.35);
+    const a = rgbOf(col)[3]; if (a < 1) c.globalAlpha *= a; c.drawImage(s.o, x - R - s.pad, y - R - s.pad, 2 * (R + s.pad), 2 * (R + s.pad)); if (a < 1) c.globalAlpha /= a;
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a sprite drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key
+  function sprite(key, w, h, draw) { let s = cache.get("p" + key); if (!s) { const [o2, g] = off(w, h); draw(g, w, h); s = o2; cache.set("p" + key, s); } return s; }
+  return { rr, shade, shadow, card, ball, blob, svg, pic, sprite };
+})();
+/* A drawn person (appearance only). J holds the joints in canvas pixels: head (centre), neck, hip, and for each side
+   elbow/hand (eL, hL, eR, hR) and knee/foot (kL, fL, kR, fR). Limbs on the far side (L) are drawn first and a little
+   darker, so the figure looks solid. o: { s: size (head radius), shirt, shorts, skin, legs (skin colour of the legs), hair, shoes, ground: y of the floor } */
+function person(c, J, o = {}) {
+  const s = o.s || 12, shirt = o.shirt || "#3d7bd9", shorts = o.shorts || "#1d2b4a", skin = o.skin || "#e0ac85", hair = o.hair || "#3b2a1f", shoe = o.shoes || "#f2f4f8";
+  if (o.ground != null) LOOK.blob(c, (J.fL[0] + J.fR[0]) / 2, o.ground + 2, Math.abs(J.fL[0] - J.fR[0]) / 2 + s * 1.4, s * 0.45, 0.4);
+  c.lineCap = "round"; c.lineJoin = "round";
+  const limb = (a, b, d, col, wd) => { c.strokeStyle = col; c.lineWidth = wd; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(d[0], d[1]); c.stroke(); };
+  const legSkin = o.legs || skin, leg = (k, f, dark) => { limb(J.hip, k, f, LOOK.shade(legSkin, dark ? -0.25 : 0), s * 0.62); c.strokeStyle = LOOK.shade(shorts, dark ? -0.2 : 0); c.lineWidth = s * 0.8; c.beginPath(); c.moveTo(J.hip[0], J.hip[1]); c.lineTo(J.hip[0] + (k[0] - J.hip[0]) * 0.55, J.hip[1] + (k[1] - J.hip[1]) * 0.55); c.stroke(); c.fillStyle = LOOK.shade(shoe, dark ? -0.25 : 0); c.beginPath(); c.ellipse(f[0] + s * 0.2, f[1], s * 0.42, s * 0.24, 0, 0, 6.2832); c.fill(); };
+  const arm = (e, h, dark) => { limb(J.neck, e, h, LOOK.shade(skin, dark ? -0.25 : 0), s * 0.48); c.strokeStyle = LOOK.shade(shirt, dark ? -0.22 : 0); c.lineWidth = s * 0.62; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.25); c.lineTo(J.neck[0] + (e[0] - J.neck[0]) * 0.55, J.neck[1] + s * 0.25 + (e[1] - J.neck[1] - s * 0.25) * 0.55); c.stroke(); };
+  leg(J.kL, J.fL, true); arm(J.eL, J.hL, true);
+  // torso: a thick rounded stroke from neck to hip in the shirt colour, with a lighter stripe for roundness
+  c.strokeStyle = shirt; c.lineWidth = s * 1.15; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.2); c.lineTo(J.hip[0], J.hip[1] - s * 0.1); c.stroke();
+  c.strokeStyle = LOOK.shade(shirt, 0.22); c.lineWidth = s * 0.35; c.beginPath(); c.moveTo(J.neck[0] - s * 0.2, J.neck[1] + s * 0.35); c.lineTo(J.hip[0] - s * 0.2, J.hip[1] - s * 0.3); c.stroke();
+  leg(J.kR, J.fR, false); arm(J.eR, J.hR, false);
+  // head: shaded skin, hair on top
+  const [hx, hy] = J.head; c.strokeStyle = LOOK.shade(skin, -0.2); c.lineWidth = s * 0.5; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.3); c.lineTo(hx, hy); c.stroke(); LOOK.ball(c, hx, hy, s, skin); c.fillStyle = hair; c.beginPath(); c.arc(hx, hy - s * 0.1, s * 1.02, Math.PI * 1.05, Math.PI * 1.95); c.quadraticCurveTo(hx, hy - s * 0.55, hx - s * 0.98, hy - s * 0.32); c.fill();
+  c.lineCap = "butt";
+}
 const J_PER_ML = 20.9, REST = 3.5;
 const LACK = { prod: 0.004, work: 0.006 };   // lactate made by aerobic work above the threshold, and taken up by working muscles (per second)              // J per ml of O2; resting oxygen use (ml/kg/min)
 const ATHLETES = {
@@ -189,24 +257,39 @@ function set(o) {
 
 // ---------------- Drawing: the athlete on the track, and the three systems as fuel tanks ----------------
 const cv = ui.canvas(() => { });
-function figure(c, x, y, s, ph, eff, red) {   // a running figure: stride follows speed, the legs glow red with acid
-  const k = Math.sin(ph), k2 = Math.cos(ph), lean = 0.12 + 0.15 * eff; c.lineCap = "round"; c.lineJoin = "round";
+function figure(c, x, y, s, ph, eff, red) {   // a running athlete: stride follows speed, the legs glow red with acid
+  const k = Math.sin(ph), k2 = Math.cos(ph), lean = 0.12 + 0.15 * eff;
   const hip = [x, y - 46 * s], neck = [x + lean * 40 * s, y - 86 * s];
-  const limb = (a, L1, L2, ang1, ang2, col, w) => { const k1 = [a[0] + Math.sin(ang1) * L1 * s, a[1] + Math.cos(ang1) * L1 * s], e = [k1[0] + Math.sin(ang2) * L2 * s, k1[1] + Math.cos(ang2) * L2 * s]; c.strokeStyle = col; c.lineWidth = w * s; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(k1[0], k1[1]); c.lineTo(e[0], e[1]); c.stroke(); };
-  const legCol = `rgb(${Math.round(70 + 185 * red)},${Math.round(150 - 90 * red)},${Math.round(220 - 160 * red)})`;
-  limb(hip, 24, 24, -0.9 * eff * k, -0.9 * eff * k - 1.1 * eff * Math.max(0, k2) - 0.1, "#3a5a85", 7); limb(neck, 18, 18, 0.9 * eff * k + 0.2, 0.9 * eff * k - 1.2, "#3a5a85", 5);
-  c.strokeStyle = "#dbe6f7"; c.lineWidth = 9 * s; c.beginPath(); c.moveTo(hip[0], hip[1]); c.lineTo(neck[0], neck[1]); c.stroke();
-  limb(hip, 24, 24, 0.9 * eff * k, 0.9 * eff * k - 1.1 * eff * Math.max(0, -k2) - 0.1, legCol, 8); limb(neck, 18, 18, -0.9 * eff * k + 0.2, -0.9 * eff * k - 1.2, "#e8eef8", 5.5);
-  c.fillStyle = "#e8eef8"; c.beginPath(); c.arc(neck[0] + lean * 10 * s, neck[1] - 13 * s, 9 * s, 0, 6.3); c.fill();
+  // each limb: two segments at angles ang1 (upper) and ang2 (lower) from straight down; returns [knee or elbow, foot or hand]
+  const jt = (a, L1, L2, ang1, ang2) => { const k1 = [a[0] + Math.sin(ang1) * L1 * s, a[1] + Math.cos(ang1) * L1 * s]; return [k1, [k1[0] + Math.sin(ang2) * L2 * s, k1[1] + Math.cos(ang2) * L2 * s]]; };
+  const [kL, fL] = jt(hip, 24, 24, -0.9 * eff * k, -0.9 * eff * k - 1.1 * eff * Math.max(0, k2) - 0.1), [eL, hL] = jt(neck, 18, 18, 0.9 * eff * k + 0.2, 0.9 * eff * k - 1.2);
+  const [kR, fR] = jt(hip, 24, 24, 0.9 * eff * k, 0.9 * eff * k - 1.1 * eff * Math.max(0, -k2) - 0.1), [eR, hR] = jt(neck, 18, 18, -0.9 * eff * k + 0.2, -0.9 * eff * k - 1.2);
+  // leg colour: normal skin, turning red as lactate builds up
+  const legs = `rgb(${Math.round(224 + 31 * red)},${Math.round(172 - 110 * red)},${Math.round(133 - 80 * red)})`;
+  person(c, { head: [neck[0] + lean * 10 * s, neck[1] - 13 * s], neck, hip, eL, hL, eR, hR, kL, fL, kR, fR }, { s: 9 * s, shirt: "#2f6fd6", shorts: "#14213d", legs, shoes: "#ffd166", ground: y });
 }
+/* The stadium behind the track: rows of seats with spectators, drawn once into a tile that repeats as it scrolls */
+const STAND = LOOK.sprite("stand", 240, 64, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, "#16213a"); gr.addColorStop(1, "#24314f"); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  const cols = ["#e05a6a", "#6fb1ff", "#ffd166", "#cfd8ea", "#7ee787", "#c4a1ff"];
+  for (let row = 0; row < 3; row++) { const yy = 16 + row * 17; g.fillStyle = "rgba(0,0,0,.25)"; g.fillRect(0, yy + 6, w, 4);
+    for (let i = 0; i < 12; i++) { const xx = (i * 20 + row * 7) % w + 6, col = cols[(i * 5 + row * 3) % 6];
+      g.fillStyle = col; g.beginPath(); g.ellipse(xx, yy + 5, 6, 5, 0, Math.PI, 0); g.fill();          // shoulders in team colours
+      LOOK.ball(g, xx, yy - 3, 3.6, ["#e0ac85", "#8d5a3b", "#c68b63", "#f1c9a5"][(i + row) % 4]); } }
+});
 let stride = 0;
 function draw(dt) {
   const c = cv.ctx, w = cv.w, h = cv.h, a = ath, v = speedOf(a.out), eff = K.clamp(v / 9, 0, 1), red = K.clamp((a.lac - 2) / 12, 0, 1);
   const sky = c.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, "#0f1b33"); sky.addColorStop(1, "#1a2440"); c.fillStyle = sky; c.fillRect(0, 0, w, h);
   // the track scrolls past at the athlete's speed
-  const ty = h * 0.48; c.fillStyle = "#8e3b2c"; c.fillRect(0, ty, w * 0.55, 46); c.strokeStyle = "rgba(255,255,255,.6)"; c.lineWidth = 2; for (const yy of [ty, ty + 46]) { c.beginPath(); c.moveTo(0, yy); c.lineTo(w * 0.55, yy); c.stroke(); }
-  const off = (a.dist * 22) % 80; c.strokeStyle = "rgba(255,255,255,.35)"; for (let x = -off; x < w * 0.55; x += 80) { c.beginPath(); c.moveTo(x, ty + 2); c.lineTo(x, ty + 44); c.stroke(); }
-  c.fillStyle = "#24522e"; c.fillRect(0, ty + 46, w * 0.55, 30); c.fillStyle = "#1c2a40"; c.fillRect(0, ty - 60, w * 0.55, 60); for (let k = 0; k < 40; k++) { c.fillStyle = ["#e05a6a", "#6fb1ff", "#ffd166", "#cfd8ea"][k % 4]; c.globalAlpha = 0.5; c.beginPath(); c.arc(((k * 37 - a.dist * 4) % (w * 0.55) + w * 0.55) % (w * 0.55), ty - 18 - (k % 3) * 14, 5, 0, 6.3); c.fill(); } c.globalAlpha = 1;
+  const ty = h * 0.48, tw0 = w * 0.55;
+  const tg = c.createLinearGradient(0, ty, 0, ty + 46); tg.addColorStop(0, "#9c4532"); tg.addColorStop(1, "#7a3022"); c.fillStyle = tg; c.fillRect(0, ty, tw0, 46);   // the track, lit from above
+  c.strokeStyle = "rgba(255,255,255,.6)"; c.lineWidth = 2; for (const yy of [ty, ty + 46]) { c.beginPath(); c.moveTo(0, yy); c.lineTo(tw0, yy); c.stroke(); }
+  const off = (a.dist * 22) % 80; c.strokeStyle = "rgba(255,255,255,.35)"; for (let x = -off; x < tw0; x += 80) { c.beginPath(); c.moveTo(x, ty + 2); c.lineTo(x, ty + 44); c.stroke(); }
+  const gg = c.createLinearGradient(0, ty + 46, 0, ty + 76); gg.addColorStop(0, "#2d6a3a"); gg.addColorStop(1, "#1b4226"); c.fillStyle = gg; c.fillRect(0, ty + 46, tw0, 30);
+  // the crowd in the stand scrolls past more slowly (it is further away)
+  const so = ((a.dist * 4) % 240 + 240) % 240; c.save(); c.beginPath(); c.rect(0, ty - 64, tw0, 64); c.clip(); for (let x = -so; x < tw0; x += 240) c.drawImage(STAND, x, ty - 64, 240, 64); c.restore();
+  c.fillStyle = "#3a4c6c"; c.fillRect(0, ty - 3, tw0, 3);   // the barrier between stand and track
   stride += dt * (2 + v * 1.1); figure(c, w * 0.26, ty + 38, 1.25, stride, v > 0.3 ? 0.35 + eff * 0.65 : 0.05, red);
   if (a.exhausted) { c.fillStyle = "#ffb060"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("can't keep this up", w * 0.26, ty - 120); }
   // breath clouds grow with oxygen uptake
@@ -214,15 +297,20 @@ function draw(dt) {
   // ---- the fuel tanks ----
   const tx = w * 0.6, tw = (w - tx - 30) / 4, th = h * 0.44, tyy = 40;
   const tanks = [["atp", "ATP store", a.atp / a.ATP0, "2 s"], ["pc", "PC store", a.PC / a.PC0, "10 s"], ["gly", "glycogen", a.gly / a.gly0, "90 min"], ["aer", "oxygen", a.vo2 / a.vo2max, "VO₂ max"]];
-  tanks.forEach(([k, name, f, life], i) => { const x = tx + i * tw + 6, bw = tw - 14; c.fillStyle = "#121a2b"; c.strokeStyle = "#3a4c6c"; c.lineWidth = 1.5; c.beginPath(); c.roundRect(x, tyy, bw, th, 8); c.fill(); c.stroke();
-    c.fillStyle = COLS[k]; c.globalAlpha = .85; c.fillRect(x + 3, tyy + 3 + (th - 6) * (1 - K.clamp(f, 0, 1)), bw - 6, (th - 6) * K.clamp(f, 0, 1)); c.globalAlpha = 1;
+  tanks.forEach(([k, name, f, life], i) => { const x = tx + i * tw + 6, bw = tw - 14; LOOK.card(c, x, tyy, bw, th, { r: 10, fill: "#121a2b", stroke: "#3a4c6c", lw: 1.5, gloss: false });
+    // the fuel: a liquid with a lighter surface, then a glass highlight down the left side of the tank
+    const ff = K.clamp(f, 0, 1), fy = tyy + 3 + (th - 6) * (1 - ff), fh = (th - 6) * ff;
+    if (fh > 0.5) { const lg = c.createLinearGradient(x, 0, x + bw, 0); lg.addColorStop(0, LOOK.shade(COLS[k], 0.15)); lg.addColorStop(0.5, COLS[k]); lg.addColorStop(1, LOOK.shade(COLS[k], -0.3)); c.globalAlpha = .9; LOOK.rr(c, x + 3, fy, bw - 6, fh, 7); c.fillStyle = lg; c.fill(); c.fillStyle = LOOK.shade(COLS[k], 0.4); c.fillRect(x + 5, fy, bw - 10, Math.min(3, fh)); c.globalAlpha = 1; }
+    c.fillStyle = "rgba(255,255,255,.08)"; LOOK.rr(c, x + 5, tyy + 6, 6, th - 12, 3); c.fill();
     const flow = a.now[k] / Math.max(1, a.out); if (flow > 0.02) { c.fillStyle = COLS[k]; c.beginPath(); c.moveTo(x + bw / 2 - 8, tyy + th + 6); c.lineTo(x + bw / 2 + 8, tyy + th + 6); c.lineTo(x + bw / 2, tyy + th + 6 + 10 + 22 * flow); c.fill(); }
     c.fillStyle = "#eef2f8"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(name, x + bw / 2, tyy - 8); c.fillStyle = "#aab6cc"; c.font = "11px Segoe UI,sans-serif"; c.fillText(k === "aer" ? Math.round(100 * f) + "% of VO₂ max" : Math.round(100 * f) + "% full", x + bw / 2, tyy + th + 50); });
   // where the energy is coming from right now
   const by = tyy + th + 84, bwid = w - tx - 30, tot = a.now.atp + a.now.pc + a.now.gly + a.now.aer || 1; let bx = tx + 6; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillStyle = "#cfd8ea"; c.fillText("where the energy is coming from now", tx + 6, by - 6);
+  LOOK.shadow(c, bx, by, bwid, 18, 6); c.save(); LOOK.rr(c, bx, by, bwid, 18, 6); c.clip(); c.fillStyle = "#121a2b"; c.fillRect(bx, by, bwid, 18);
   for (const k of ["atp", "pc", "gly", "aer"]) { const ww = bwid * a.now[k] / tot; c.fillStyle = COLS[k]; c.fillRect(bx, by, ww, 18); bx += ww; }
+  c.fillStyle = "rgba(255,255,255,.18)"; c.fillRect(tx + 6, by, bwid, 6); c.restore();
   // lactate thermometer with OBLA
-  const lx = 30, lh = h * 0.3, ly = 50, lf = K.clamp(a.lac / 20, 0, 1); c.fillStyle = "#121a2b"; c.strokeStyle = "#3a4c6c"; c.beginPath(); c.roundRect(lx, ly, 22, lh, 11); c.fill(); c.stroke(); c.fillStyle = `rgb(${Math.round(120 + 135 * red)},${Math.round(200 - 140 * red)},120)`; c.fillRect(lx + 4, ly + lh - (lh - 8) * lf - 4, 14, (lh - 8) * lf);
+  const lx = 30, lh = h * 0.3, ly = 50, lf = K.clamp(a.lac / 20, 0, 1); LOOK.card(c, lx, ly, 22, lh, { r: 11, fill: "#121a2b", stroke: "#3a4c6c", gloss: false }); const lcol = `rgb(${Math.round(120 + 135 * red)},${Math.round(200 - 140 * red)},120)`; LOOK.rr(c, lx + 4, ly + lh - (lh - 8) * lf - 4, 14, (lh - 8) * lf, 6); c.fillStyle = lcol; c.fill(); LOOK.ball(c, lx + 11, ly + lh + 4, 13, lcol);   // a thermometer bulb
   const oy = ly + lh - (lh - 8) * 4 / 20 - 4; c.strokeStyle = "#ffd166"; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(lx - 4, oy); c.lineTo(lx + 30, oy); c.stroke(); c.setLineDash([]); c.fillStyle = "#ffd166"; c.font = "10.5px Segoe UI,sans-serif"; c.fillText("OBLA", lx + 32, oy + 4); c.fillStyle = "#eef2f8"; c.font = "600 12px Segoe UI,sans-serif"; c.fillText("lactate " + a.lac.toFixed(1), lx - 4, ly - 10);
   // progress
   const E = EVENTS[ev]; c.fillStyle = "#eef2f8"; c.font = "600 15px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(E.name + " · " + ATHLETES[who].name, 90, h - 60);

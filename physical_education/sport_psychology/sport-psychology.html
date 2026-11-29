@@ -1043,6 +1043,74 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
                     suit very favourable or very unfavourable situations,
                     person-orientated leaders moderately favourable ones.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left, with a soft contact shadow underneath if asked
+  function ball(c, x, y, r, col, o = {}) {
+    const R = Math.max(1, Math.round(r * 2) / 2), k = `b${col},${R}`; let s = cache.get(k);
+    if (!s) { const pad = 2, [o2, g] = off(2 * R + 2 * pad, 2 * R + 2 * pad), cx = R + pad; const gr = g.createRadialGradient(cx - R * 0.38, cx - R * 0.42, R * 0.08, cx, cx, R); gr.addColorStop(0, shade(col, 0.6, 1)); gr.addColorStop(0.35, shade(col, 0.08, 1)); gr.addColorStop(0.85, shade(col, -0.3, 1)); gr.addColorStop(1, shade(col, -0.5, 1)); g.fillStyle = gr; g.beginPath(); g.arc(cx, cx, R, 0, 6.2832); g.fill(); s = { o: o2, pad }; cache.set(k, s); }
+    if (o.ground) blob(c, x + r * 0.15, y + r * 0.95, r * 0.9, r * 0.3, 0.35);
+    const a = rgbOf(col)[3]; if (a < 1) c.globalAlpha *= a; c.drawImage(s.o, x - R - s.pad, y - R - s.pad, 2 * (R + s.pad), 2 * (R + s.pad)); if (a < 1) c.globalAlpha /= a;
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a sprite drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key
+  function sprite(key, w, h, draw) { let s = cache.get("p" + key); if (!s) { const [o2, g] = off(w, h); draw(g, w, h); s = o2; cache.set("p" + key, s); } return s; }
+  return { rr, shade, shadow, card, ball, blob, svg, pic, sprite };
+})();
+/* A drawn person (appearance only). J holds the joints in canvas pixels: head (centre), neck, hip, and for each side
+   elbow/hand (eL, hL, eR, hR) and knee/foot (kL, fL, kR, fR). Limbs on the far side (L) are drawn first and a little
+   darker, so the figure looks solid. o: { s: size (head radius), shirt, shorts, skin, legs (skin colour of the legs), hair, shoes, ground: y of the floor } */
+function person(c, J, o = {}) {
+  const s = o.s || 12, shirt = o.shirt || "#3d7bd9", shorts = o.shorts || "#1d2b4a", skin = o.skin || "#e0ac85", hair = o.hair || "#3b2a1f", shoe = o.shoes || "#f2f4f8";
+  if (o.ground != null) LOOK.blob(c, (J.fL[0] + J.fR[0]) / 2, o.ground + 2, Math.abs(J.fL[0] - J.fR[0]) / 2 + s * 1.4, s * 0.45, 0.4);
+  c.lineCap = "round"; c.lineJoin = "round";
+  const limb = (a, b, d, col, wd) => { c.strokeStyle = col; c.lineWidth = wd; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(d[0], d[1]); c.stroke(); };
+  const legSkin = o.legs || skin, leg = (k, f, dark) => { limb(J.hip, k, f, LOOK.shade(legSkin, dark ? -0.25 : 0), s * 0.62); c.strokeStyle = LOOK.shade(shorts, dark ? -0.2 : 0); c.lineWidth = s * 0.8; c.beginPath(); c.moveTo(J.hip[0], J.hip[1]); c.lineTo(J.hip[0] + (k[0] - J.hip[0]) * 0.55, J.hip[1] + (k[1] - J.hip[1]) * 0.55); c.stroke(); c.fillStyle = LOOK.shade(shoe, dark ? -0.25 : 0); c.beginPath(); c.ellipse(f[0] + s * 0.2, f[1], s * 0.42, s * 0.24, 0, 0, 6.2832); c.fill(); };
+  const arm = (e, h, dark) => { limb(J.neck, e, h, LOOK.shade(skin, dark ? -0.25 : 0), s * 0.48); c.strokeStyle = LOOK.shade(shirt, dark ? -0.22 : 0); c.lineWidth = s * 0.62; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.25); c.lineTo(J.neck[0] + (e[0] - J.neck[0]) * 0.55, J.neck[1] + s * 0.25 + (e[1] - J.neck[1] - s * 0.25) * 0.55); c.stroke(); };
+  leg(J.kL, J.fL, true); arm(J.eL, J.hL, true);
+  // torso: a thick rounded stroke from neck to hip in the shirt colour, with a lighter stripe for roundness
+  c.strokeStyle = shirt; c.lineWidth = s * 1.15; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.2); c.lineTo(J.hip[0], J.hip[1] - s * 0.1); c.stroke();
+  c.strokeStyle = LOOK.shade(shirt, 0.22); c.lineWidth = s * 0.35; c.beginPath(); c.moveTo(J.neck[0] - s * 0.2, J.neck[1] + s * 0.35); c.lineTo(J.hip[0] - s * 0.2, J.hip[1] - s * 0.3); c.stroke();
+  leg(J.kR, J.fR, false); arm(J.eR, J.hR, false);
+  // head: shaded skin, hair on top
+  const [hx, hy] = J.head; c.strokeStyle = LOOK.shade(skin, -0.2); c.lineWidth = s * 0.5; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.3); c.lineTo(hx, hy); c.stroke(); LOOK.ball(c, hx, hy, s, skin); c.fillStyle = hair; c.beginPath(); c.arc(hx, hy - s * 0.1, s * 1.02, Math.PI * 1.05, Math.PI * 1.95); c.quadraticCurveTo(hx, hy - s * 0.55, hx - s * 0.98, hy - s * 0.32); c.fill();
+  c.lineCap = "butt";
+}
 // ---- 1. A season: 30 matches ----
 const STYLES = { serving: "Self-serving (wins: ability; losses: bad luck)", helpless: "Learned helplessness (wins: luck; losses: no ability)", mastery: "Mastery (wins: ability; losses: not enough effort)" };
 // how each style explains a result: [locus, stability]
@@ -1157,6 +1225,14 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function WRAP(c, s, x, y, maxW, lh = 15, col = "#8fa0bf", f = "11.5px") { c.font = f + " Segoe UI,sans-serif"; let line = ""; for (const wd of s.split(" ")) { if (c.measureText(line + wd).width > maxW && line) { TX(c, line, x, y, col, "left", f); y += lh; line = ""; } line += wd + " "; } TX(c, line, x, y, col, "left", f); return y + lh; }
+// a gauge: a sunken track with a shaded, rounded fill
+function gauge(c, x, y, w, f, col) { LOOK.card(c, x, y, w, 16, { r: 8, fill: "#121a2e", gloss: false, blur: 4, dy: 1 }); const fw = w * Math.max(0, Math.min(1, f)); if (fw > 1) LOOK.card(c, x, y, fw, 16, { r: 8, fill: col, shadow: false }); }
+// the athlete after a match: arms up after a win, head down after a loss
+function athleteSays(c, x, y, win) {
+  const J = win ? { head: [x, y - 50], neck: [x, y - 40], hip: [x, y - 18], eL: [x - 10, y - 50], hL: [x - 12, y - 62], eR: [x + 10, y - 50], hR: [x + 12, y - 62], kL: [x - 4, y - 9], fL: [x - 7, y], kR: [x + 4, y - 9], fR: [x + 7, y] }
+    : { head: [x + 5, y - 44], neck: [x + 2, y - 37], hip: [x, y - 18], eL: [x - 4, y - 28], hL: [x - 3, y - 18], eR: [x + 6, y - 28], hR: [x + 6, y - 18], kL: [x - 4, y - 9], fL: [x - 6, y], kR: [x + 4, y - 9], fR: [x + 6, y] };
+  person(c, J, { s: 9, shirt: win ? "#4fae6a" : "#7d8aa5", shorts: "#1d2b4a", ground: y });
+}
 function draw() {   // the picture starts below an investigation's question
   const off = Math.max(0, ui.bannerH() - 20), c = cv.ctx; c.fillStyle = "#0b1020"; c.fillRect(0, 0, cv.w, cv.h);
   c.save(); c.translate(0, off); try { drawInner(c, cv.w, cv.h - off, ui.level === "adv"); } finally { c.restore(); }
@@ -1164,24 +1240,24 @@ function draw() {   // the picture starts below an investigation's question
 function drawInner(c, w, h, adv) {
   if (P.view === "season") { const n = Math.min(S.out.length, Math.floor(k)), sh = S.out.slice(0, n), cur = sh[sh.length - 1];
     TX(c, `A season: match ${n} of 30${S.drop && n >= S.out.length ? ` · dropped out after match ${S.drop}` : ""}`, 24, 32, S.drop && n >= S.out.length ? "#ff6b81" : "#eef2f8", "left", "600 15px");
-    const sz = Math.min(28, (w - 60) / 30); sh.forEach((q, i) => { c.fillStyle = q.win ? "#7ee787" : "#ff6b81"; c.fillRect(24 + i * sz, 50, sz - 3, sz - 3); TX(c, q.win ? "W" : "L", 24 + i * sz + (sz - 3) / 2, 50 + sz / 2 + 2, "#0b1020", "center", "600 11px"); });
+    const sz = Math.min(28, (w - 60) / 30); sh.forEach((q, i) => { LOOK.card(c, 24 + i * sz, 50, sz - 3, sz - 3, { r: 4, fill: q.win ? "#6fd47a" : "#f0606f", blur: 4, dy: 2, alpha: 0.4 }); TX(c, q.win ? "W" : "L", 24 + i * sz + (sz - 3) / 2, 50 + sz / 2 + 2, "#0b1020", "center", "600 11px"); });
     // Weiner's 2 × 2 grid with a count of attributions in each box
     const gx = 24, gy = 120, cw = 150, chh = 70, cnt = { "internal stable": 0, "internal unstable": 0, "external stable": 0, "external unstable": 0 }; sh.forEach(q => cnt[q.attr[0] + " " + q.attr[1]]++);
-    TX(c, "Weiner's attribution model: how the results were explained", gx, gy - 10, "#eef2f8", "left", "600 12.5px"); [["internal stable", "ability"], ["internal unstable", "effort"], ["external stable", "task difficulty"], ["external unstable", "luck"]].forEach(([key, lab], i) => { const x = gx + (i % 2) * cw, y = gy + Math.floor(i / 2) * chh; c.strokeStyle = "#3a4a6b"; c.strokeRect(x, y, cw - 6, chh - 6); c.fillStyle = `rgba(90,209,255,${Math.min(0.5, cnt[key] / 30)})`; c.fillRect(x, y, cw - 6, chh - 6); TX(c, lab, x + 8, y + 20, "#eef2f8", "left", "600 12px"); TX(c, `${key}: ${cnt[key]}`, x + 8, y + 40, "#aab6cc", "left", "11px"); });
+    TX(c, "Weiner's attribution model: how the results were explained", gx, gy - 10, "#eef2f8", "left", "600 12.5px"); [["internal stable", "ability"], ["internal unstable", "effort"], ["external stable", "task difficulty"], ["external unstable", "luck"]].forEach(([key, lab], i) => { const x = gx + (i % 2) * cw, y = gy + Math.floor(i / 2) * chh; LOOK.card(c, x, y, cw - 6, chh - 6, { r: 8, fill: "#16203a", stroke: "#3a4a6b" }); c.fillStyle = `rgba(90,209,255,${Math.min(0.5, cnt[key] / 30)})`; LOOK.rr(c, x, y, cw - 6, chh - 6, 8); c.fill(); TX(c, lab, x + 8, y + 20, "#eef2f8", "left", "600 12px"); TX(c, `${key}: ${cnt[key]}`, x + 8, y + 40, "#aab6cc", "left", "11px"); });
     TX(c, "stable", gx + cw / 2 - 3, gy + 2 * chh + 12, "#8fa0bf", "center", "11px"); TX(c, "unstable", gx + 1.5 * cw - 3, gy + 2 * chh + 12, "#8fa0bf", "center", "11px");
     // self-efficacy gauge and the athlete's thought after the last match
-    const tx = gx + 2 * cw + 30; let ty = 130; TX(c, "Self-efficacy", tx, ty, "#eef2f8", "left", "600 12.5px"); c.fillStyle = "#1a2238"; c.fillRect(tx, ty + 10, 260, 16); c.fillStyle = cur && cur.se < 0.25 ? "#ff6b81" : "#ffd166"; c.fillRect(tx, ty + 10, 260 * (cur ? cur.se : P.se0), 16); TX(c, `${(cur ? cur.se : P.se0).toFixed(2)}`, tx + 268, ty + 23, "#cfd8ea", "left", "12px");
-    ty += 50; TX(c, "Effort", tx, ty, "#eef2f8", "left", "600 12.5px"); c.fillStyle = "#1a2238"; c.fillRect(tx, ty + 10, 260, 16); c.fillStyle = "#5ad1ff"; c.fillRect(tx, ty + 10, 260 * Math.min(1, (cur ? cur.effort : 0.7) / 1.2), 16);
-    if (cur) { ty += 60; const say = cur.win ? { ability: "\"I won because I'm good at this.\"", luck: "\"I got lucky today.\"" }[cur.attr[2]] : { luck: "\"Bad luck: the ball bounced their way.\"", ability: "\"I'm just not good enough.\"", effort: "\"I didn't work hard enough. I'll train harder.\"" }[cur.attr[2]]; WRAP(c, `After match ${cur.m} (${cur.win ? "won" : "lost"}): ${say}`, tx, ty, w - tx - 20, 18, cur.win ? "#7ee787" : "#ff9aa8", "italic 13px"); }
+    const tx = gx + 2 * cw + 30; let ty = 130; TX(c, "Self-efficacy", tx, ty, "#eef2f8", "left", "600 12.5px"); gauge(c, tx, ty + 10, 260, cur ? cur.se : P.se0, cur && cur.se < 0.25 ? "#ff6b81" : "#ffd166"); TX(c, `${(cur ? cur.se : P.se0).toFixed(2)}`, tx + 268, ty + 23, "#cfd8ea", "left", "12px");
+    ty += 50; TX(c, "Effort", tx, ty, "#eef2f8", "left", "600 12.5px"); gauge(c, tx, ty + 10, 260, Math.min(1, (cur ? cur.effort : 0.7) / 1.2), "#5ad1ff");
+    if (cur) { ty += 60; athleteSays(c, tx + 30, ty + 120, cur.win); const say = cur.win ? { ability: "\"I won because I'm good at this.\"", luck: "\"I got lucky today.\"" }[cur.attr[2]] : { luck: "\"Bad luck: the ball bounced their way.\"", ability: "\"I'm just not good enough.\"", effort: "\"I didn't work hard enough. I'll train harder.\"" }[cur.attr[2]]; WRAP(c, `After match ${cur.m} (${cur.win ? "won" : "lost"}): ${say}`, tx, ty, w - tx - 20, 18, cur.win ? "#7ee787" : "#ff9aa8", "italic 13px"); }
     if (!adv) TX(c, "Attribution styles are A level", w - 16, h - 12, "#8fa0bf", "right", "11px");
   } else if (P.view === "ach") { TX(c, "Which opponent would you choose?", 24, 32, "#eef2f8", "left", "600 15px");
-    const r = K.rng(seed), ps = choose(P.nach, P.naf, r); const opps = [0.1, 0.3, 0.5, 0.7, 0.9]; opps.forEach((p, i) => { const x = 40 + i * 120, on = Math.abs(p - ps) < 0.11; c.fillStyle = on ? "rgba(255,209,102,.25)" : "#16203a"; c.strokeStyle = on ? "#ffd166" : "#3a4a6b"; c.fillRect(x, 70, 100, 90); c.strokeRect(x, 70, 100, 90); TX(c, `${(100 * p).toFixed(0)}%`, x + 50, 110, "#eef2f8", "center", "600 18px"); TX(c, "chance of winning", x + 50, 130, "#8fa0bf", "center", "10.5px"); TX(c, p < 0.3 ? "top seed" : p > 0.7 ? "beginner" : p === 0.5 ? "evenly matched" : "", x + 50, 150, "#aab6cc", "center", "11px"); });
+    const r = K.rng(seed), ps = choose(P.nach, P.naf, r); const opps = [0.1, 0.3, 0.5, 0.7, 0.9]; opps.forEach((p, i) => { const x = 40 + i * 120, on = Math.abs(p - ps) < 0.11; LOOK.card(c, x, on ? 66 : 70, 100, 90, { r: 10, fill: on ? "#4a4630" : "#16203a", stroke: on ? "#ffd166" : "#3a4a6b", blur: on ? 14 : 8, dy: on ? 6 : 3 }); TX(c, `${(100 * p).toFixed(0)}%`, x + 50, 110, "#eef2f8", "center", "600 18px"); TX(c, "chance of winning", x + 50, 130, "#8fa0bf", "center", "10.5px"); TX(c, p < 0.3 ? "top seed" : p > 0.7 ? "beginner" : p === 0.5 ? "evenly matched" : "", x + 50, 150, "#aab6cc", "center", "11px"); });
     let y = 200; y = WRAP(c, P.nach > P.naf ? `NAch (${P.nach.toFixed(2)}) is greater than NAF (${P.naf.toFixed(2)}): a high achiever. They choose an evenly matched opponent: winning means most when it is hard.` : `NAF (${P.naf.toFixed(2)}) is at least NAch (${P.nach.toFixed(2)}): a failure-avoider. They choose a sure win or a hopeless match, where losing is no shame.`, 40, y, w - 80, 18, "#cfd8ea", "13px");
     WRAP(c, "Atkinson: tendency to approach = (NAch − NAF) × Pₛ × (1 − Pₛ), where Pₛ is the chance of success and 1 − Pₛ the incentive value of success.", 40, y + 10, w - 80, 16, "#aab6cc", "12px");
   } else { TX(c, "Leaders and teams", 24, 32, "#eef2f8", "left", "600 15px"); const C = chel(P.actual, P.required, P.preferred);
     // three arrows on the democratic–autocratic scale
-    const x0 = 60, x1 = w * 0.55, y = 110, X = v => x0 + (x1 - x0) * v; c.strokeStyle = "#3a4a6b"; c.lineWidth = 4; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.lineWidth = 1; TX(c, "democratic / person-centred", x0, y + 24, "#8fa0bf", "left", "11px"); TX(c, "autocratic / task-centred", x1, y + 24, "#8fa0bf", "right", "11px");
-    [["required", P.required, "#ffb454", -1], ["preferred", P.preferred, "#c4a1ff", 1], ["actual", P.actual, "#5ad1ff", 0]].forEach(([n, v, col, off]) => { c.fillStyle = col; c.beginPath(); c.arc(X(v), y, 9, 0, 6.3); c.fill(); TX(c, n, X(v), y - 18 + off * 0 - (off === -1 ? 0 : off === 1 ? -16 : 16) * -1, col, "center", "600 11.5px"); });
+    const x0 = 60, x1 = w * 0.55, y = 110, X = v => x0 + (x1 - x0) * v; LOOK.card(c, x0, y - 3, x1 - x0, 6, { r: 3, fill: "#3a4a6b", blur: 4, dy: 1 }); TX(c, "democratic / person-centred", x0, y + 24, "#8fa0bf", "left", "11px"); TX(c, "autocratic / task-centred", x1, y + 24, "#8fa0bf", "right", "11px");
+    [["required", P.required, "#ffb454", -1], ["preferred", P.preferred, "#c4a1ff", 1], ["actual", P.actual, "#5ad1ff", 0]].forEach(([n, v, col, off]) => { LOOK.ball(c, X(v), y, 9, col, { ground: true }); TX(c, n, X(v), y - 18 + off * 0 - (off === -1 ? 0 : off === 1 ? -16 : 16) * -1, col, "center", "600 11.5px"); });
     TX(c, `Performance ${C.perf.toFixed(0)} (actual vs required)`, x0, y + 60, "#ffd166", "left", "600 13px"); TX(c, `Satisfaction ${C.sat.toFixed(0)} (actual vs preferred)`, x0, y + 82, "#c4a1ff", "left", "600 13px");
     WRAP(c, "Chelladurai: the best results come when the coach's actual behaviour matches what the situation requires (performance) and what the players prefer (satisfaction). Large squads, team sports and time pressure call for more autocratic leadership; experienced, older players often prefer a democratic style.", x0, y + 110, x1 - x0 + 120, 16, "#aab6cc", "12px");
     const tx = w * 0.66; TX(c, `Fiedler: favourableness ${P.fav} of 8`, tx, 70, "#eef2f8", "left", "600 12.5px"); TX(c, `task-orientated leader: ${fiedlerTask(P.fav).toFixed(0)}`, tx, 96, "#ffb454", "left", "12.5px"); TX(c, `person-orientated leader: ${fiedlerPerson(P.fav).toFixed(0)}`, tx, 116, "#7ee787", "left", "12.5px");
