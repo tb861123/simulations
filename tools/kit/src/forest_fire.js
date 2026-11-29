@@ -148,7 +148,14 @@ void main() {
   vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uN; vec4 c = texture2D(uT, p / uN);      // colour of the cell (blended smoothly with its neighbours)
   float fire = 1.0 - c.a, cell = hash(floor(p));                               // alpha < 1 marks a burning cell
   float flick = 0.75 + 0.35 * sin(uTime * (9.0 + 6.0 * cell) + cell * 40.0) * sin(uTime * 4.3 + p.x * 0.7 + p.y * 0.9);
-  gl_FragColor = vec4(mix(c.rgb, min(c.rgb * flick + vec3(0.25, 0.08, 0.0) * fire, 1.0), fire), 1.0);
+  // look only: give tree cells a round crown lit from the upper left, with dark gaps between crowns,
+  // so the forest reads as a canopy seen from above (trees are the cells much greener than red)
+  vec2 f = fract(p) - 0.5 + (vec2(hash(floor(p) + 3.1), hash(floor(p) + 7.7)) - 0.5) * 0.3;
+  float crown = clamp(1.0 - dot(f, f) / (0.2 + 0.08 * cell), 0.0, 1.0);
+  float tree = smoothstep(0.08, 0.25, c.g - c.r) * (1.0 - fire);
+  float shade = mix(0.74, 1.06, crown) + 0.3 * (-f.x - f.y) * crown;
+  vec3 col = c.rgb * mix(1.0, shade, 0.7 * tree);
+  gl_FragColor = vec4(mix(col, min(c.rgb * flick + vec3(0.25, 0.08, 0.0) * fire, 1.0), fire), 1.0);
 }`;
 // soft round sprites: glow round burning cells, embers in flight, smoke (positions in CSS pixels)
 const SPRITE_VS = `attribute vec2 aPos; attribute vec4 aCol; attribute float aSize; uniform vec2 uView; uniform float uDpr; varying vec4 vCol;
@@ -209,9 +216,21 @@ function drawGL(sc, ox, oy) {
   for (const q of smoke) { if (ui.playing) { q.x += wx * 2.2 + .15; q.y += wy * 2.2 - .35; q.t -= 0.012; q.r *= 1.012; } sm.push([q.x, q.y, q.r * 2.2, 0.55, 0.55, 0.6, q.t * 0.09]); }
   sprites(sm, 2, false);
 }
+// Look only: a soft dark edge round the map (a "vignette") and a shadow where it meets the page,
+// painted ONCE to a hidden canvas for each size and then copied every frame with drawImage.
+const vig = { key: "" };
+function vignette(c, sc, ox, oy) {
+  const w = cv.w, h = cv.h, mw = GW * sc, mh = GH * sc, key = [w, h, cv.dpr].join();
+  if (vig.key !== key) { vig.key = key; const d = cv.dpr || 1, o = document.createElement("canvas"); o.width = Math.ceil(w * d); o.height = Math.ceil(h * d); const g = o.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0);
+    const gr = g.createRadialGradient(w / 2, h / 2, Math.min(mw, mh) * 0.42, w / 2, h / 2, Math.hypot(mw, mh) * 0.56); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,0.42)"); g.fillStyle = gr; g.fillRect(ox, oy, mw, mh);
+    // the letterbox strips either side: dark, with a soft shadow falling off the map's edge
+    for (const [x0, x1] of [[0, ox], [ox + mw, w]]) { if (x1 - x0 < 1) continue; const e = x0 === 0 ? x1 : x0, sh = g.createLinearGradient(e, 0, x0 === 0 ? x0 : x1, 0); sh.addColorStop(0, "rgba(0,0,0,0.7)"); sh.addColorStop(1, "rgba(4,7,14,1)"); g.fillStyle = sh; g.fillRect(x0, 0, x1 - x0, h); }
+    vig.img = o; }
+  c.drawImage(vig.img, 0, 0, w, h);
+}
 function draw() {
   paint(); const c = cv.ctx, sc = Math.min(cv.w / GW, cv.h / GH), ox = (cv.w - GW * sc) / 2, oy = (cv.h - GH * sc) / 2; vr = { s: sc, ox, oy };
-  if (wgl.on) { drawGL(sc, ox, oy); c.clearRect(0, 0, cv.w, cv.h); } else {
+  if (wgl.on) { drawGL(sc, ox, oy); c.clearRect(0, 0, cv.w, cv.h); vignette(c, sc, ox, oy); } else {
   c.fillStyle = "#05070c"; c.fillRect(0, 0, cv.w, cv.h); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high"; c.drawImage(img, ox, oy, GW * sc, GH * sc);
   // glow over the fire front
   c.globalCompositeOperation = "lighter"; const B = land.burning, stepB = Math.max(1, Math.floor(B.length / 500));
@@ -223,6 +242,7 @@ function draw() {
   const wx = Math.cos(land.o.windDir) * land.o.wind, wy = Math.sin(land.o.windDir) * land.o.wind; if (smoke.length > 500) smoke.splice(0, smoke.length - 500);
   smoke = smoke.filter(q => q.t > 0); for (const q of smoke) { if (ui.playing) { q.x += wx * 2.2 + .15; q.y += wy * 2.2 - .35; q.t -= 0.012; q.r *= 1.012; } c.fillStyle = `rgba(150,150,160,${q.t * .07})`; c.beginPath(); c.arc(q.x, q.y, q.r, 0, 6.3); c.fill(); }
   }
+  if (!wgl.on) vignette(c, sc, ox, oy);
   // wind compass
   const cx = ox + 54, cy = oy + 54; c.fillStyle = "rgba(8,14,26,.72)"; c.strokeStyle = "#2b3a5c"; c.beginPath(); c.arc(cx, cy, 38, 0, 6.3); c.fill(); c.stroke();
   c.fillStyle = "#8fa0bf"; c.font = "10px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("N", cx, cy - 26); c.fillText("WIND", cx, cy + 33);

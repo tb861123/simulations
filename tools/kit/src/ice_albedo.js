@@ -136,25 +136,93 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function tcol(t) { const u = Math.max(0, Math.min(1, (t + 40) / 75)); return `rgb(${Math.round(40 + 200 * u)},${Math.round(80 + 100 * (1 - Math.abs(u - 0.5) * 2))},${Math.round(220 - 180 * u)})`; }
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// Slow-changing pictures are painted ONCE onto hidden canvases and copied with drawImage
+// each frame, which keeps the page smooth on a tablet.
+function bake(w, h, paint, dpr = cv.dpr || 1) {
+  const o = document.createElement("canvas"); o.width = Math.max(1, Math.ceil(w * dpr)); o.height = Math.max(1, Math.ceil(h * dpr));
+  const g = o.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); paint(g, w, h); return o;
+}
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+// Continents: a made-up map (smooth random "value noise"), 720 × 360 cells (half a degree each).
+// It is only decoration: the model has no continents, every latitude band is a mix of land and sea.
+const LAND = (() => {
+  const W = 720, H = 360, m = new Float32Array(W * H), N = (x, y) => hash(x * 57 + y * 131);
+  const smooth = (x, y, f) => { const X = x * f, Y = y * f, i = Math.floor(X), j = Math.floor(Y), u = X - i, v = Y - j, s = t => t * t * (3 - 2 * t), wrap = Math.round(720 * f);
+    const a = N(i % wrap, j), b = N((i + 1) % wrap, j), c = N(i % wrap, j + 1), d = N((i + 1) % wrap, j + 1); return a + (b - a) * s(u) + (c - a) * s(v) + (a - b - c + d) * s(u) * s(v); };
+  // land where the noise is high; a soft edge (0 → 1 over a small range) so coasts are not jagged
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = 0.6 * smooth(x, y, 1 / 80) + 0.28 * smooth(x, y, 1 / 30) + 0.12 * smooth(x, y, 1 / 10); m[y * W + x] = Math.max(0, Math.min(1, (v - 0.55) / 0.03)); }
+  return m;
+})();
+const art = { key: "" };
+function bakeArt(w, h, R) {
+  // two layers of stars that drift at different speeds: the nearer layer moves faster (parallax)
+  art.stars = [0, 1].map(L => bake(w, h, g => { for (let i = 0; i < (L ? 60 : 260); i++) { const a = (0.25 + 0.75 * hash(i * 7 + L)) * (L ? 1 : 0.6), s = L ? 1.6 : 1; g.fillStyle = `rgba(225,232,255,${a.toFixed(2)})`; g.fillRect(hash(i * 3 + L * 9) * w, hash(i * 5 + L * 4) * h, s, s); } }));
+  art.bg = bake(w, h, g => {
+    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, "#060914"); gr.addColorStop(1, "#0c1326"); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    // faint coloured nebula clouds far away
+    for (const [x, y, r, col] of [[w * 0.75, h * 0.2, h * 0.5, "70,60,140"], [w * 0.1, h * 0.85, h * 0.45, "30,80,130"]]) { const n = g.createRadialGradient(x, y, 0, x, y, r); n.addColorStop(0, `rgba(${col},0.18)`); n.addColorStop(1, `rgba(${col},0)`); g.fillStyle = n; g.fillRect(0, 0, w, h); }
+    // the Sun's light arriving from the upper left
+    const s = g.createRadialGradient(-40, -40, 0, -40, -40, w * 0.6); s.addColorStop(0, "rgba(255,230,170,0.25)"); s.addColorStop(1, "rgba(255,230,170,0)"); g.fillStyle = s; g.fillRect(0, 0, w, h);
+  });
+  art.vig = bake(w, h, g => { const gr = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.4, w / 2, h / 2, Math.max(w, h) * 0.75); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,0.5)"); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  // the thin blue atmosphere round the edge of the globe, and the globe's shadow on space dust
+  art.rim = bake(2 * R + 40, 2 * R + 40, g => { const c0 = R + 20, gr = g.createRadialGradient(c0, c0, R * 0.96, c0, c0, R + 18); gr.addColorStop(0, "rgba(120,180,255,0.55)"); gr.addColorStop(0.3, "rgba(110,170,255,0.25)"); gr.addColorStop(1, "rgba(110,170,255,0)"); g.fillStyle = gr; g.beginPath(); g.arc(c0, c0, R + 20, 0, 6.3); g.arc(c0, c0, R * 0.96, 0, 6.3, true); g.fill(); });
+  // the globe is coloured pixel by pixel; for each screen pixel we work out ONCE its latitude,
+  // longitude and how brightly the Sun lights it (light from the upper left, front)
+  const S = Math.ceil(2 * R * Math.min(cv.dpr || 1, 1.5)), L = [-0.55, -0.45, 0.7], ln = Math.hypot(...L);
+  art.gS = S; art.globe = document.createElement("canvas"); art.globe.width = art.globe.height = S; art.gimg = art.globe.getContext("2d").createImageData(S, S);
+  const pix = [], band = [], lon = [], lit = [];
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const x = (i + 0.5) / S * 2 - 1, y = (j + 0.5) / S * 2 - 1, r2 = x * x + y * y; if (r2 > 1) continue;
+    const z = Math.sqrt(1 - r2), lat = Math.asin(-y), lo = Math.atan2(x, z); pix.push(j * S + i); band.push(Math.max(0, Math.min(NB - 1, Math.floor((lat * 180 / Math.PI + 90) / 2))));
+    lon.push(lo); const d = (x * L[0] + y * L[1] + z * L[2]) / ln; lit.push(0.22 + 0.85 * Math.max(0, d) + 0.12 * z); }
+  art.pix = Int32Array.from(pix); art.band = Uint8Array.from(band); art.lon = Float32Array.from(lon); art.lit = Float32Array.from(lit);
+  art.latRow = Uint16Array.from(art.lon, (_, k) => { const j = Math.floor(pix[k] / S), y = (j + 0.5) / S * 2 - 1; return Math.max(0, Math.min(359, Math.floor((Math.asin(-y) * 180 / Math.PI + 90) * 2))); });
+  art.ball = bake(28, 28, g => { const gr = g.createRadialGradient(10, 9, 1, 14, 14, 11); gr.addColorStop(0, "#fff6d8"); gr.addColorStop(0.35, "#ffd166"); gr.addColorStop(1, "#b07a18"); g.fillStyle = gr; g.beginPath(); g.arc(14, 14, 10, 0, 6.3); g.fill(); });
+}
+const tRGB = t => { const u = Math.max(0, Math.min(1, (t + 40) / 75)); return [40 + 200 * u, 80 + 100 * (1 - Math.abs(u - 0.5) * 2), 220 - 180 * u]; };
+function paintGlobe() {
+  // colour of each latitude band this frame: ice if colder than −10 °C, otherwise by temperature
+  const sea = [], land = [], d = art.gimg.data, spin = spinA;
+  for (let i = 0; i < NB; i++) { if (T[i] < -10) { sea.push([236, 243, 255]); land.push([246, 250, 255]); continue; }
+    // natural sea blue and land green, both tinted by the band's temperature (blue = cold, red = hot)
+    const c = tRGB(T[i]); sea.push([8 + 0.22 * c[0], 70 + 0.3 * c[1], 130 + 0.35 * c[2]]); land.push([30 + 0.4 * c[0], 105 + 0.3 * c[1], 30 + 0.15 * c[2]]); }
+  for (let k = 0; k < art.pix.length; k++) {
+    let lx = Math.floor(((art.lon[k] + spin) / (2 * Math.PI) * 720) % 720); if (lx < 0) lx += 720;
+    const b = art.band[k], f = LAND[art.latRow[k] * 720 + lx], A = sea[b], B = land[b], s = art.lit[k], p = art.pix[k] * 4;
+    d[p] = (A[0] + (B[0] - A[0]) * f) * s; d[p + 1] = (A[1] + (B[1] - A[1]) * f) * s; d[p + 2] = (A[2] + (B[2] - A[2]) * f) * s; d[p + 3] = 255;
+  }
+  art.globe.getContext("2d").putImageData(art.gimg, 0, 0);
+}
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
-  // the globe: latitude bands coloured by temperature, white where there is ice; tilted 20° towards us; meridians turn
-  const R = Math.min(w * 0.22, h * 0.38), cx = w * 0.27, cy = h * 0.5, tilt = 20 * Math.PI / 180;
-  c.save(); c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.clip();
-  for (let i = 0; i < NB; i++) { const p0 = PHI[i] - Math.PI / 90, p1 = PHI[i] + Math.PI / 90, y0 = cy - R * Math.sin(p1 + tilt * 0), y1 = cy - R * Math.sin(p0); c.fillStyle = T[i] < -10 ? "#eef4ff" : tcol(T[i]); c.fillRect(cx - R, y0, 2 * R, y1 - y0 + 1); }
-  c.strokeStyle = "rgba(0,0,0,0.18)"; for (let k = 0; k < 8; k++) { const a = spinA + k * Math.PI / 4, xk = Math.sin(a); if (Math.cos(a) < 0) continue; c.beginPath(); c.ellipse(cx, cy, Math.abs(xk) * R, R, 0, 0, 6.3); c.stroke(); }
-  const sh = c.createRadialGradient(cx - R * 0.35, cy - R * 0.35, R * 0.2, cx, cy, R); sh.addColorStop(0, "rgba(255,255,255,0.12)"); sh.addColorStop(1, "rgba(0,0,0,0.45)"); c.fillStyle = sh; c.fillRect(cx - R, cy - R, 2 * R, 2 * R);
-  c.restore(); c.strokeStyle = "#3a4560"; c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.stroke();
+  const c = cv.ctx, w = cv.w, h = cv.h;
+  const R = Math.min(w * 0.22, h * 0.38), cx = w * 0.27, cy = h * 0.5;
+  const key = [w, h, cv.dpr].join(); if (art.key !== key) { art.key = key; bakeArt(w, h, R); }
+  c.drawImage(art.bg, 0, 0, w, h);
+  for (const [L, sp] of [[0, 4], [1, 12]]) { const off = (spinA * sp) % w; c.drawImage(art.stars[L], -off, 0, w, h); c.drawImage(art.stars[L], w - off, 0, w, h); }
+  // the globe: latitude bands coloured by temperature, white where there is ice; the continents turn with the spin
+  paintGlobe(); c.drawImage(art.rim, cx - R - 20, cy - R - 20); c.imageSmoothingEnabled = true; c.drawImage(art.globe, cx - R, cy - R, 2 * R, 2 * R);
   TX(c, `Year ${yr.toFixed(0)} · ${stateName(iceEdge(T))}`, cx, cy + R + 26, "#eef2f8", "center", "600 13px");
   // ball in a valley: V(η) = ∫ (Q_eq(η) − Q) dη, valleys are stable climates
   if (curve) {
     const x0 = w * 0.55, x1 = w - 30, y0 = h * 0.18, y1 = h * 0.8, V = [0]; for (let i = 1; i < curve.length; i++) V.push(V[i - 1] + (curve[i][0] - P.sun));
     const vmin = Math.min(...V), vmax = Math.max(...V), X = e => x0 + e / 90 * (x1 - x0), Y = v => y1 - (v - vmin) / ((vmax - vmin) || 1) * (y1 - y0);
-    c.strokeStyle = "#7fe3a0"; c.lineWidth = 3; c.beginPath(); curve.forEach((p, i) => i ? c.lineTo(X(p[1]), Y(V[i])) : c.moveTo(X(p[1]), Y(V[i]))); c.stroke(); c.lineWidth = 1;
-    const e = iceEdge(T), k = Math.round(e); c.fillStyle = "#ffd166"; c.beginPath(); c.arc(X(e), Y(V[Math.min(90, k)]) - 10, 10, 0, 6.3); c.fill();
+    // the landscape is cached and re-drawn only when its shape changes
+    const vk = [curveKey, P.sun.toFixed(2), w, h].join();
+    if (art.vk !== vk) { art.vk = vk; art.valley = bake(w, h, g => {
+      g.beginPath(); curve.forEach((p, i) => i ? g.lineTo(X(p[1]), Y(V[i])) : g.moveTo(X(p[1]), Y(V[i]))); g.lineTo(x1, y1 + 6); g.lineTo(x0, y1 + 6); g.closePath();
+      const gr = g.createLinearGradient(0, y0, 0, y1); gr.addColorStop(0, "rgba(60,150,100,0.55)"); gr.addColorStop(1, "rgba(15,40,35,0.25)"); g.fillStyle = gr; g.fill();
+      g.strokeStyle = "rgba(0,0,0,0.35)"; g.lineWidth = 6; g.beginPath(); curve.forEach((p, i) => i ? g.lineTo(X(p[1]), Y(V[i]) + 3) : g.moveTo(X(p[1]), Y(V[i]) + 3)); g.stroke();
+      g.strokeStyle = "#7fe3a0"; g.lineWidth = 3; g.lineJoin = "round"; g.beginPath(); curve.forEach((p, i) => i ? g.lineTo(X(p[1]), Y(V[i])) : g.moveTo(X(p[1]), Y(V[i]))); g.stroke();
+    }); }
+    c.drawImage(art.valley, 0, 0, w, h);
+    const e = iceEdge(T), k = Math.round(e), by = Y(V[Math.min(90, k)]);
+    c.fillStyle = "rgba(0,0,0,0.35)"; c.beginPath(); c.ellipse(X(e) + 2, by - 1, 9, 3, 0, 0, 6.3); c.fill();
+    c.drawImage(art.ball, X(e) - 14, by - 24);
     TX(c, "snowball", x0, y1 + 20, "#aab6cc", "left", "11px"); TX(c, "ice-free", x1, y1 + 20, "#aab6cc", "right", "11px"); TX(c, "ice edge latitude →", (x0 + x1) / 2, y1 + 20, "#aab6cc", "center", "11px");
     TX(c, "Ball in a valley: valleys are stable climates, hilltops are tipping points", x0, y0 - 18, "#eef2f8", "left", "600 12px");
   }
+  c.drawImage(art.vig, 0, 0, w, h);
   TX(c, `Sun ${P.sun.toFixed(1)}% · CO₂ ${Math.round(P.co2).toLocaleString()} ppm`, 20, 24, "#eef2f8", "left", "600 13px");
 }
 

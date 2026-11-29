@@ -137,17 +137,96 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const START = { air: 595, plants: 550, soil: 1700, surf: 870, mid: 8800, deep: 29500, fossil: 5000 };
-function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
-  const sea = h * 0.48; c.fillStyle = "#0e2a44"; c.fillRect(w * 0.45, sea, w * 0.55, h - sea); c.fillStyle = "#2a2418"; c.fillRect(0, sea, w * 0.45, h - sea);
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// The scenery (sky, hills, soil layers, coal seam, ocean depths) never changes, so it is
+// painted ONCE to a hidden canvas and copied each frame with drawImage: fast on a tablet.
+function bake(w, h, paint) {
+  const dpr = cv.dpr || 1, o = document.createElement("canvas"); o.width = Math.max(1, Math.ceil(w * dpr)); o.height = Math.max(1, Math.ceil(h * dpr));
+  const g = o.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); paint(g, w, h); return o;
+}
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const art = { key: "", t: 0 };
+function tree(g, x, y, s, hue) {
+  g.fillStyle = "rgba(0,0,0,0.25)"; g.beginPath(); g.ellipse(x + s * 0.4, y, s * 0.8, s * 0.22, 0, 0, 6.3); g.fill();
+  g.fillStyle = "#4a3222"; g.fillRect(x - s * 0.08, y - s * 0.9, s * 0.16, s * 0.9);
+  for (const [dx, dy, r, l] of [[0, -1.3, 0.6, 0], [-0.35, -1, 0.45, 0], [0.35, -1, 0.45, 1], [0.1, -1.55, 0.42, 1]]) {
+    const gr = g.createRadialGradient(x + (dx - 0.15) * s, y + (dy - 0.15) * s, 1, x + dx * s, y + dy * s, r * s); gr.addColorStop(0, `hsl(${hue},55%,${l ? 52 : 44}%)`); gr.addColorStop(1, `hsl(${hue},60%,22%)`);
+    g.fillStyle = gr; g.beginPath(); g.arc(x + dx * s, y + dy * s, r * s, 0, 6.3); g.fill(); }
+}
+function bakeScene(w, h) {
+  const sea = h * 0.48, shore = w * 0.45, top = 14;   // "top" = depth of the ground's top face, drawn in perspective
+  art.bg = bake(w, h, g => {
+    // sky: deep blue fading to a pale horizon, a soft sun and two bands of distant hills
+    const sk = g.createLinearGradient(0, 0, 0, sea); sk.addColorStop(0, "#0b1a33"); sk.addColorStop(0.7, "#1d4170"); sk.addColorStop(1, "#4c79a8"); g.fillStyle = sk; g.fillRect(0, 0, w, sea);
+    const sn = g.createRadialGradient(w * 0.88, sea * 0.25, 4, w * 0.88, sea * 0.25, sea * 0.6); sn.addColorStop(0, "rgba(255,240,190,0.9)"); sn.addColorStop(0.06, "rgba(255,226,150,0.6)"); sn.addColorStop(0.3, "rgba(255,210,130,0.12)"); sn.addColorStop(1, "rgba(255,210,130,0)"); g.fillStyle = sn; g.fillRect(0, 0, w, sea);
+    for (const [amp, base, col] of [[46, 22, "#3b5f84"], [30, 8, "#2f5a54"]]) { g.fillStyle = col; g.beginPath(); g.moveTo(0, sea); for (let x = 0; x <= shore + 30; x += 6) g.lineTo(x, sea - top - base - amp * (0.5 + 0.5 * Math.sin(x / 70 + amp) * Math.cos(x / 31))); g.lineTo(shore + 30, sea); g.fill(); }
+    // the land block: a lit top face (seen from slightly above) and a cut-away front face
+    const tf = g.createLinearGradient(0, sea - top, 0, sea); tf.addColorStop(0, "#6aa65a"); tf.addColorStop(1, "#3f7a3a"); g.fillStyle = tf; g.beginPath(); g.moveTo(0, sea - top); g.lineTo(shore - 10, sea - top); g.lineTo(shore + 26, sea + 6); g.lineTo(0, sea); g.fill();
+    const soil = g.createLinearGradient(0, sea, 0, sea + 150); soil.addColorStop(0, "#5a3f26"); soil.addColorStop(1, "#3a2a1c"); g.fillStyle = soil; g.fillRect(0, sea, shore, 150);
+    const rock = g.createLinearGradient(0, sea + 150, 0, h); rock.addColorStop(0, "#3c3530"); rock.addColorStop(1, "#1e1a18"); g.fillStyle = rock; g.fillRect(0, sea + 150, shore, h - sea - 150);
+    // rock strata lines and pebbles: drawn once
+    g.strokeStyle = "rgba(255,255,255,0.06)"; g.lineWidth = 2; for (let k = 0; k < 7; k++) { const y = sea + 30 + k * (h - sea) / 7; g.beginPath(); for (let x = 0; x <= shore; x += 10) g.lineTo(x, y + 5 * Math.sin(x / 50 + k)); g.stroke(); }
+    for (let i = 0; i < 90; i++) { const x = hash(i) * shore, y = sea + 6 + hash(i + 50) * (h - sea - 10), r = 1 + 3 * hash(i + 90); g.fillStyle = `rgba(${hash(i + 7) > 0.5 ? "255,255,255" : "0,0,0"},0.12)`; g.beginPath(); g.ellipse(x, y, r * 1.6, r, 0, 0, 6.3); g.fill(); }
+    // a coal seam: fossil fuels are ancient plants squeezed into rock
+    g.fillStyle = "#111"; g.beginPath(); for (let x = 0; x <= shore; x += 8) g.lineTo(x, h - 78 + 6 * Math.sin(x / 60)); for (let x = shore; x >= 0; x -= 8) g.lineTo(x, h - 42 + 5 * Math.sin(x / 45 + 1)); g.fill();
+    g.fillStyle = "rgba(255,255,255,0.08)"; for (let i = 0; i < 30; i++) g.fillRect(hash(i * 3) * shore, h - 72 + hash(i * 5) * 26, 6, 1);
+    // roots reaching into the soil
+    g.strokeStyle = "rgba(150,110,70,0.35)"; g.lineWidth = 1.2; for (let i = 0; i < 14; i++) { let x = 20 + hash(i * 9) * (shore * 0.6), y = sea; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (hash(i * 13 + k) - 0.5) * 14; y += 9; g.lineTo(x, y); } g.stroke(); }
+    // the ocean: a lit surface face, then water darkening with depth, a sea bed at the bottom
+    const st = g.createLinearGradient(0, sea - top, 0, sea + 6); st.addColorStop(0, "#5d9bd0"); st.addColorStop(1, "#2a6aa8"); g.fillStyle = st; g.beginPath(); g.moveTo(shore - 10, sea - top); g.lineTo(w, sea - top); g.lineTo(w, sea); g.lineTo(shore + 26, sea + 6); g.fill();
+    const oc = g.createLinearGradient(0, sea, 0, h); oc.addColorStop(0, "#1f5d92"); oc.addColorStop(0.35, "#123f6c"); oc.addColorStop(1, "#06172c"); g.fillStyle = oc; g.beginPath(); g.moveTo(shore + 26, sea + 6); g.lineTo(w, sea); g.lineTo(w, h); g.lineTo(shore + 26, h); g.fill();
+    // the continental slope dropping into the deep ocean
+    g.fillStyle = "#2a2a30"; g.beginPath(); g.moveTo(shore - 4, sea); g.lineTo(shore + 26, sea + 6); g.quadraticCurveTo(shore + 36, h - 40, shore + 110, h - 16); g.lineTo(w, h - 12); g.lineTo(w, h); g.lineTo(shore - 4, h); g.fill();
+    g.fillStyle = "#4a3f33"; g.fillRect(shore - 4, sea, 8, h - sea);
+    g.strokeStyle = "rgba(255,255,255,0.08)"; g.setLineDash([4, 6]); for (const y of [sea + 80, sea + 165]) { g.beginPath(); g.moveTo(shore + 40, y); g.lineTo(w, y); g.stroke(); } g.setLineDash([]);
+    // sunlight shafts in the top of the sea
+    for (let i = 0; i < 6; i++) { const x = shore + 70 + i * (w - shore - 70) / 6, gr = g.createLinearGradient(0, sea, 0, sea + 110); gr.addColorStop(0, "rgba(207,232,255,0.07)"); gr.addColorStop(1, "rgba(207,232,255,0)"); g.fillStyle = gr; g.beginPath(); g.moveTo(x, sea); g.lineTo(x + 10, sea); g.lineTo(x - 20, sea + 110); g.lineTo(x - 34, sea + 110); g.fill(); }
+    // the forest (plants store carbon in wood and leaves) and a power station that burns coal
+    for (let i = 0; i < 16; i++) { const x = 12 + hash(i * 4.7) * (shore * 0.55), y = sea - top * hash(i * 2.2) - 1, s = 12 + 10 * hash(i * 1.9); tree(g, x, y, s, 95 + 30 * hash(i)); }
+    const fx = w * 0.36, fy = sea - 6; g.fillStyle = "rgba(0,0,0,0.3)"; g.fillRect(fx - 20, fy - 2, 62, 6);
+    g.fillStyle = "#6a6f78"; g.fillRect(fx - 18, fy - 22, 40, 22); g.fillStyle = "#858b95"; g.fillRect(fx - 18, fy - 22, 40, 4);
+    g.fillStyle = "#545962"; g.fillRect(fx + 12, fy - 52, 8, 32); g.fillStyle = "#a33"; g.fillRect(fx + 12, fy - 52, 8, 3);
+    g.fillStyle = "#ffe08a"; for (let k = 0; k < 4; k++) g.fillRect(fx - 14 + k * 8, fy - 14, 4, 4);
+    // a mine shaft down to the coal
+    g.strokeStyle = "rgba(255,255,255,0.18)"; g.lineWidth = 3; g.beginPath(); g.moveTo(fx - 10, sea); g.lineTo(fx - 10, h - 70); g.stroke();
+  });
+  art.vig = bake(w, h, g => { const gr = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.45, w / 2, h / 2, Math.max(w, h) * 0.75); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,0.4)"); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  // a soft blurred shadow, stretched under each store's box
+  art.shadow = bake(64, 32, g => { const gr = g.createRadialGradient(32, 16, 2, 32, 16, 30); gr.addColorStop(0, "rgba(0,0,0,0.5)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.setTransform(1, 0, 0, 0.5, 0, 8); g.fillRect(0, 0, 64, 64); });
+  art.cloud = bake(120, 40, g => { for (let k = 0; k < 8; k++) { const x = 20 + 80 * hash(k), y = 18 + 10 * hash(k + 3), r = 9 + 9 * hash(k + 6), gr = g.createRadialGradient(x, y - r * 0.4, 1, x, y, r); gr.addColorStop(0, "rgba(255,255,255,0.9)"); gr.addColorStop(1, "rgba(210,225,240,0)"); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); } });
+}
+function draw(dt = 0.016) {
+  const c = cv.ctx, w = cv.w, h = cv.h; if (ui.playing) art.t += dt;  // the scenery stands still while paused
+  const key = [w, h, cv.dpr].join(); if (art.key !== key) { art.key = key; bakeScene(w, h); }
+  c.drawImage(art.bg, 0, 0, w, h);
+  const sea = h * 0.48;
+  // clouds drift slowly across (two layers, the nearer one faster)
+  for (const [y, sp, sc, a] of [[h * 0.07, 6, 0.8, 0.35], [h * 0.2, 14, 1.1, 0.55]]) { c.globalAlpha = a; const span = w + 300; for (let k = 0; k < 3; k++) c.drawImage(art.cloud, ((k * span / 3 + art.t * sp) % span) - 150, y, 120 * sc, 40 * sc); } c.globalAlpha = 1;
+  // a smoke plume from the power station when fossil fuels are being burned
+  const fos = (S.fl && S.fl.fos) || 0; if (fos > 0.05) { const fx = w * 0.36 + 16, fy = sea - 58; for (let k = 0; k < 6; k++) { const u = (art.t * 0.4 + k / 6) % 1; c.fillStyle = `rgba(120,120,130,${(0.35 * (1 - u) * Math.min(1, fos / 5)).toFixed(3)})`; c.beginPath(); c.arc(fx + u * 40, fy - u * 60, 5 + u * 14, 0, 6.3); c.fill(); } }
+  // gentle waves on the sea surface
+  c.strokeStyle = "rgba(220,240,255,0.25)"; c.lineWidth = 1; c.beginPath(); for (let x = w * 0.45 + 30; x <= w; x += 6) c.lineTo(x, sea - 7 + 1.6 * Math.sin(x / 14 + art.t * 2)); c.stroke();
   const pos = { air: [w * 0.5, h * 0.13, "#9fb3c8", "air"], plants: [w * 0.16, sea - 70, "#3f9a54", "plants"], soil: [w * 0.16, sea + 80, "#7a5a3a", "soils"], fossil: [w * 0.33, h - 60, "#444", "fossil fuels"], surf: [w * 0.72, sea + 40, "#3a7dd0", "surface ocean"], mid: [w * 0.72, sea + 120, "#2a5a9a", "middle ocean"], deep: [w * 0.72, h - 45, "#1a3a6a", "deep ocean"] };
-  const box = k => { const v = S[k], s = Math.sqrt(v) * Math.min(w, h) / 900, [x, y, col, lab] = pos[k]; c.fillStyle = col; c.globalAlpha = 0.8; c.fillRect(x - s * 0.9, y - s * 0.4, s * 1.8, s * 0.8); c.globalAlpha = 1; TX(c, `${lab}: ${Math.round(v).toLocaleString()} GtC`, x, y - s * 0.4 - 6, "#eef2f8", "center", "600 11.5px"); const d = v - START[k]; TX(c, (d >= 0 ? "+" : "") + Math.round(d) + " since 1750", x, y + 4, d > 0 ? "#ffd166" : "#ff8a70", "center", "11px"); return [x, y]; };
+  // each store: a rounded "tank" whose area shows how much carbon it holds, with a soft shadow beneath
+  const box = k => { const v = S[k], s = Math.sqrt(v) * Math.min(w, h) / 900, [x, y, col, lab] = pos[k];
+    c.drawImage(art.shadow, x - s * 1.05, y + s * 0.2, s * 2.1, s * 0.6);
+    const gr = c.createLinearGradient(0, y - s * 0.4, 0, y + s * 0.4); gr.addColorStop(0, col); gr.addColorStop(1, "rgba(10,14,24,0.85)");
+    c.globalAlpha = 0.85; c.fillStyle = gr; c.beginPath(); c.roundRect(x - s * 0.9, y - s * 0.4, s * 1.8, s * 0.8, Math.min(8, s * 0.2)); c.fill(); c.globalAlpha = 1;
+    c.strokeStyle = "rgba(255,255,255,0.35)"; c.lineWidth = 1; c.stroke();
+    TX(c, `${lab}: ${Math.round(v).toLocaleString()} GtC`, x, y - s * 0.4 - 6, "#eef2f8", "center", "600 11.5px"); const d = v - START[k]; TX(c, (d >= 0 ? "+" : "") + Math.round(d) + " since 1750", x, y + 4, d > 0 ? "#ffd166" : "#ff8a70", "center", "11px"); return [x, y]; };
   const P2 = {}; for (const k of Object.keys(pos)) P2[k] = box(k);
-  const f = S.fl || {}, arr = (a, b, v, col, lab, off = 0) => { if (!(v > 0.01)) return; const [x1, y1] = P2[a], [x2, y2] = P2[b], L = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / L * off, ny = (x2 - x1) / L * off; c.strokeStyle = col; c.lineWidth = Math.min(12, 1 + v / 8); c.globalAlpha = 0.6; c.beginPath(); c.moveTo(x1 + nx, y1 + 14 + ny); c.lineTo(x2 + nx, y2 + 14 + ny); c.stroke(); c.globalAlpha = 1; TX(c, `${lab} ${v.toFixed(1)}`, (x1 + x2) / 2 + nx * 2.2 + 6, (y1 + y2) / 2 + ny * 2.2 + 10, col, "left", "10.5px"); };
+  // flows: thickness shows the size; the moving dashes show the direction carbon travels
+  const f = S.fl || {}, arr = (a, b, v, col, lab, off = 0) => { if (!(v > 0.01)) return; const [x1, y1] = P2[a], [x2, y2] = P2[b], L = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / L * off, ny = (x2 - x1) / L * off, lw = Math.min(12, 1 + v / 8);
+    c.strokeStyle = col; c.lineWidth = lw; c.globalAlpha = 0.35; c.beginPath(); c.moveTo(x1 + nx, y1 + 14 + ny); c.lineTo(x2 + nx, y2 + 14 + ny); c.stroke();
+    c.globalAlpha = 0.95; c.lineWidth = Math.max(1.5, lw * 0.45); c.setLineDash([2, 12]); c.lineDashOffset = -art.t * 30; c.lineCap = "round"; c.stroke(); c.setLineDash([]); c.lineCap = "butt";
+    // an arrowhead at the receiving end
+    const ux = (x2 - x1) / L, uy = (y2 - y1) / L, hx = x2 + nx - ux * 26, hy = y2 + 14 + ny - uy * 26, s = 5 + lw * 0.5; c.fillStyle = col; c.beginPath(); c.moveTo(hx + ux * s * 1.6, hy + uy * s * 1.6); c.lineTo(hx - uy * s, hy + ux * s); c.lineTo(hx + uy * s, hy - ux * s); c.fill(); c.globalAlpha = 1;
+    TX(c, `${lab} ${v.toFixed(1)}`, (x1 + x2) / 2 + nx * 2.2 + 6, (y1 + y2) / 2 + ny * 2.2 + 10, col, "left", "10.5px"); };
   arr("air", "plants", f.gpp, "#7fe3a0", "photosynthesis", -10); arr("plants", "air", f.presp, "#c9a27a", "respiration", -10); arr("soil", "air", f.sresp, "#c9a27a", "decomposition");
   arr("fossil", "air", f.fos, "#ff5d6c", "burning fossil fuels"); arr("air", "surf", Math.max(0, f.airsea), "#6fb1ff", "into the sea"); arr("surf", "mid", Math.max(0, f.sm), "#6fb1ff", "mixing"); arr("mid", "deep", Math.max(0, f.md), "#6fb1ff", "mixing");
   if (f.lu > 0.01) arr("plants", "air", f.lu, "#ff8a3d", "deforestation", 22);
-  TX(c, `${Math.floor(S.yr)} · ${FUTNAME[P.fut]}`, 14, 22, "#eef2f8", "left", "600 14px"); TX(c, "box area ∝ √(carbon stored); flows in GtC per year", 14, 40, "#7d8aa5", "left", "11px");
+  c.drawImage(art.vig, 0, 0, w, h);
+  TX(c, `${Math.floor(S.yr)} · ${FUTNAME[P.fut]}`, 14, 22, "#eef2f8", "left", "600 14px"); TX(c, "box area ∝ √(carbon stored); flows in GtC per year", 14, 40, "#c8d4e6", "left", "11px");
 }
 
 // ---------------- Charts ----------------
@@ -169,6 +248,6 @@ ui.run(dt => {
   if (!(dt > 0) || S.yr >= 2300) return;
   const years = dt * 3 * speed, n = Math.ceil(years / 0.1); for (let k = 0; k < n; k++) { cStep(S, P, years / n); }
   record(); if (hist.length > 6000) hist = hist.filter((_, i) => i % 2 === 0);
-}, () => { draw(); if (frame++ % 6 === 0) charts(); });
+}, dt => { draw(dt > 0 ? Math.min(dt, 0.1) : 0); if (frame++ % 6 === 0) charts(); });
 set({ fut: "mid" });
 ui.tip("Carbon moves between the stores. Choose a future after 2024 and watch CO₂, the sinks and ocean pH.", 7000);

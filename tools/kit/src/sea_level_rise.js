@@ -122,28 +122,79 @@ function flooding() { const L = levels(), wallTop = PLACES[P.place].tide / 2 + P
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// The land map is painted ONCE per coast (with hill shading), and the water layer only
+// when the water level changes, onto small hidden canvases that are then stretched onto
+// the screen with drawImage. Much cheaper than thousands of rectangles every frame.
+function bake(w, h, paint) {
+  const dpr = cv.dpr || 1, o = document.createElement("canvas"); o.width = Math.max(1, Math.ceil(w * dpr)); o.height = Math.max(1, Math.ceil(h * dpr));
+  const g = o.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); paint(g, w, h); return o;
+}
+const art = { key: "", wkey: "" };
+function grid(G, H) { const o = document.createElement("canvas"); o.width = G; o.height = H; return o; }
+// land colours by height (a "hypsometric" map: low green, higher olive and tan), then lit
+// from the north-west: slopes facing the light are brighter, slopes facing away darker
+function bakeLand() {
+  const { G, H, z } = coast, o = grid(G, H), g = o.getContext("2d"), im = g.createImageData(G, H), d = im.data;
+  const Z = (i, j) => z[Math.max(0, Math.min(H - 1, j)) * G + Math.max(0, Math.min(G - 1, i))];
+  for (let j = 0; j < H; j++) for (let i = 0; i < G; i++) { const zz = z[j * G + i], p = (j * G + i) * 4, u = Math.max(0, Math.min(1, zz / 7));
+    const dx = Z(i + 1, j) - Z(i - 1, j), dy = Z(i, j + 1) - Z(i, j - 1), shade = Math.max(0.55, Math.min(1.35, 1 - 0.18 * (dx + dy)));
+    const col = zz <= 0 ? [120, 140, 110] : [70 + 85 * u, 125 + 15 * u, 60 + 40 * u];
+    d[p] = col[0] * shade; d[p + 1] = col[1] * shade; d[p + 2] = col[2] * shade; d[p + 3] = 255; }
+  g.putImageData(im, 0, 0); return o;
+}
+// little houses: drawn once, then stamped at each home
+function house(col, roof) { return bake(12, 12, g => { g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(3, 9, 8, 2); g.fillStyle = col; g.fillRect(2, 5, 7, 5); g.fillStyle = roof; g.beginPath(); g.moveTo(1, 6); g.lineTo(5.5, 1.5); g.lineTo(10, 6); g.fill(); }); }
+function paintWater(F) {
+  const { G, H, z } = coast; if (!art.water) { art.water = grid(G, H); art.wimg = art.water.getContext("2d").createImageData(G, H); }
+  const d = art.wimg.data;
+  for (let j = 0; j < H; j++) for (let i = 0; i < G; i++) { const zz = z[j * G + i], p = (j * G + i) * 4; let c = null;
+    if (zz <= F.L.msl) c = [28, 74, 122, 235]; else if (F.flooded(zz, i, F.L.high)) c = [58, 120, 192, 215]; else if (F.L.storm != null && F.flooded(zz, i, F.L.storm)) c = [127, 184, 255, 190];
+    if (c) { d[p] = c[0]; d[p + 1] = c[1]; d[p + 2] = c[2]; d[p + 3] = c[3]; } else d[p + 3] = 0; }
+  art.water.getContext("2d").putImageData(art.wimg, 0, 0);
+}
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h;
+  if (art.bgKey !== w + "," + h) { art.bgKey = w + "," + h;
+    art.bg = bake(w, h, g => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, "#0d1428"); gr.addColorStop(1, "#080c18"); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+    art.vig = bake(w, h, g => { const gr = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.45, w / 2, h / 2, Math.max(w, h) * 0.75); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,0.4)"); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+    art.home = house("#f4f1e8", "#b5523b"); art.homeF = house("#ff6b81", "#7a1f2e"); }
+  c.drawImage(art.bg, 0, 0, w, h);
   if (P.ice) {
     const k = Math.min(1, iceT / 6); TX(c, "Ice demo: the same ice cube, floating (left) and on land (right)", 20, 28, "#eef2f8", "left", "600 14px");
-    for (const [i, land] of [[0, false], [1, true]]) { const x = 80 + i * w * 0.45, y = 80, gw = 180, gh = 260, lv0 = 150, lv = land ? lv0 - 10 * k : lv0; c.strokeStyle = "rgba(255,255,255,.7)"; c.lineWidth = 2; c.strokeRect(x, y, gw, gh); c.lineWidth = 1; c.fillStyle = "rgba(90,160,255,.35)"; c.fillRect(x + 2, y + lv, gw - 4, gh - lv - 2);
-      if (land) { c.fillStyle = "#6a6a6a"; c.fillRect(x + 100, y + 90, 70, gh - 92); } const s = 40 * (1 - k); if (s > 1) { c.fillStyle = "rgba(220,240,255,.9)"; if (land) c.fillRect(x + 115, y + 90 - s, s, s); else c.fillRect(x + 50, y + lv - s * 0.1, s, s * 0.9 > 0 ? s * 0.9 : 0); }
+    for (const [i, land] of [[0, false], [1, true]]) { const x = 80 + i * w * 0.45, y = 80, gw = 180, gh = 260, lv0 = 150, lv = land ? lv0 - 10 * k : lv0;
+      // a glass tank: water darkens with depth; the ice cube is shaded on its sides
+      const wg = c.createLinearGradient(0, y + lv, 0, y + gh); wg.addColorStop(0, "rgba(110,180,255,.5)"); wg.addColorStop(1, "rgba(30,80,160,.6)"); c.fillStyle = wg; c.fillRect(x + 2, y + lv, gw - 4, gh - lv - 2);
+      c.fillStyle = "rgba(255,255,255,0.06)"; c.fillRect(x + 4, y + 4, 10, gh - 8); c.strokeStyle = "rgba(255,255,255,.7)"; c.lineWidth = 2; c.strokeRect(x, y, gw, gh); c.lineWidth = 1;
+      if (land) { const rg = c.createLinearGradient(x + 100, 0, x + 170, 0); rg.addColorStop(0, "#8a8a8a"); rg.addColorStop(1, "#4a4a4a"); c.fillStyle = rg; c.fillRect(x + 100, y + 90, 70, gh - 92); }
+      const s = 40 * (1 - k); if (s > 1) { const ix = land ? x + 115 : x + 50, iy = land ? y + 90 - s : y + lv - s * 0.1, ih = land ? s : Math.max(0, s * 0.9);
+        const ig = c.createLinearGradient(ix, iy, ix + s, iy + ih); ig.addColorStop(0, "rgba(250,253,255,.95)"); ig.addColorStop(1, "rgba(170,210,240,.9)"); c.fillStyle = ig; c.fillRect(ix, iy, s, ih); c.strokeStyle = "rgba(255,255,255,.8)"; c.strokeRect(ix + 0.5, iy + 0.5, s - 1, ih - 1); }
       c.strokeStyle = "#ffd166"; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(x - 10, y + lv0); c.lineTo(x + gw + 10, y + lv0); c.stroke(); c.setLineDash([]); TX(c, land ? `land ice: the level rises ${(14 * k).toFixed(0)} mm` : "floating ice: the level does not change", x, y + gh + 24, land ? "#ff8a70" : "#7ee787", "left", "600 12.5px"); }
-    return;
+    c.drawImage(art.vig, 0, 0, w, h); return;
   }
   const F = flooding(), { G, H, z } = coast, mw = w * 0.62, mh = h * 0.62, cw = mw / G, ch = mh / H;
-  for (let j = 0; j < H; j++) for (let i = 0; i < G; i++) { const zz = z[j * G + i]; let col; if (zz <= F.L.msl) col = "#1c4a7a"; else if (F.flooded(zz, i, F.L.high)) col = "#3a78c0"; else if (F.L.storm != null && F.flooded(zz, i, F.L.storm)) col = "#7fb8ff"; else col = `hsl(${100 - Math.min(60, zz * 8)},${35}%,${22 + Math.min(30, zz * 4)}%)`; c.fillStyle = col; c.fillRect(10 + i * cw, 40 + j * ch, cw + 0.5, ch + 0.5); }
+  if (art.coast !== coast) { art.coast = coast; art.land = bakeLand(); art.water = null; art.wkey = ""; }
+  const wk = [F.L.msl, F.L.high, F.L.storm, P.wall].join(); if (art.wkey !== wk) { art.wkey = wk; paintWater(F); }
+  // the map sits on a soft shadow, like a sheet of paper lifted off the desk
+  c.fillStyle = "rgba(0,0,0,0.45)"; c.fillRect(14, 46, mw, mh);
+  c.imageSmoothingEnabled = true; c.drawImage(art.land, 10, 40, mw, mh); c.drawImage(art.water, 10, 40, mw, mh);
+  c.strokeStyle = "rgba(255,255,255,0.25)"; c.strokeRect(10.5, 40.5, mw - 1, mh - 1);
   if (P.wall > 0) { c.strokeStyle = F.L.storm != null && F.L.storm > PLACES[P.place].tide / 2 + P.wall ? "#ff6b81" : "#cfd8ea"; c.lineWidth = 4; c.beginPath(); c.moveTo(10 + 0.18 * mw, 40); c.lineTo(10 + 0.18 * mw, 40 + mh); c.stroke(); c.lineWidth = 1; }
-  for (const [i, j] of coast.homes) { const zz = z[j * G + i], fl = F.flooded(zz, i, F.L.high) || (F.L.storm != null && F.flooded(zz, i, F.L.storm)); c.fillStyle = fl ? "#ff6b81" : "#f4f1e8"; c.fillRect(10 + i * cw - 2, 40 + j * ch - 2, 4, 4); }
+  for (const [i, j] of coast.homes) { const zz = z[j * G + i], fl = F.flooded(zz, i, F.L.high) || (F.L.storm != null && F.flooded(zz, i, F.L.storm)); c.drawImage(fl ? art.homeF : art.home, 10 + i * cw - 6, 40 + j * ch - 8); }
   TX(c, `${Math.round(P.year)} · ${PLACES[P.place].name} · sea ${(F.L.msl * 100).toFixed(0)} cm above today${P.storm ? ` · 1-in-${P.storm}-year storm` : ""}`, 12, 26, "#eef2f8", "left", "600 13px");
   // key
   let ky = 60; const kx = w * 0.66; for (const [col, t] of [["#1c4a7a", "sea"], ["#3a78c0", "flooded at high tide"], ["#7fb8ff", "flooded in the storm"], ["#ff6b81", "flooded home"], ["#f4f1e8", "home"]]) { c.fillStyle = col; c.fillRect(kx, ky - 9, 12, 12); TX(c, t, kx + 18, ky + 1, "#cfd8ea", "left", "11.5px"); ky += 18; }
-  // cross-section along the middle row
+  // cross-section along the middle row: a slice through the ground, with rock layers and the water level
   const sy = 40 + mh + 30, sh = h - sy - 20, j0 = Math.round(H * 0.35), X = i => 10 + i * cw, Y = zz => sy + sh * 0.5 - zz * sh / 12;
-  c.fillStyle = "#4a3a20"; c.beginPath(); c.moveTo(X(0), sy + sh); for (let i = 0; i < G; i++) c.lineTo(X(i), Y(z[j0 * G + i])); c.lineTo(X(G), sy + sh); c.fill();
-  const lev = F.L.storm != null ? F.L.storm : F.L.high; c.fillStyle = "rgba(90,160,255,.45)"; c.beginPath(); c.moveTo(X(0), Y(lev)); for (let i = 0; i < G; i++) { const zz = z[j0 * G + i]; c.lineTo(X(i), Y(Math.max(zz, F.flooded(zz, i, lev) ? lev : zz))); } c.lineTo(X(G), sy + sh); c.lineTo(X(0), sy + sh); c.fill();
-  if (P.wall > 0) { c.fillStyle = "#cfd8ea"; c.fillRect(X(0.18 * G) - 3, Y(PLACES[P.place].tide / 2 + P.wall), 6, Y(z[j0 * G + Math.round(0.18 * G)]) - Y(PLACES[P.place].tide / 2 + P.wall)); }
+  const sk = c.createLinearGradient(0, sy, 0, sy + sh); sk.addColorStop(0, "rgba(90,130,190,0.18)"); sk.addColorStop(1, "rgba(90,130,190,0)"); c.fillStyle = sk; c.fillRect(X(0), sy, mw, sh);
+  const lev = F.L.storm != null ? F.L.storm : F.L.high, wg = c.createLinearGradient(0, Y(lev), 0, sy + sh); wg.addColorStop(0, "rgba(110,175,255,.6)"); wg.addColorStop(1, "rgba(30,70,140,.55)"); c.fillStyle = wg;  // water first; the ground drawn next hides it below the surface
+  c.beginPath(); c.moveTo(X(0), Y(lev)); for (let i = 0; i < G; i++) { const zz = z[j0 * G + i]; c.lineTo(X(i), Y(Math.max(zz, F.flooded(zz, i, lev) ? lev : zz))); } c.lineTo(X(G), sy + sh); c.lineTo(X(0), sy + sh); c.fill();
+  const gnd = c.createLinearGradient(0, sy, 0, sy + sh); gnd.addColorStop(0, "#7a6038"); gnd.addColorStop(0.5, "#5a4426"); gnd.addColorStop(1, "#2e2414"); c.fillStyle = gnd;
+  c.beginPath(); c.moveTo(X(0), sy + sh); for (let i = 0; i < G; i++) c.lineTo(X(i), Y(z[j0 * G + i])); c.lineTo(X(G), sy + sh); c.fill();
+  c.strokeStyle = "#7fae5a"; c.lineWidth = 2; c.beginPath(); for (let i = 0; i < G; i++) c.lineTo(X(i), Y(z[j0 * G + i])); c.stroke(); c.lineWidth = 1;
+  if (P.wall > 0) { const wx = X(0.18 * G) - 3, wt = Y(PLACES[P.place].tide / 2 + P.wall), wb = Y(z[j0 * G + Math.round(0.18 * G)]); c.fillStyle = "#cfd8ea"; c.fillRect(wx, wt, 6, wb - wt); c.fillStyle = "#8f98aa"; c.fillRect(wx + 4, wt, 2, wb - wt); }
   TX(c, "cross-section (vertical scale exaggerated)", 12, sy - 6, "#8fa0bf", "left", "11px");
+  c.drawImage(art.vig, 0, 0, w, h);
 }
 
 // ---------------- Charts and readings ----------------
