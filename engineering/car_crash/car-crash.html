@@ -1058,41 +1058,162 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function at(tt) { const o = R.out, i = Math.min(o.length - 1, Math.max(0, Math.round(tt / (25 * DT)))); return o[i]; }
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   Anything that does not change shape is painted ONCE onto a small hidden canvas (a "sprite") and then
+   copied onto the screen with drawImage every frame. That is much cheaper than redrawing gradients and
+   soft shadows sixty times a second, so the page stays smooth on a tablet. */
+const ART = new Map();
+function sprite(key, w, h, paint) {
+  let s = ART.get(key); if (s) return s;
+  const d = Math.min(window.devicePixelRatio || 1, 2); s = document.createElement("canvas");
+  s.width = Math.max(1, Math.ceil(w * d)); s.height = Math.max(1, Math.ceil(h * d));
+  const g = s.getContext("2d"); g.scale(d, d); paint(g, w, h);
+  ART.set(key, s); if (ART.size > 200) ART.delete(ART.keys().next().value);   // forget old sizes after a window resize
+  return s;
+}
+// lighten (f > 0) or darken (f < 0) a #rrggbb colour
+function tint(hex, f) { const n = parseInt(hex.slice(1), 16), m = v => Math.round(f > 0 ? v + (255 - v) * f : v * (1 + f)); return `rgb(${m(n >> 16)},${m(n >> 8 & 255)},${m(n & 255)})`; }
+// a soft oval shadow, made with a radial gradient (no slow shadowBlur)
+const shadowArt = () => sprite("shadow", 128, 32, (g, w, h) => { g.translate(w / 2, h / 2); g.scale(1, h / w); const r = g.createRadialGradient(0, 0, 0, 0, 0, w / 2); r.addColorStop(0, "rgba(0,0,0,.55)"); r.addColorStop(.6, "rgba(0,0,0,.25)"); r.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = r; g.fillRect(-w / 2, -w / 2, w, w); });
+// a tyre with a shiny hub, radius r pixels
+function wheelArt(r) {
+  r = Math.max(4, Math.round(r));
+  return sprite("wheel" + r, 2 * r + 2, 2 * r + 2, (g) => {
+    g.translate(r + 1, r + 1);
+    const ty = g.createRadialGradient(-r * .3, -r * .3, r * .2, 0, 0, r); ty.addColorStop(0, "#3a3d44"); ty.addColorStop(.8, "#16181c"); ty.addColorStop(1, "#0a0b0d");
+    g.fillStyle = ty; g.beginPath(); g.arc(0, 0, r, 0, 6.283); g.fill();
+    const hub = g.createRadialGradient(-r * .18, -r * .2, 0, 0, 0, r * .58); hub.addColorStop(0, "#f4f6fa"); hub.addColorStop(.55, "#9aa3b3"); hub.addColorStop(1, "#4b5260");
+    g.fillStyle = hub; g.beginPath(); g.arc(0, 0, r * .56, 0, 6.283); g.fill();
+    g.strokeStyle = "rgba(40,44,52,.7)"; g.lineWidth = Math.max(1, r * .07); for (let k = 0; k < 5; k++) { const a = k * 1.2566; g.beginPath(); g.moveTo(Math.cos(a) * r * .15, Math.sin(a) * r * .15); g.lineTo(Math.cos(a) * r * .5, Math.sin(a) * r * .5); g.stroke(); }
+    g.fillStyle = "#2a2e36"; g.beginPath(); g.arc(0, 0, r * .14, 0, 6.283); g.fill();
+  });
+}
+// a crash-test dummy's head: a shaded yellow ball with the black-and-yellow target marker real dummies carry for the high-speed cameras
+function dummyHeadArt(r) {
+  r = Math.max(3, Math.round(r));
+  return sprite("head" + r, 2 * r + 2, 2 * r + 2, (g) => {
+    g.translate(r + 1, r + 1);
+    const b = g.createRadialGradient(-r * .35, -r * .4, r * .1, 0, 0, r); b.addColorStop(0, "#fff4c2"); b.addColorStop(.5, "#ffd166"); b.addColorStop(1, "#b8860b");
+    g.fillStyle = b; g.beginPath(); g.arc(0, 0, r, 0, 6.283); g.fill();
+    g.fillStyle = "#1b1b1b"; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r * .5, 0, 1.571); g.closePath(); g.fill(); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r * .5, 3.1416, 4.712); g.closePath(); g.fill();
+  });
+}
+// The crash-test hall behind the car: painted once per screen size
+function hallArt(w, h, gy) {
+  return sprite(`hall${w}x${h}`, w, h, (g) => {
+    const wall = g.createLinearGradient(0, 0, 0, gy); wall.addColorStop(0, "#0a0e1a"); wall.addColorStop(1, "#1d2436"); g.fillStyle = wall; g.fillRect(0, 0, w, gy);
+    // the back wall is a measuring grid, as in real crash labs, so the high-speed film shows how far things move
+    g.strokeStyle = "rgba(160,180,220,.07)"; g.lineWidth = 1; const step = Math.max(24, Math.round(h / 14));
+    for (let x = 0; x < w; x += step) { g.beginPath(); g.moveTo(x + .5, gy * .18); g.lineTo(x + .5, gy); g.stroke(); }
+    for (let y = gy; y > gy * .18; y -= step) { g.beginPath(); g.moveTo(0, y + .5); g.lineTo(w, y + .5); g.stroke(); }
+    // ceiling lamps: soft pools of light
+    for (const fx of [.2, .5, .8]) { const L = g.createRadialGradient(w * fx, 0, 0, w * fx, 0, h * .55); L.addColorStop(0, "rgba(255,240,210,.22)"); L.addColorStop(1, "rgba(255,240,210,0)"); g.fillStyle = L; g.fillRect(0, 0, w, gy); g.fillStyle = "rgba(255,246,225,.9)"; g.fillRect(w * fx - 30, 0, 60, 4); }
+    // the floor seen slightly from above: a lit top surface fading into the distance, then a darker front edge
+    const fl = g.createLinearGradient(0, gy, 0, h); fl.addColorStop(0, "#3c4458"); fl.addColorStop(.45, "#2a3142"); fl.addColorStop(1, "#121722"); g.fillStyle = fl; g.fillRect(0, gy, w, h - gy);
+    g.strokeStyle = "rgba(255,209,102,.55)"; g.lineWidth = 3; g.setLineDash([26, 18]); g.beginPath(); g.moveTo(0, gy + 30); g.lineTo(w, gy + 30); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = "rgba(255,255,255,.05)"; g.lineWidth = 1; for (let k = -12; k <= 12; k++) { g.beginPath(); g.moveTo(w / 2 + k * 60, gy); g.lineTo(w / 2 + k * 160, h); g.stroke(); }   // floor joints in perspective
+    // a vignette darkens the corners and pulls the eye to the middle
+    const v = g.createRadialGradient(w / 2, h * .55, h * .3, w / 2, h * .55, w * .75); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.55)"); g.fillStyle = v; g.fillRect(0, 0, w, h);
+  });
+}
+// The concrete barrier: a front face (hit by the car), a lit top face and a side face for depth, with hazard chevrons
+function barrierArt(sc) {
+  const bw = .5 * sc, bh = 3.2 * sc, d = .35 * sc;
+  return sprite("barrier" + Math.round(sc), bw + d + 2, bh + d + 2, (g) => {
+    g.translate(1, d + 1);
+    g.fillStyle = "#8f9bb3"; g.beginPath(); g.moveTo(0, 0); g.lineTo(d, -d); g.lineTo(bw + d, -d); g.lineTo(bw, 0); g.fill();             // top
+    g.fillStyle = "#4c5670"; g.beginPath(); g.moveTo(bw, 0); g.lineTo(bw + d, -d); g.lineTo(bw + d, bh - d); g.lineTo(bw, bh); g.fill();     // side, in shade
+    const f = g.createLinearGradient(0, 0, bw, 0); f.addColorStop(0, "#a3aec4"); f.addColorStop(1, "#6f7a93"); g.fillStyle = f; g.fillRect(0, 0, bw, bh);   // front
+    g.strokeStyle = "rgba(40,48,66,.55)"; g.lineWidth = 1; for (let y = .3 * sc; y < bh; y += .3 * sc) { g.beginPath(); g.moveTo(0, y); g.lineTo(bw, y); g.stroke(); }
+    g.save(); g.beginPath(); g.rect(0, bh - .9 * sc, bw, .55 * sc); g.clip(); g.fillStyle = "#ffd166"; g.fillRect(0, bh - .9 * sc, bw, .55 * sc);
+    g.fillStyle = "#1b1b1b"; for (let x = -bw; x < bw * 2; x += .25 * sc) { g.beginPath(); g.moveTo(x, bh - .9 * sc); g.lineTo(x + .12 * sc, bh - .9 * sc); g.lineTo(x + .12 * sc + .55 * sc, bh - .35 * sc); g.lineTo(x + .55 * sc, bh - .35 * sc); g.fill(); } g.restore();
+  });
+}
+const BODY = new Map();   // cached gradients for each car colour and size
 function drawCar(c, x, y, sc, crushM, col, flip, len, occ) {
   // a side view: bonnet (the crumple zone, squashed by crushM), cabin and wheels; flip draws it facing left
   c.save(); c.translate(x, y); if (flip) c.scale(-1, 1);
-  const bon = Math.max(0.05, len - crushM) * sc, cab = 2.2 * sc, rear = 1.0 * sc;
-  c.fillStyle = col; c.beginPath(); c.moveTo(-cab - rear, 0); c.lineTo(-cab - rear, -0.75 * sc); c.lineTo(-cab, -0.8 * sc); c.lineTo(-cab * 0.75, -1.45 * sc); c.lineTo(-0.25 * sc, -1.45 * sc); c.lineTo(0, -0.85 * sc); c.lineTo(bon, -0.7 * sc); c.lineTo(bon, 0); c.fill();
+  const bon = Math.max(0.05, len - crushM) * sc, cab = 2.2 * sc, rear = 1.0 * sc, xr = -cab - rear, u = sc;
+  c.drawImage(shadowArt(), xr - .2 * u, .18 * u, bon - xr + .4 * u, .32 * u);                                   // soft shadow on the floor
+  // wheel arches (dark) behind the wheels
+  const wx = [-cab - rear * 0.5, -0.1 * sc], wr = 0.33 * sc;
+  // the body, shaded from a bright roof down to a darker sill so it looks rounded
+  const key = col + Math.round(sc); let gr = BODY.get(key);
+  if (!gr) { gr = c.createLinearGradient(0, -1.5 * u, 0, 0); gr.addColorStop(0, tint(col, .35)); gr.addColorStop(.45, col); gr.addColorStop(1, tint(col, -.45)); BODY.set(key, gr); }
+  c.fillStyle = gr; c.beginPath();
+  c.moveTo(xr, -.12 * u); c.lineTo(xr, -.68 * u); c.quadraticCurveTo(xr, -.82 * u, xr + .14 * u, -.82 * u); c.lineTo(-cab, -.86 * u);
+  c.lineTo(-cab * .8, -1.38 * u); c.quadraticCurveTo(-cab * .76, -1.47 * u, -cab * .66, -1.47 * u); c.lineTo(-.42 * u, -1.47 * u); c.quadraticCurveTo(-.3 * u, -1.46 * u, -.24 * u, -1.36 * u);
+  c.lineTo(0, -.88 * u); c.lineTo(Math.max(.02 * u, bon - .1 * u), -.74 * u); c.quadraticCurveTo(bon, -.72 * u, bon, -.6 * u); c.lineTo(bon, -.1 * u); c.quadraticCurveTo(bon, 0, bon - Math.min(.1 * u, bon * .5), 0);
+  c.lineTo(xr + .1 * u, 0); c.quadraticCurveTo(xr, 0, xr, -.12 * u); c.fill();
+  c.fillStyle = "rgba(10,12,18,.85)"; for (const q of wx) { c.beginPath(); c.arc(q, 0, wr * 1.12, Math.PI, 0); c.fill(); }
+  c.fillStyle = "rgba(255,255,255,.18)"; c.fillRect(xr + .1 * u, -.8 * u, Math.max(0, bon - xr - .2 * u), .035 * u);   // highlight along the shoulder line
   if (crushM > 0.02) { c.strokeStyle = "rgba(0,0,0,0.5)"; c.lineWidth = 2; c.beginPath(); for (let k = 0; k < 6; k++) { const xx = bon * k / 6; c.moveTo(xx, -0.65 * sc); c.lineTo(xx + bon / 12, -0.05 * sc); } c.stroke(); }
-  c.fillStyle = "#222"; for (const wx of [-cab - rear * 0.5, -0.1 * sc]) { c.beginPath(); c.arc(wx, 0, 0.33 * sc, 0, 6.3); c.fill(); }
-  c.fillStyle = "rgba(160,210,255,0.35)"; c.beginPath(); c.moveTo(-cab * 0.72, -1.4 * sc); c.lineTo(-0.3 * sc, -1.4 * sc); c.lineTo(-0.05 * sc, -0.9 * sc); c.lineTo(-cab * 0.72, -0.9 * sc); c.fill();
+  // side windows: tinted glass with a sky reflection, split by the door pillar
+  const gl = c.createLinearGradient(0, -1.4 * u, 0, -.9 * u); gl.addColorStop(0, "rgba(190,225,255,.55)"); gl.addColorStop(1, "rgba(60,90,130,.45)");
+  c.fillStyle = gl; c.beginPath(); c.moveTo(-cab * .74, -1.4 * u); c.lineTo(-.4 * u, -1.4 * u); c.lineTo(-.1 * u, -.92 * u); c.lineTo(-cab * .9, -.92 * u); c.closePath(); c.fill();
+  c.fillStyle = tint(col, -.3); c.fillRect(-cab * .46, -1.42 * u, .07 * u, .52 * u);
+  c.strokeStyle = "rgba(0,0,0,.28)"; c.lineWidth = 1.2; c.beginPath(); c.moveTo(-cab * .44, -.88 * u); c.lineTo(-cab * .44, -.08 * u); c.moveTo(-.06 * u, -.86 * u); c.lineTo(-.06 * u, -.1 * u); c.stroke();   // door seams
+  c.fillStyle = "#2a2e36"; c.fillRect(-cab * .3, -.62 * u, .18 * u, .045 * u);                                       // door handle
+  c.fillStyle = "#fff2b0"; c.fillRect(bon - .07 * u, -.6 * u, .07 * u, .16 * u);                                     // headlight
+  c.fillStyle = "#ff3b3b"; c.fillRect(xr, -.66 * u, .05 * u, .16 * u);                                               // tail light
+  c.fillStyle = "#23262d"; c.fillRect(bon - .04 * u, -.22 * u, .06 * u, .16 * u); c.fillRect(xr - .03 * u, -.22 * u, .06 * u, .16 * u);   // bumpers
   if (occ) occ(c, sc);
+  const W = wheelArt(wr); for (const q of wx) c.drawImage(W, q - wr - 1, -wr - 1, 2 * wr + 2, 2 * wr + 2);
   c.restore();
 }
 function drawCrash(c, w, h) {
   const s = at(t), sc = Math.min(70, w / 14), gy = h * 0.62, wallX = w * 0.68;
-  c.fillStyle = "#1c2230"; c.fillRect(0, gy, w, h - gy); c.strokeStyle = "#3a4560"; c.setLineDash([20, 15]); c.beginPath(); c.moveTo(0, gy + 30); c.lineTo(w, gy + 30); c.stroke(); c.setLineDash([]);
+  c.drawImage(hallArt(w, h, gy), 0, 0, w, h);
   // the scene moves so the impact point stays in view; 1 m = sc pixels
-  if (P.target === "wall") { c.fillStyle = "#7d8aa5"; c.fillRect(wallX, gy - 3.2 * sc, 0.5 * sc, 3.2 * sc); c.strokeStyle = "#56607a"; for (let y = gy - 3.2 * sc; y < gy; y += 0.3 * sc) { c.beginPath(); c.moveTo(wallX, y); c.lineTo(wallX + 0.5 * sc, y); c.stroke(); } }
+  if (P.target === "wall") { const d = .35 * sc, B = barrierArt(sc); c.drawImage(shadowArt(), wallX - .3 * sc, gy - .15 * sc, 1.4 * sc, .4 * sc); c.drawImage(B, wallX - 1, gy - 3.2 * sc - d - 1, B.width / B.width * (.5 * sc + d + 2), 3.2 * sc + d + 2); }
   else { const L2 = CARS[P.other].L, col2 = P.other === "lorry" ? "#8a6d3b" : "#6fb1ff", sc2 = sc * (P.other === "lorry" ? 1.3 : P.other === "suv" ? 1.12 : P.other === "small" ? 0.88 : 1); drawCar(c, wallX + Math.max(0.05, L2 - s.c2) * sc2, gy - 0.33 * sc2, sc2, s.c2, col2, true, L2); }   // the camera follows the point where the cars meet
-  const L1 = P.crumple, carX = wallX - (L1 - s.c1) * sc;
-  drawCar(c, carX, gy - 0.33 * sc, sc * (P.car === "suv" ? 1.12 : P.car === "small" ? 0.88 : 1), s.c1, "#ff8a70", false, L1, (cc, ss) => {
+  const L1 = P.crumple, carX = wallX - (L1 - s.c1) * sc, sc1 = sc * (P.car === "suv" ? 1.12 : P.car === "small" ? 0.88 : 1);
+  // speed streaks behind the car: their length is proportional to its speed, so you can watch the speed fall to zero
+  if (s.v1 > 0.3) { c.strokeStyle = "rgba(255,138,112,.35)"; c.lineWidth = 2; c.beginPath(); for (let k = 0; k < 4; k++) { const yy = gy - (.25 + k * .32) * sc1, x0 = carX - 3.3 * sc1; c.moveTo(x0 - 6 * k, yy); c.lineTo(x0 - 6 * k - s.v1 * 6, yy); } c.stroke(); }
+  drawCar(c, carX, gy - 0.33 * sc, sc1, s.c1, "#ff8a70", false, L1, (cc, ss) => {
     // dummy: torso and head move forward relative to the car; belt and airbag
-    const seat = -1.6 * ss, tx = seat + s.rt * ss, hx = seat + s.rh * ss + 0.1 * ss;
-    cc.fillStyle = "#ffd166"; cc.fillRect(tx - 0.12 * ss, -1.05 * ss, 0.24 * ss, 0.45 * ss); cc.beginPath(); cc.arc(hx, -1.2 * ss, 0.12 * ss, 0, 6.3); cc.fill();
+    // (the model has no seat back, so after the rebound the dummy would drift backwards through the seat; the
+    //  drawing stops it at the seat back. The numbers and graphs are unchanged.)
+    const rtD = Math.max(s.rt, -0.02), rhD = Math.max(s.rh, rtD - 0.08);
+    const seat = -1.6 * ss, tx = seat + rtD * ss, hx = seat + rhD * ss + 0.1 * ss;
+    cc.fillStyle = "#3b3f4a"; cc.beginPath(); cc.roundRect(seat - 0.3 * ss, -1.25 * ss, 0.14 * ss, 0.7 * ss, 0.05 * ss); cc.fill(); cc.fillRect(seat - 0.3 * ss, -0.62 * ss, 0.5 * ss, 0.1 * ss);   // the seat, fixed to the car
+    const wheelX = seat + P.gap * ss + 0.2 * ss;
+    cc.strokeStyle = "#e0b347"; cc.lineWidth = Math.max(2, .07 * ss); cc.lineCap = "round"; cc.beginPath(); cc.moveTo(tx, -0.98 * ss); cc.lineTo(Math.min(wheelX - .02 * ss, tx + .35 * ss), -0.92 * ss); cc.stroke(); cc.lineCap = "butt";   // arm reaching to the wheel
+    const tg = cc.createLinearGradient(tx - 0.12 * ss, 0, tx + 0.12 * ss, 0); tg.addColorStop(0, "#c9971f"); tg.addColorStop(.5, "#ffd166"); tg.addColorStop(1, "#d9a531");
+    cc.fillStyle = tg; cc.beginPath(); cc.roundRect(tx - 0.12 * ss, -1.05 * ss, 0.24 * ss, 0.45 * ss, 0.06 * ss); cc.fill();
+    const hr = 0.12 * ss, H = dummyHeadArt(hr); cc.drawImage(H, hx - hr - 1, -1.2 * ss - hr - 1, 2 * hr + 2, 2 * hr + 2);
     if (P.belt !== "none") { cc.strokeStyle = "#333"; cc.lineWidth = 4; cc.beginPath(); cc.moveTo(seat - 0.15 * ss, -1.1 * ss); cc.lineTo(tx + 0.1 * ss, -0.65 * ss); cc.stroke(); }
-    const wheelX = seat + P.gap * ss + 0.2 * ss; cc.strokeStyle = "#111"; cc.lineWidth = 5; cc.beginPath(); cc.moveTo(wheelX, -1.15 * ss); cc.lineTo(wheelX + 0.12 * ss, -0.8 * ss); cc.stroke();
-    if (s.fill > 0) { cc.fillStyle = "rgba(240,240,240,0.85)"; cc.beginPath(); cc.ellipse(wheelX - 0.15 * ss * s.fill, -1.1 * ss, 0.2 * ss * s.fill, 0.28 * ss * s.fill, 0, 0, 6.3); cc.fill(); }
+    cc.strokeStyle = "#111"; cc.lineWidth = 5; cc.beginPath(); cc.moveTo(wheelX, -1.15 * ss); cc.lineTo(wheelX + 0.12 * ss, -0.8 * ss); cc.stroke();
+    if (s.fill > 0) { const ag = cc.createRadialGradient(wheelX - .2 * ss * s.fill, -1.18 * ss, 0, wheelX - .15 * ss * s.fill, -1.1 * ss, .3 * ss * s.fill + 1); ag.addColorStop(0, "rgba(255,255,255,.95)"); ag.addColorStop(1, "rgba(200,205,215,.85)"); cc.fillStyle = ag; cc.beginPath(); cc.ellipse(wheelX - 0.15 * ss * s.fill, -1.1 * ss, 0.2 * ss * s.fill, 0.28 * ss * s.fill, 0, 0, 6.3); cc.fill(); }
   });
   T(c, `t = ${(t * 1000).toFixed(1)} ms`, 20, 34, "#eef2f8", "left", "600 16px"); T(c, `car ${(s.v1 / 0.44704).toFixed(1)} mph`, 20, 56, "#ff8a70", "left", "13px");
-  if (s.F > 0) { const fk = s.F / 1000; T(c, `force between: ${fk.toFixed(0)} kN`, wallX, gy - 3.6 * sc, "#ffd166", "center", "600 13px"); }
+  if (s.F > 0) { const fk = s.F / 1000; T(c, `force between: ${fk.toFixed(0)} kN`, wallX, gy - 3.6 * sc - .4 * sc, "#ffd166", "center", "600 13px"); }
   T(c, `car decel ${Math.max(0, s.a1).toFixed(0)} g · chest ${Math.max(0, s.at).toFixed(0)} g · head ${Math.max(0, s.ah).toFixed(0)} g`, 20, h - 16, "#aab6cc", "left", "12.5px");
+}
+// The collisions lab: a polished track in a dim room, painted once per screen size
+function labArt(w, h, y) {
+  return sprite(`lab${w}x${h}`, w, h, (g) => {
+    const bg = g.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#0d1324"); bg.addColorStop(1, "#05080f"); g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    const L = g.createRadialGradient(w / 2, y, 0, w / 2, y, w * .55); L.addColorStop(0, "rgba(120,150,210,.16)"); L.addColorStop(1, "rgba(120,150,210,0)"); g.fillStyle = L; g.fillRect(0, 0, w, h);
+    g.fillStyle = "#1a2030"; g.beginPath(); g.moveTo(30, y + 30); g.lineTo(w - 30, y + 30); g.lineTo(w - 60, y + 22); g.lineTo(60, y + 22); g.fill();     // bench top in perspective
+    const tr = g.createLinearGradient(0, y + 22, 0, y + 30); tr.addColorStop(0, "#c8d0de"); tr.addColorStop(.5, "#7d8699"); tr.addColorStop(1, "#3a4256"); g.fillStyle = tr; g.fillRect(40, y + 22, w - 80, 8);   // aluminium track
+    g.fillStyle = "rgba(255,255,255,.4)"; for (let x = 60; x < w - 60; x += 40) g.fillRect(x, y + 30, 1, 5);   // scale ticks
+    g.fillStyle = "#2b3346"; g.fillRect(40, y + 30, w - 80, 14);
+    const v = g.createRadialGradient(w / 2, h / 2, h * .3, w / 2, h / 2, w * .7); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.5)"); g.fillStyle = v; g.fillRect(0, 0, w, h);
+  });
 }
 function drawLab(c, w, h) {
   const L = lab, X = x => w / 2 + x * (w / 4), y = h * 0.55, s1 = 40 + 12 * P.m1, s2 = 40 + 12 * P.m2;
-  c.fillStyle = "#3a4560"; c.fillRect(40, y + 22, w - 80, 8);
+  c.drawImage(labArt(w, h, y), 0, 0, w, h);
   for (const [x, s, col, m, v] of [[L.x1, s1, "#ff8a70", P.m1, L.t < L.tc ? L.u1 : L.v1], [L.x2, s2, "#6fb1ff", P.m2, L.t < L.tc ? L.u2 : L.v2]]) {
-    c.fillStyle = col; c.fillRect(X(x) - s / 2, y - s * 0.6, s, s * 0.6 + 14); c.fillStyle = "#222"; for (const d of [-0.3, 0.3]) { c.beginPath(); c.arc(X(x) + d * s, y + 16, 7, 0, 6.3); c.fill(); }
+    const x0 = X(x) - s / 2, y0 = y - s * 0.6, bh = s * 0.6 + 14;
+    c.drawImage(shadowArt(), x0 - 6, y + 16, s + 12, 14);
+    // the trolley: a shaded body with a lighter top edge, then its wheels
+    const tg = c.createLinearGradient(0, y0, 0, y0 + bh); tg.addColorStop(0, tint(col, .3)); tg.addColorStop(.5, col); tg.addColorStop(1, tint(col, -.45));
+    c.fillStyle = tg; c.beginPath(); c.roundRect(x0, y0, s, bh, 5); c.fill();
+    c.fillStyle = "rgba(255,255,255,.25)"; c.fillRect(x0 + 4, y0 + 3, s - 8, 3);
+    c.fillStyle = "rgba(0,0,0,.25)"; c.fillRect(x0 + s * .18, y0 + bh * .35, s * .64, bh * .32);   // a recessed slot for the mass
+    const W = wheelArt(7); for (const d of [-0.3, 0.3]) c.drawImage(W, X(x) + d * s - 8, y + 8, 16, 16);
     T(c, m + " kg", X(x), y - s * 0.6 - 8, "#eef2f8", "center", "600 12px");
     if (Math.abs(v) > 0.01) { c.strokeStyle = c.fillStyle = col; c.lineWidth = 3; const ax = X(x), len = v * 30; c.beginPath(); c.moveTo(ax, y - s * 0.6 - 30); c.lineTo(ax + len, y - s * 0.6 - 30); c.stroke(); T(c, v.toFixed(2) + " m/s", ax + len / 2, y - s * 0.6 - 38, col, "center", "11.5px"); }
   }
