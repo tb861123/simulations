@@ -172,3 +172,38 @@ Lab, Wildfire and Lightning (drawing only), and Aerofoil Flow (the exact
 panel-method flow at every pixel). Each falls back to its 2D drawing without
 WebGL (`fallback` / `onLost`), and says in "The model" what runs where, the
 grid resolution and any numerical differences.
+
+## Look helpers: `K.fx`
+
+Shared helpers that make 2D canvas pictures look better without WebGL. The idea throughout: draw anything
+fancy once into a small offscreen canvas (a "sprite"), then stamp it each frame with `drawImage`. That is
+sharper on high-DPI screens and much faster than `shadowBlur`, which re-blurs every shape every frame.
+
+| Helper | What it gives you |
+|---|---|
+| `K.fx.glow(colour, r, {halo, core})` | glowing dot sprite: white-hot middle, coloured core of radius `r`, halo out to `halo × r` (default 3) |
+| `K.fx.ball(colour, r, {shadow})` | shaded sphere sprite lit from the top left, with a soft contact shadow (`shadow: 0` to drop it) |
+| `K.fx.stamp(ctx, sprite, x, y, alpha, scale)` | draw a sprite centred on (x, y) |
+| `K.fx.sprite(key, w, h, paint)` | cache your own picture: `paint(ctx, w, h)` runs once per `key`, at full screen sharpness |
+| `K.fx.layer(cv)` | offscreen layer that follows a `K.canvas`'s size; `.clear()` returns its context, `.ctx`, `.el` |
+| `K.fx.bloom(ctx, layer, {blur, strength})` | adds the layer plus a soft blurred copy of it ("light spill"); blurred at quarter size so it is cheap. `layer: false` adds only the glow |
+| `K.fx.fade(layer, keep)` | fades a layer each frame so moving things leave trails (`keep` 0.9 long, 0.6 short) |
+| `K.fx.fadePath(ctx, pts, colour, {width, from, to, parts, taper, glow})` | a trail from `[x, y]` points (oldest first) that brightens and thickens towards the newest point |
+| `K.fx.colormap(name)` | 256-step colour scale: `viridis`, `magma`, `inferno` (perceptually even, colour-blind safe), `coolwarm` (diverging), `ice`. `.at01(t)` gives `[r,g,b]`, `.css(t, a)` a CSS colour |
+| `K.fx.ramp(stops)` | your own scale from `[[r,g,b], …]` stops, same interface as `colormap` |
+| `K.fx.field(imageData, values, lo, hi, map, alpha)` | colours an `ImageData` from a grid of numbers in one fast loop |
+| `K.fx.snap(v, lineWidth)` | puts a coordinate on the pixel grid so 1 px lines stay crisp instead of blurring across two pixels |
+| `K.fx.vignette(ctx, w, h, strength)` | gently darkens the corners to draw the eye in (cached per size) |
+
+Colours can be CSS strings or `[r, g, b]` arrays. Sprite sizes are rounded to quarter pixels, and the cache
+clears itself past 1200 sprites, so it is fine to ask for a sprite every frame.
+
+Used so far in: `gas_in_a_box` (glow sprites with bloom), `special_relativity` (glow sprites instead of
+`shadowBlur`) and `fields_orbits` (fading trails and shaded balls).
+
+Advice when using them:
+- Don't use a diverging scale with a pale middle (such as `coolwarm`) as a see-through overlay on a coloured
+  surface: the middle turns grey and muddy. Keep the sim's own colour scheme when it already reads well.
+- Bloom suits light sources on dark backgrounds (sparks, stars, hot walls, glowing particles), not diagrams.
+- `fade` leaves a ghost about 1% bright where it never quite reaches zero. That can't be seen on a dark
+  background; on a light background, redraw the trail from a list of points (`fadePath`) instead.

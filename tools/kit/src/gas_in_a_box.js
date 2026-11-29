@@ -284,32 +284,30 @@ function set(o) {
 // ---------------- Drawing ----------------
 const RAMP = [[70, 110, 255], [90, 200, 255], [235, 245, 255], [255, 200, 90], [255, 90, 50]];   // slow (blue) → fast (red-orange)
 const ramp = t => { t = K.clamp(t, 0, 1) * (RAMP.length - 1); const i = Math.min(RAMP.length - 2, t | 0), f = t - i; return RAMP[i].map((c, k) => Math.round(c + (RAMP[i + 1][k] - c) * f)); };
-const sprites = new Map();
-function sprite(rgb, rpx) {   // a small glowing ball, drawn once and stamped many times
-  const key = rgb.join() + "|" + rpx.toFixed(1); let s = sprites.get(key); if (s) return s;
-  const R2 = Math.ceil(rpx * 3.2) + 1; s = document.createElement("canvas"); s.width = s.height = R2 * 2; const c = s.getContext("2d"), gr = c.createRadialGradient(R2, R2, 0, R2, R2, R2);
-  gr.addColorStop(0, `rgba(${rgb.map(v => Math.min(255, v + 60)).join()},1)`); gr.addColorStop(rpx / R2 * 0.9, `rgba(${rgb.join()},.95)`); gr.addColorStop(Math.min(.99, rpx / R2 * 1.25), `rgba(${rgb.join()},.22)`); gr.addColorStop(1, `rgba(${rgb.join()},0)`);
-  c.fillStyle = gr; c.fillRect(0, 0, R2 * 2, R2 * 2); s.half = R2; sprites.set(key, s); if (sprites.size > 900) sprites.clear(); return s;
-}
+// a small glowing ball, drawn once by the kit (K.fx.glow) at the screen's full sharpness and stamped many times
+const sprite = (rgb, rpx) => K.fx.glow(rgb, rpx, { halo: 3.2, core: 0.95 });
 const GASCOL = [[90, 200, 255], [255, 170, 70]], TUBECOL = [[62, 72, 96], [62, 72, 96], [80, 225, 255], [255, 140, 70], [255, 255, 255]];
 const wallCol = T => { const c = ramp(T / 1000); return `rgb(${c.join()})`; };
 let view = { s: 20, ox: 30, oy: 30 };
 const cv = ui.canvas(c => { view.s = Math.min((c.w - 225) / LMAX, (c.h - 56) / BH); view.ox = 22; view.oy = (c.h - BH * view.s) / 2; });
+const glowL = K.fx.layer(cv);   // offscreen layer for the glowing molecules
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, { s, ox, oy } = view, L = gas.L, X = x => ox + x * s, Y = y => oy + (BH - y) * s;
   const bgr = c.createLinearGradient(0, 0, 0, h); bgr.addColorStop(0, "#070b16"); bgr.addColorStop(1, "#0b1222"); c.fillStyle = bgr; c.fillRect(0, 0, w, h);
   c.fillStyle = "#03060d"; c.fillRect(X(0), Y(BH), L * s, BH * s);
-  // molecules, stamped with "lighter" blending so overlapping glows add up
-  c.globalCompositeOperation = "lighter";
+  // molecules, stamped onto their own layer with "lighter" blending so overlapping glows add up.
+  // The layer is then added to the picture with a soft blurred copy (bloom), like light spilling in a camera lens.
+  const main = c; { const c = glowL.clear(); c.globalCompositeOperation = "lighter";
   const { x, y, z, vx, vy, vz, m, r, sp, n } = gas, bySpeed = colourBy === "speed";
   for (let i = 0; i < n; i++) {
     const depth = (sp[i] === SMOKE ? 1.2 : 0.72 + 0.4 * z[i] / BD), rgb = S.tube ? TUBECOL[sp[i]] : bySpeed ? ramp((Math.round(m[i] * (vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i]) / (3 * R) / 60) * 60) / 1400) : GASCOL[sp[i]];
-    const im = sprite(rgb, Math.max(1.2, Math.round(r[i] * s * depth * 2.2) / 2)); c.globalAlpha = 0.45 + 0.55 * z[i] / BD; c.drawImage(im, X(x[i]) - im.half, Y(y[i]) - im.half);
+    const im = sprite(rgb, Math.max(1.2, Math.round(r[i] * s * depth * 2.2) / 2)); c.globalAlpha = 0.45 + 0.55 * z[i] / BD; K.fx.stamp(c, im, X(x[i]), Y(y[i]));
   }
   c.globalAlpha = 1;
   // sparks where molecules have just hit a wall
   const sk = gas.sparks; c.fillStyle = "#fff"; for (let i = sk.length - 1; i >= 0; i--) { const q = sk[i]; c.globalAlpha = q[2] * .8; const px = X(q[0] < .5 ? 0 : q[0]), py = Y(q[1] < .5 ? 0 : q[1] > BH - .5 ? BH : q[1]); if (q[3] === 0) c.fillRect(px - 1.5, py - 5 * q[2], 3, 10 * q[2]); else c.fillRect(px - 5 * q[2], py - 1.5, 10 * q[2], 3); q[2] -= 0.09; if (q[2] <= 0) sk.splice(i, 1); }
-  c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
+  c.globalAlpha = 1; c.globalCompositeOperation = "source-over"; }
+  K.fx.bloom(main, glowL, { blur: 14, strength: 0.8 });
   if (track && n) {   // one molecule's zig-zag path
     c.strokeStyle = "rgba(120,255,160,.85)"; c.lineWidth = 1.4; c.beginPath(); path1.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.stroke();
     c.strokeStyle = "#9dffb8"; c.lineWidth = 2; c.beginPath(); c.arc(X(x[0]), Y(y[0]), 8, 0, 6.3); c.stroke();
