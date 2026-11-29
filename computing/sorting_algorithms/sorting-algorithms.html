@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,13 +786,20 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -965,7 +972,7 @@ const ui = K.app({
     { title: "Comparisons in insertion sort", question: "On random data, how many comparisons does insertion sort make?", how: "Each point: one random list of n items.", xLabel: "n", yLabel: "comparisons", xs: [5, 10, 20, 40, 60, 80, 100], reps: 6, yMin: 0, theory: n => n * (n - 1) / 4 + n - H(n), theoryLabel: "n(n − 1)/4 + n − Hₙ", run: (n, r) => cost("insertion", makeData("random", n, r)).cmp, note: "About half of bubble sort's: O(n²) still, but insertion sort stops each WHILE loop as soon as it finds the item's place." },
     { title: "Comparisons as n grows (A level)", question: "How do merge sort's comparisons grow with n on random data?", how: "Each point: one random list.", xLabel: "n", yLabel: "comparisons", xs: [8, 16, 32, 64, 128, 256], reps: 5, yMin: 0, theory: n => n * Math.log2(n) - 1.25 * n, theoryLabel: "≈ n log₂ n − 1.25n", run: (n, r) => cost("merge", makeData("random", n, r)).cmp, note: "O(n log n): doubling n a little more than doubles the work. Merge sort's count hardly varies from list to list." },
     { title: "Quick sort on random data (beyond)", question: "How many comparisons does quick sort (last item as pivot) make on random data?", how: "Each point: one random list.", xLabel: "n", yLabel: "comparisons", xs: [8, 16, 32, 64, 128, 256], reps: 5, yMin: 0, theory: n => 2 * (n + 1) * H(n) - 4 * n, theoryLabel: "2(n + 1)Hₙ − 4n", run: (n, r) => cost("quick", makeData("random", n, r)).cmp, note: "On average about 1.39 n log₂ n, but it varies more than merge sort, and on already-sorted data this version degrades to n(n − 1)/2." },
-    { title: "Insertion sort loves nearly sorted data", question: "If only k neighbouring pairs of a sorted list of 100 are swapped, how many comparisons does insertion sort make?", how: "Each point: one list of 100 with k random neighbour swaps.", xLabel: "neighbour swaps k", yLabel: "comparisons", xs: [0, 2, 5, 10, 20, 40], reps: 6, yMin: 0, theory: k => 99 + k, theoryLabel: "≈ (n − 1) + k", run: (k, r) => { const a = Array.from({ length: 100 }, (_, i) => i + 1); for (let q = 0; q < k; q++) { const i = r.int(99); [a[i], a[i + 1]] = [a[i + 1], a[i]]; } return cost("insertion", a).cmp; }, note: "One comparison per item plus one per inversion: close to O(n). (Overlapping swaps can cancel or add inversions, so the points scatter a little.)" },
+    { title: "Insertion sort loves nearly sorted data", question: "If only k neighbouring pairs of a sorted list of 100 are swapped, how many comparisons does insertion sort make?", how: "Each point: one list of 100 with k neighbour swaps, chosen at random from the 50 pairs (1,2), (3,4) … (99,100) so that no two swaps overlap: each adds exactly one inversion.", xLabel: "neighbour swaps k", yLabel: "comparisons", xs: [0, 2, 5, 10, 20, 40], reps: 6, yMin: 0, theory: k => 99 + k - k / 50, theoryLabel: "(n − 1) + k (− k/50)", run: (k, r) => { const a = Array.from({ length: 100 }, (_, i) => i + 1), pairs = Array.from({ length: 50 }, (_, m) => 2 * m); for (let q = 0; q < k; q++) { const t = q + r.int(50 - q); [pairs[q], pairs[t]] = [pairs[t], pairs[q]]; const i = pairs[q]; [a[i], a[i + 1]] = [a[i + 1], a[i]]; } return cost("insertion", a).cmp; }, note: "One comparison per item plus one per inversion: close to O(n). (The tiny − k/50: when the first pair is swapped, the item that moves to the very front stops the WHILE loop at j < 0 without a final comparison.)" },
   ],
   revise: {
     ideas: [
@@ -978,7 +985,9 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 3, q: "Show the state of the list 5, 1, 4, 2, 8 after each pass of a bubble sort.", ans: "<ul><li>pass 1: 1, 4, 2, 5, 8</li><li>pass 2: 1, 2, 4, 5, 8</li><li>pass 3: no swaps, so the sort stops</li></ul>" },
       { lvl: "std", marks: 2, q: "Explain why insertion sort is faster than bubble sort on a list that is almost in order.", ans: "<ul><li>each item only moves a short distance, so the inner WHILE loop stops after one or two comparisons</li><li>so about n comparisons in total, whereas bubble sort still compares along the whole list on each pass</li></ul>" },
+      { lvl: "std", marks: 4, q: "Show the list 6, 3, 8, 2 after each pass of the FOR loop of an insertion sort (i = 1, 2, 3), and state how many comparisons are made in total.", ans: "<ul><li>i = 1: 3, 6, 8, 2 (1 comparison) (1)</li><li>i = 2: 3, 6, 8, 2 (1 comparison: 6 < 8, stop) (1)</li><li>i = 3: 2, 3, 6, 8 (3 comparisons, j reaches −1) (1)</li><li>total 5 comparisons (1)</li></ul>" },
       { lvl: "adv", marks: 3, q: () => { const L = lanes[0]; return L ? `A ${ALG[L.alg].name} of ${P.n} items made ${L.cmp} comparisons. Estimate how many it would make for ${P.n * 4} items of the same kind, and state its time complexity.` : "Run a sort first."; }, ans: () => { const L = lanes[0]; if (!L) return ""; const sq = L.alg === "bubble" || L.alg === "insertion"; return `<ul><li>${sq ? "O(n²)" : "O(n log n)"}</li><li>${sq ? "4² = 16 times as many" : "a little over 4 times as many"}</li><li>about ${sq ? 16 * L.cmp : Math.round(L.cmp * 4 * Math.log2(4 * P.n) / Math.log2(P.n))} comparisons</li></ul>`; } },
+      { lvl: "adv", marks: 4, q: "Merge sort is written recursively. Identify its base case and general case, and explain why the recursion must terminate.", ans: "<ul><li>Base case: a list of length 0 or 1 is already sorted and is returned (1)</li><li>General case: split the list into two halves, call MergeSort on each, then merge (1)</li><li>each call works on a list about half as long (1)</li><li>so after about log₂ n levels every call reaches the base case and returns (1).</li></ul>" },
       { lvl: "adv", marks: 2, q: "Merge sort is O(n log n) but needs extra memory. Explain what the extra memory is used for.", ans: "<ul><li>merging two sorted halves needs a temporary copy of the halves (or a second array)</li><li>so memory is O(n), unlike bubble and insertion sort which sort in place</li></ul>" },
     ]
   },

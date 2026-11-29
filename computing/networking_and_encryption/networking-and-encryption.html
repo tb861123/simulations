@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,13 +786,20 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -964,6 +971,9 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 2, q: () => `Encrypt '${P.msg.slice(0, 12)}' with a Caesar shift of ${P.shift}.`, ans: () => `<ul><li>${caesar(P.msg.slice(0, 12), P.shift)}</li></ul>` },
       { lvl: "std", marks: 2, q: "Explain why a Caesar cipher is not secure.", ans: "<ul><li>only 25 possible keys, so all can be tried (brute force)</li><li>letter frequencies are kept, so frequency analysis reveals the shift</li></ul>" },
+      { lvl: "std", marks: 3, q: "Encrypt the word CAT with a Vigenère cipher and the key KEY (A = 0, B = 1, …). Explain why the result is harder to crack than a Caesar cipher.", ans: "<ul><li>C + K(10) = M, A + E(4) = E, T + Y(24) = R: MER (2)</li><li>each letter is shifted by a different amount, so one plaintext letter becomes different ciphertext letters and simple frequency analysis fails (1)</li></ul>" },
+      { lvl: "std", marks: 3, q: "State three items held in a packet header and give the purpose of each.", ans: "<ul><li>source IP address: so replies/acknowledgements can be sent back (1)</li><li>destination IP address: so routers can forward it (1)</li><li>sequence number: so the message can be reassembled in order (also: packet count, checksum for errors, hop limit/TTL) (1)</li></ul>" },
+      { lvl: "adv", marks: 4, q: "Explain how asymmetric and symmetric encryption are used together when a browser connects securely (TLS) to a website.", ans: "<ul><li>the server sends its digital certificate containing its public key, signed by a certificate authority; the browser checks it (1)</li><li>the browser creates a random symmetric session key and encrypts it with the server's public key (1)</li><li>only the server's private key can decrypt it, so the key is shared safely (1)</li><li>the rest of the session uses fast symmetric encryption with that key (1)</li></ul>" },
       { lvl: "adv", marks: 4, q: "Explain how packet switching works and why packets may arrive out of order.", ans: "<ul><li>the message is split into packets, each with a header including the destination address and a sequence number</li><li>each router sends each packet on by the best route available at that moment</li><li>so packets may take different routes with different delays and arrive out of order</li><li>the receiver reorders them using the sequence numbers (and requests missing ones)</li></ul>" },
       { lvl: "adv", marks: 3, q: "Describe how a digital signature shows that a message came from a particular sender and has not been altered.", ans: "<ul><li>the sender hashes the message and encrypts the hash with their private key (the signature)</li><li>the receiver decrypts the signature with the sender's public key and hashes the received message</li><li>if the two hashes match, only the sender's private key could have made it, and the message is unchanged</li></ul>" },
     ]
@@ -1021,7 +1031,8 @@ function draw(dt) {
     ui.hud(`${have.size} of ${total} packets received · ${retrans} re-sent<br>${P.circuit ? "circuit switching: one reserved path" : "packet switching: each packet routed separately"}`);
   } else if (P.mode === "cipher") {
     const pt = P.msg.toUpperCase(), ct = P.cipher === "caesar" ? caesar(pt, P.shift) : vigenere(pt, P.key);
-    TX(c, "PLAINTEXT", 20, 34, "#7ee787", "left", "600 13px"); let y = wrap(c, pt, 20, 58, w - 60, 22, "#dfe8f7", "16px");
+    const oy = Math.max(0, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) - 20);   // start below an investigation's question box, if one is showing
+    TX(c, "PLAINTEXT", 20, 40 + oy, "#7ee787", "left", "600 13px"); let y = wrap(c, pt, 20, 66 + oy, w - 60, 22, "#dfe8f7", "16px");
     TX(c, P.cipher === "caesar" ? `CIPHERTEXT (Caesar, shift ${P.shift})` : `CIPHERTEXT (Vigenère, key ${P.key.toUpperCase()})`, 20, y + 16, "#ff9aa9", "left", "600 13px"); y = wrap(c, ct, 20, y + 40, w - 60, 22, "#ffd9a0", "16px");
     // the substitution alphabet (Caesar) or the key repeated under the text (Vigenère)
     const cw = Math.min(30, (w - 60) / 26), ya = Math.max(y + 30, h - 120);

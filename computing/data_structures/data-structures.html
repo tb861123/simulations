@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,13 +786,20 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -957,6 +964,9 @@ const ui = K.app({
       { lvl: "std", marks: 3, q: "A stack is empty. The operations push 4, push 9, pop, push 2, push 6, pop are carried out. State the contents of the stack and the value of TopOfStack.", ans: "<ul><li>after push 4, push 9, pop: [4]</li><li>after push 2, push 6, pop: [4, 2]</li><li>TopOfStack = 1 (with the first element at index 0)</li></ul>" },
       { lvl: "std", marks: 2, q: "Explain why a circular queue is used instead of a simple linear queue in an array.", ans: "<ul><li>in a linear queue, dequeued slots at the front cannot be reused, so the queue appears full</li><li>a circular queue wraps the pointers round (MOD size), reusing the space</li></ul>" },
       { lvl: "std", marks: 3, q: "Describe how a new item is inserted into a sorted linked list implemented with arrays.", ans: "<ul><li>take a node from the free list (FreeListPointer ← its pointer) and store the data</li><li>follow the list from StartPointer to find the node after which it belongs</li><li>set the new node's pointer to that node's pointer, then that node's pointer to the new node (or StartPointer if it goes first)</li></ul>" },
+      { lvl: "std", marks: 3, q: "A circular queue in an array of 8 slots (0–7) has Front = 6, Rear = 7 and 2 items. Three items are enqueued and one is dequeued. Give the new values of Front, Rear and the number of items.", ans: "<ul><li>Rear: 7 → 0 → 1 → 2 (wraps using (Rear + 1) MOD 8), so Rear = 2 (1)</li><li>Front: 6 → 7, so Front = 7 (1)</li><li>items = 2 + 3 − 1 = 4 (1)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "The values 45, 23, 67, 12, 34, 89 are inserted in that order into an empty binary search tree. Draw the tree and state how many comparisons are needed to find 34.", ans: "<ul><li>45 is the root; 23 left of 45, 67 right of 45 (1)</li><li>12 left of 23, 34 right of 23, 89 right of 67 (1)</li><li>finding 34: compare with 45, 23, 34: 3 comparisons (1)</li></ul>" },
+      { lvl: "adv", marks: 4, q: "Explain how a queue can be implemented using two stacks.", ans: "<ul><li>Enqueue: push onto stack In (1)</li><li>Dequeue: if stack Out is empty, pop every item from In and push it onto Out, which reverses the order (1)</li><li>then pop from Out: the oldest item comes off first, so FIFO is achieved from two LIFO structures (1)</li><li>each item is moved at most twice, so the average cost per operation is still O(1) (1)</li></ul>" },
       { lvl: "adv", marks: 3, q: () => T.root === -1 ? "Build a tree first (Tree mode)." : `For the tree on screen, write the in-order, pre-order and post-order traversals.`, ans: () => T.root === -1 ? "" : `<ul><li>in-order: ${traverse(T, "in").map(i => T.nodes[i].data).join(", ")}</li><li>pre-order: ${traverse(T, "pre").map(i => T.nodes[i].data).join(", ")}</li><li>post-order: ${traverse(T, "post").map(i => T.nodes[i].data).join(", ")}</li></ul>` },
     ]
   },
@@ -1016,7 +1026,8 @@ function draw(dt) {
   } else {
     TX(c, "BINARY SEARCH TREE", 20, 28, "#ffd166", "left", "600 14px");
     if (T.root === -1) { TX(c, "empty: insert a value", w / 2, h / 2, "#8fa0bf", "center", "14px"); }
-    else { const pos = {}, hgt = height(T), lv = (h - 90) / Math.max(1, hgt - 1 || 1); const place = (i, x0, x1, d) => { if (i === -1) return; pos[i] = [(x0 + x1) / 2, 60 + d * Math.min(80, lv)]; place(T.nodes[i].left, x0, (x0 + x1) / 2, d + 1); place(T.nodes[i].right, (x0 + x1) / 2, x1, d + 1); }; place(T.root, 20, w - 20, 0);
+    else { const top = Math.max(60, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 34), pos = {}, hgt = height(T), lv = (h - top - 30) / Math.max(1, hgt - 1 || 1);   // the root starts below an investigation's question box
+      const place = (i, x0, x1, d) => { if (i === -1) return; pos[i] = [(x0 + x1) / 2, top + d * Math.min(80, lv)]; place(T.nodes[i].left, x0, (x0 + x1) / 2, d + 1); place(T.nodes[i].right, (x0 + x1) / 2, x1, d + 1); }; place(T.root, 20, w - 20, 0);
       const r = Math.max(10, Math.min(22, (w - 40) / Math.pow(2, Math.min(hgt, 7)) / 1.2));
       for (const i in pos) { const n = T.nodes[i]; for (const ch of [n.left, n.right]) if (ch !== -1) { c.strokeStyle = "#5d6e93"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(...pos[i]); c.lineTo(...pos[ch]); c.stroke(); c.lineWidth = 1; } }
       for (const i in pos) { const [x, y] = pos[i], k = +i; c.fillStyle = active === k ? "#c2410c" : seen.has(k) ? (anim && anim.trav ? "#2e9e5b" : "#3a4a6e") : "#1f3d6b"; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); c.strokeStyle = "#8fa0bf"; c.stroke(); TX(c, T.nodes[k].data, x, y + 5, "#fff", "center", r > 14 ? "600 13px" : "10px"); if (anim && anim.trav && seen.has(k)) TX(c, anim.path.indexOf(k) + 1, x + r, y - r, "#7ee787", "left", "600 11px"); } }

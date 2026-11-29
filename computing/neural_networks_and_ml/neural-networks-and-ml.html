@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,13 +786,20 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -892,7 +899,7 @@ function makeData(kind, n, r, noise) {
     else if (kind === "xor") c = +((x > 0) !== (y > 0));
     else if (kind === "circle") c = +(x * x + y * y < 0.42);
     else { const t = r() * 3 * Math.PI, k = i % 2, rr = t / (3 * Math.PI) * 0.9 + 0.08; x = rr * Math.cos(t + k * Math.PI); y = rr * Math.sin(t + k * Math.PI); c = k; }
-    out.push([x + g(), y + g(), c]);
+    out.push([Math.max(-1, Math.min(1, x + g())), Math.max(-1, Math.min(1, y + g())), c]);   // noise can't push a point off the picture
   }
   return out;
 }
@@ -936,7 +943,7 @@ const ui = K.app({
   ],
   batch: [
     { title: "How fast does one neuron learn a straight line?", question: "Training a single neuron on 100 linearly separable points, what is its test accuracy after 20 epochs?", how: "Each run: new data and random starting weights.", yLabel: "test accuracy", reps: 60, bins: 20, lo: 0.5, hi: 1, run: (x, r) => trainFor("line", 0, 20, 0.3, r).te.acc, note: "Nearly always above 95%: a straight boundary is exactly what one neuron can represent. The few errors are points close to the line." },
-    { title: "Single neuron against XOR", question: "What test accuracy can a single neuron reach on XOR data, after 100 epochs?", how: "Each run: new data and starting weights.", yLabel: "test accuracy", reps: 60, bins: 20, lo: 0.2, hi: 1, theory: 0.75, theoryLabel: "best possible for a straight line: about ¾", run: (x, r) => trainFor("xor", 0, 100, 0.3, r).te.acc, note: "Usually around 50%, never much above 75%: any straight line gets at least one quadrant wrong. A hidden layer is needed." },
+    { title: "Single neuron against XOR", question: "What test accuracy can a single neuron reach on XOR data, after 100 epochs?", how: "Each run: new data and starting weights.", yLabel: "test accuracy", reps: 60, bins: 20, lo: 0.2, hi: 1, theory: 0.5, theoryLabel: "chance: the loss is lowest with every output ≈ 0.5", run: (x, r) => trainFor("xor", 0, 100, 0.3, r).te.acc, note: "Around 50%. The best any straight line could do is 75% (it must get one quadrant wrong), but gradient descent doesn't even find that: for XOR the error (cross-entropy) is smallest when the weights shrink towards zero and every output is about 0.5, a coin toss. A hidden layer is needed." },
     { title: "Hidden neurons and the circle (A level)", question: "How does test accuracy on the circle data depend on the number of hidden neurons (200 epochs)?", how: "Each point: one training run.", xLabel: "hidden neurons", yLabel: "test accuracy", xs: [0, 1, 2, 3, 4, 6, 8], reps: 4, yMin: 0.4, yMax: 1, run: (H, r) => trainFor("circle", H, 200, 0.3, r).te.acc, note: "One neuron is no better than guessing well; accuracy climbs as hidden neurons are added (at least 3 straight pieces are needed to wrap round a circle) and levels off around 4–6. Single runs vary because the starting weights are random." },
     { title: "Overfitting and training-set size (A level)", question: "Spiral data, 16 hidden neurons, 300 epochs. How big is the gap between training and test accuracy for different amounts of training data?", how: "Each point: one training run; records training accuracy − test accuracy.", xLabel: "training points", yLabel: "train − test accuracy", xs: [20, 40, 80, 160, 320], reps: 3, yMin: -0.1, yMax: 0.6, run: (n, r) => { const t = trainFor("spiral", 16, 300, 0.3, r, n, 0.1); return t.tr.acc - t.te.acc; }, note: "With little data the network memorises the training points and does worse on new ones (a big gap). More data shrinks the gap." },
   ],
@@ -950,6 +957,8 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 3, q: () => net && net.H === 0 ? `A neuron has weights ${net.w[0].toFixed(2)} and ${net.w[1].toFixed(2)} and bias ${net.b.toFixed(2)}, with a sigmoid activation. Calculate its output for the input (0.5, −0.5).` : "A neuron has weights 2 and −1 and bias 0.5, with a sigmoid activation. Calculate its output for the input (0.5, −0.5).", ans: () => { const w = net && net.H === 0 ? net.w : [2, -1], b = net && net.H === 0 ? net.b : 0.5, z = w[0] * 0.5 - w[1] * 0.5 + b; return `<ul><li>z = ${w[0].toFixed(2)} × 0.5 + ${w[1].toFixed(2)} × (−0.5) + ${b.toFixed(2)} = ${z.toFixed(3)}</li><li>output = 1/(1 + e^(−z)) = ${sig(z).toFixed(3)}</li><li>${sig(z) > 0.5 ? "above 0.5: class 1" : "below 0.5: class 0"}</li></ul>`; } },
+      { lvl: "std", marks: 3, q: "State the difference between supervised, unsupervised and reinforcement learning, with an example of each.", ans: "<ul><li>Supervised: trained on labelled examples with the right answers, e.g. classifying emails as spam using emails already marked spam/not spam (1)</li><li>Unsupervised: finds patterns or groups in unlabelled data, e.g. clustering customers by shopping habits (1)</li><li>Reinforcement: learns by trial and error from rewards and penalties, e.g. a program learning to play a game (1)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain why the labelled data is split into a training set and a test set.", ans: "<ul><li>the training set is used to adjust the weights (1)</li><li>the test set is unseen during training, so it shows how well the model works on new data and reveals overfitting (1)</li></ul>" },
       { lvl: "adv", marks: 3, q: "Explain why a neural network with a hidden layer can classify XOR data but a single neuron cannot.", ans: "<ul><li>a single neuron's decision boundary is a straight line</li><li>XOR's classes cannot be separated by one straight line</li><li>hidden neurons each make a boundary that the output neuron combines into a non-linear (bent) boundary</li></ul>" },
       { lvl: "adv", marks: 3, q: "Describe how back propagation is used to train a neural network.", ans: "<ul><li>inputs are passed forward and the output is compared with the correct (labelled) answer to find the error</li><li>the error is propagated backwards to find each weight's contribution (gradient)</li><li>each weight is adjusted by a small amount (learning rate) to reduce the error; repeated over many epochs</li></ul>" },
       { lvl: "adv", marks: 2, q: "State what is meant by overfitting and one way to reduce it.", ans: "<ul><li>the model fits the training data (including its noise) too closely and performs poorly on new data</li><li>e.g. use more training data, a simpler network, or stop training when test error starts to rise</li></ul>" },
@@ -998,7 +1007,7 @@ function draw() {
     const node = (p, lab) => { c.fillStyle = "#121b30"; c.beginPath(); c.arc(p[0], p[1], 14, 0, 6.3); c.fill(); c.strokeStyle = "#c9d4ea"; c.stroke(); TX(c, lab, p[0], p[1] + 4, "#fff", "center", "600 11px"); };
     node(L0[0], "x"); node(L0[1], "y"); hidden.forEach(hh => node(hh, "h")); node(out, "out");
     TX(c, "input", nx + 20, h - 14, "#8fa0bf", "center", "11px"); if (net.H) TX(c, "hidden layer", nx + nw / 2, h - 14, "#8fa0bf", "center", "11px"); TX(c, "output", nx + nw - 20, h - 14, "#8fa0bf", "center", "11px");
-    TX(c, "orange line: positive weight · blue: negative · thicker = bigger", nx, 18, "#8fa0bf", "left", "11px");
+    TX(c, "orange line: positive weight · blue: negative", nx, 18, "#8fa0bf", "left", "11px"); TX(c, "thicker line: bigger weight", nx, 32, "#8fa0bf", "left", "11px");
   }
   const last = hist[hist.length - 1]; ui.hud(`epoch ${ep}<br>train ${(100 * last[3]).toFixed(0)}% · test ${(100 * last[4]).toFixed(0)}%`);
 }

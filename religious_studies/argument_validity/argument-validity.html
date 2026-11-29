@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,13 +786,20 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -979,6 +986,10 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 2, q: "Explain the difference between a valid argument and a sound argument.", ans: "<ul><li>Valid: the conclusion follows from the premises (if they were true, it would have to be true) (1).</li><li>Sound: valid and the premises actually are true (1).</li></ul>" },
+      { lvl: "std", marks: 4, q: "Explain two criticisms of the design argument.", ans: "<ul><li>Evolution by natural selection explains the appearance of design without a designer (1); complex features like the eye build up over millions of years through small useful changes (1).</li><li>The world contains suffering and imperfect 'design' (disease, natural disasters) (1), so even if it was designed the designer may not be the all-loving, all-powerful God of Christianity (Hume) (1).</li></ul>" },
+      { lvl: "std", marks: 5, q: "Explain the first cause argument for the existence of God. Refer to a source of wisdom or authority in your answer.", ans: "<ul><li>Everything that happens has a cause (1); a chain of causes cannot go back forever (no infinite regress) (1)</li><li>so there must be a first, uncaused cause that started everything (1), which believers call God (1).</li><li>Source: Aquinas' Second Way; or Genesis 1:1 'In the beginning God created the heavens and the earth' (1).</li></ul>" },
+      { lvl: "std", marks: 12, q: "'The first cause argument proves that God exists.' Evaluate this statement.", ans: "<ul><li>For: everything we observe has a cause; an infinite regress seems impossible; the Big Bang suggests the universe began, which fits a creator (Kalam); Aquinas, Genesis 1.</li><li>Against: if everything needs a cause, what caused God? The universe may be a 'brute fact' (Russell); the first cause need not be the God of Christianity; the argument is inductive/a posteriori so cannot prove, only suggest; science may explain the origin of the universe.</li><li>Reaches a justified conclusion (e.g. it can support belief but not prove it).</li></ul>" },
+      { lvl: "adv", marks: 4, q: "Classify the ontological argument and Paley's design argument as a priori or a posteriori, and as deductive or inductive. Explain one consequence of the difference.", ans: "<ul><li>Ontological: a priori, deductive (1); Paley: a posteriori, inductive (argument from analogy) (1).</li><li>A valid deductive argument with true premises proves its conclusion; an inductive one can at best make it probable (1), so Paley's argument can be weakened by new evidence (Darwin) without being shown invalid (1).</li></ul>" },
       { lvl: "adv", marks: 4, q: () => { const W = P.W; return `Is this argument valid? "${sentence(...props(P)[0], W)} ${sentence(...props(P)[1], W)} Therefore ${sentence(...props(P)[2], W).toLowerCase()}"`; }, ans: () => { const v = validity(P, P.imp); return `<ul><li>Form ${P.m1}${P.m2}${P.mc}-${P.fig}.</li><li>${v.valid ? "Valid: whenever both premises are true the conclusion must be (Venn diagram shows it)." : "Invalid: " + ruleBroken(P, P.imp)}</li><li>Sound only if it is valid and both premises are true.</li></ul>`; } },
       { lvl: "adv", marks: 15, q: "Explain Kant's criticism of the ontological argument.", ans: "<ul><li>Existence is not a real (determining) predicate: it adds nothing to the concept (100 real thalers = 100 imagined thalers).</li><li>Anselm treats existence as a perfection that makes God 'greater'.</li><li>Analytic/synthetic: existential claims are synthetic, so can't be proved by analysing a concept; denying God's existence is not a contradiction (reject subject with predicate).</li></ul>" },
       { lvl: "adv", marks: 40, q: "'The teleological argument is a weak argument for the existence of God.' Discuss.", ans: "<ul><li>AO1: Paley's watch, Aquinas' Fifth Way, design qua purpose and regularity; Hume's criticisms; Darwin; modern versions (fine-tuning).</li><li>AO2: inductive strength, analogy, rival explanations, the problem of evil, cumulative case; judgement on 'weak'.</li></ul>" }

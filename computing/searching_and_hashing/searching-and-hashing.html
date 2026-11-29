@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,13 +786,20 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -900,6 +907,7 @@ function buildTable(keys, m, method) {
 }
 function findInTable(tab, k, m, method) { const path = []; if (method === "chain") { const h = hash(k, m); path.push(h); const i = tab.T[h].indexOf(k); return { path, probes: i >= 0 ? i + 1 : tab.T[h].length + 1, found: i >= 0, h }; }
   let h = hash(k, m); for (let p = 1; p <= m; p++) { path.push(h); if (tab.T[h] === k) return { path, probes: p, found: true, h }; if (tab.T[h] === null) return { path, probes: p, found: false, h }; h = (h + 1) % m; } return { path, probes: m, found: false }; }
+// (birthday batch: the expected key number of the first collision is 1 + Q(365), Q = the expected number of keys placed with no collision)
 function randKeys(r, k, max) { const s = new Set(); while (s.size < k) s.add(1 + r.int(max)); return [...s]; }
 
 // ---------------- 3. State ----------------
@@ -931,7 +939,7 @@ const ui = K.app({
     { title: "Binary search: average comparisons", question: "How many comparisons does a successful binary search make on average?", how: "Each point: 100 searches of a sorted list of n items for a random item in it.", xLabel: "n", yLabel: "mean comparisons", xs: [7, 15, 31, 63, 127, 255, 511, 1023], reps: 5, yMin: 0, theory: n => binAvg(n), theoryLabel: "exact average (≈ log₂ n − 1)", run: (n, r) => { const a = [...Array(n).keys()]; let s = 0; for (let k = 0; k < 100; k++) s += binary(a, r.int(n)).look.length; return s / 100; }, note: "Each doubling of n adds only ONE comparison: O(log n). For 1023 items, about 9 on average and 10 at most." },
     { title: "Linear probing and the load factor (A level)", question: "How many probes does a successful search take in a table using linear probing, for different load factors?", how: "Table of 1009 slots filled with random keys; average probes over every key stored.", xLabel: "load factor α", yLabel: "mean probes per search", xs: [0.1, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9], reps: 4, yMin: 0, theory: a => 0.5 * (1 + 1 / (1 - a)), theoryLabel: "½(1 + 1/(1 − α))", run: (a, r) => { const m = 1009, ks = randKeys(r, Math.round(a * m), 1e7), t = buildTable(ks, m, "probe"); return K.mean(t.probes); }, note: "Gentle up to about α = 0.7, then it shoots up: clusters of full slots grow and merge. Keep a probed table well under 70% full." },
     { title: "Chaining and the load factor (A level)", question: "With chaining, how many items must be checked to find a stored key?", how: "Table of 1009 slots; average position in its chain over every key stored.", xLabel: "load factor α", yLabel: "mean probes per search", xs: [0.25, 0.5, 1, 1.5, 2, 3], reps: 4, yMin: 0, theory: a => 1 + a / 2, theoryLabel: "1 + α/2", run: (a, r) => { const m = 1009, ks = randKeys(r, Math.round(a * m), 1e7), t = buildTable(ks, m, "chain"); return K.mean(t.probes); }, note: "Grows only slowly and steadily, even beyond α = 1. The cost is the extra memory for the linked lists." },
-    { title: "When is the first collision? (A level)", question: "Keys are hashed at random into a table of 365 slots. How many keys until the first collision?", how: "Each run: random addresses until one repeats.", yLabel: "keys inserted when the first collision happens", reps: 400, bins: 24, theory: 1 + (() => { let q = 1, s = 0; for (let k = 1; k < 366; k++) { s += q; q *= (365 - k) / 365; } return s; })() - 1, theoryLabel: "expected ≈ 24.6", run: (x, r) => { const seen = new Set(); for (let k = 1; ; k++) { const h = r.int(365); if (seen.has(h)) return k; seen.add(h); } }, note: "The birthday problem: collisions start long before the table is full (half of the time by the 23rd key). That is why every hash table needs a collision policy." },
+    { title: "When is the first collision? (A level)", question: "Keys are hashed at random into a table of 365 slots. How many keys until the first collision?", how: "Each run: random addresses until one repeats.", yLabel: "keys inserted when the first collision happens", reps: 400, bins: 24, theory: 1 + (() => { let q = 1, s = 0; for (let k = 1; k < 366; k++) { s += q; q *= (365 - k) / 365; } return s; })(), theoryLabel: "expected ≈ 24.6", run: (x, r) => { const seen = new Set(); for (let k = 1; ; k++) { const h = r.int(365); if (seen.has(h)) return k; seen.add(h); } }, note: "The birthday problem: collisions start long before the table is full (half of the time by the 23rd key). That is why every hash table needs a collision policy." },
   ],
   revise: {
     ideas: [
@@ -944,6 +952,8 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 3, q: () => `A sorted array holds ${arr.length} items. State the maximum number of comparisons for a binary search and for a linear search, and explain the difference.`, ans: () => `<ul><li>binary: ${Math.ceil(Math.log2(arr.length + 1))}</li><li>linear: ${arr.length}</li><li>binary search halves the remaining items at each comparison; linear search removes only one</li></ul>` },
       { lvl: "std", marks: 2, q: "State one condition for a binary search and one situation where a linear search would be better.", ans: "<ul><li>the data must be sorted (and allow direct access to the middle item, e.g. an array)</li><li>a small or unsorted list searched only once (sorting first would cost more)</li></ul>" },
+      { lvl: "std", marks: 4, q: "The sorted array 3, 8, 12, 19, 25, 31, 40 (indexes 0–6) is binary searched for 31 using Mid ← (Low + High) DIV 2. Give Low, High and Mid at each step.", ans: "<ul><li>Low 0, High 6, Mid 3: A[3] = 19 < 31, so Low ← 4 (1)</li><li>Low 4, High 6, Mid 5: A[5] = 31 (1)</li><li>found at index 5 (1)</li><li>after 2 comparisons (a linear search would need 6) (1)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "A binary search of 1000 sorted items takes at most 10 comparisons. Estimate the maximum for 1 000 000 items, and explain using Big O.", ans: "<ul><li>about 20 comparisons (2²⁰ ≈ 10⁶) (1)</li><li>binary search is O(log n) (1)</li><li>multiplying n by 1000 ≈ 2¹⁰ only adds about 10 comparisons; a linear search, O(n), would take 1000 times as long (1)</li></ul>" },
       { lvl: "adv", marks: 4, q: "Keys 27, 40, 14, 53 are inserted in that order into a table of 13 slots (0–12) using address = key MOD 13 and linear probing. Give the slot of each key.", ans: "<ul><li>27 MOD 13 = 1 → slot 1</li><li>40 MOD 13 = 1: collision → slot 2</li><li>14 MOD 13 = 1: collision → slots 2 full → slot 3</li><li>53 MOD 13 = 1: collision → slot 4</li></ul>" },
       { lvl: "adv", marks: 2, q: "Explain why a hash table using linear probing becomes slow when it is nearly full.", ans: "<ul><li>more collisions, and filled slots form clusters</li><li>a search must probe along a long cluster before finding the key (or an empty slot)</li></ul>" },
     ]
