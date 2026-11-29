@@ -59,6 +59,22 @@ function runQuake(b, ag, dur = 22) { const dt = 0.002; for (let t = 0; t < dur; 
 // Steady-state roof amplitude under sine shaking (used for the resonance curves)
 function sineResponse(o, f, pga) { const b = new Building(o), dt = Math.min(0.002, 0.02 / f), T = Math.max(14, 28 / f); let pk = 0; for (let t = 0; t < T; t += dt) { b.step(dt, pga * G * Math.sin(6.283 * f * t)); if (t > T * .7) pk = Math.max(pk, Math.abs(b.roof())); } return b.collapsed >= 0 ? NaN : pk; }
 
+/* Theory for the resonance curve: the steady swing of a bolted-down building under sine shaking, worked out exactly.
+   For shaking at angular frequency w every floor swings at w too, so each equation  m a = (column forces) − m ag  becomes
+   a complex linear equation (−w²m + iwc + k terms) X = −m A: one per floor, solved down the stack (the Thomas algorithm).
+   Returns the roof's swing in metres for a peak ground acceleration of pga (in g). */
+function sineTheory(n, f, pga, zeta = 0.03) {
+  const k = K_STOREY, w = 6.283 * f, w1 = 2 * Math.sqrt(k / M_FLOOR) * Math.sin(Math.PI / (2 * (2 * n + 1))), c = 2 * zeta / w1 * k;
+  const off = [-k, -w * c];                                                  // coupling between neighbouring floors, as [real, imaginary]
+  const mul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]], div = (a, b) => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; }, sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+  const cp = [], dp = [];
+  for (let j = 0; j < n; j++) {
+    const s = j < n - 1 ? 2 : 1, diag = [s * k - w * w * M_FLOOR, s * w * c], rhs = [-M_FLOOR * pga * G, 0];
+    const den = j ? sub(diag, mul(off, cp[j - 1])) : diag;
+    cp.push(div(off, den)); dp.push(div(j ? sub(rhs, mul(off, dp[j - 1])) : rhs, den));
+  }
+  let x = dp[n - 1]; return Math.hypot(x[0], x[1]);                          // back-substitution is only needed for the lower floors: the roof is the last unknown
+}
 // ---------------------------------------------------------------- page
 let blds = [], sel = 1, mode = "sine", t = 0, phase = 0, fNow = 1, xg = 0, vg = 0, agNow = 0, eq = null, hand = 0, handOn = false, rate = 1, hist, curves = [], dust = []; const S = {};
 const BCOL = ["#5ad1ff", "#ffb454", "#c4a1ff"];
@@ -80,7 +96,7 @@ const ui = K.app({
       run: (n, r) => { const b = new Building({ n, zeta: 0.005 }), ag = quake(r, b.f1 * (0.6 + r()), 0.02, 6), dt = 0.002; let z = 0, t0 = null, t1 = 0, last = 0; for (let t = 0; t < 26; t += dt) { b.step(dt, ag(t)); const x = b.roof(); if (t > 8 && last < 0 && x >= 0) { z++; if (t0 == null) t0 = t; t1 = t; } last = x; } return z > 1 ? (z - 1) / (t1 - t0) : null; },
       note: "The tremor is random, so higher modes of vibration are excited by different amounts each time and add extra wiggles to the count. For tall buildings f ≈ constant ÷ number of storeys." },
     { title: "Resonance curve", question: "At what shaking frequency does a 5-storey building respond most?", how: "Steady sine shaking at 0.05 g. The roof's steady swing is recorded. Damping ratio is varied a little between runs (2–4%).", xLabel: "shaking frequency (Hz)", yLabel: "roof swing (cm)", xs: [0.4, 0.7, 0.9, 1.1, 1.2, 1.28, 1.36, 1.5, 1.8, 2.2, 2.8, 3.74, 4.5], reps: 4, yMin: 0,
-      run: (f, r) => sineResponse({ n: 5, zeta: 0.02 + r() * 0.02 }, f, 0.05) * 100, note: "Near resonance the height of the peak is set almost entirely by damping, so small differences in damping give large differences in swing. Away from resonance damping hardly matters. (The small bump near 3.7 Hz is the second mode.)" },
+      theory: f => sineTheory(5, f, 0.05) * 100, theoryLabel: "steady-state theory (3% damping)", run: (f, r) => sineResponse({ n: 5, zeta: 0.02 + r() * 0.02 }, f, 0.05) * 100, note: "Near resonance the height of the peak is set almost entirely by damping, so small differences in damping give large differences in swing. Away from resonance damping hardly matters. (The small bump near 3.7 Hz is the second mode.) The dashed line is the exact steady swing at 3% damping. Far above resonance the runs sit a little above it: the start-up wobble at the building\'s own frequency has not quite died away when the swing is measured." },
     { title: "Soft soil: who is at risk?", question: "On soft ground (slow 0.7 Hz shaking), which heights collapse?", how: "Random 0.3 g earthquakes. Result = 1 if the building collapses, so the mean is the probability of collapse.", xLabel: "storeys", yLabel: "probability of collapse", xs: [1, 2, 3, 4, 6, 8, 10, 12], reps: 25, yMin: 0, yMax: 1.05,
       run: (n, r) => runQuake(new Building({ n }), quake(r, 0.7, 0.3)).collapsed >= 0 ? 1 : 0, note: "Every earthquake is different: its mix of frequencies sometimes lands on a building's natural frequency and sometimes misses it." },
     { title: "Hard rock: who is at risk?", question: "On rock (fast 3 Hz shaking), which heights collapse?", how: "Random, stronger (0.6 g) earthquakes with fast shaking. Result = 1 if the building collapses.", xLabel: "storeys", yLabel: "probability of collapse", xs: [1, 2, 3, 4, 6, 8, 10, 12], reps: 25, yMin: 0, yMax: 1.05,
