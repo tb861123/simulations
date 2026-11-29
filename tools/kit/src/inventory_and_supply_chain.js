@@ -158,9 +158,12 @@ function drawStock(c, w, h) {
   TX(c, `Bar-gate stock graph (last 90 days) · day ${ST.day}`, L, 30, "#eef2f8", "left", "600 14px");
   c.strokeStyle = "#2a3550"; c.lineWidth = 1; const st = smax > 500 ? 100 : smax > 200 ? 50 : 25;
   for (let s = 0; s <= smax; s += st) { c.beginPath(); c.moveTo(L, Y(s)); c.lineTo(R, Y(s)); c.stroke(); TX(c, s, L - 6, Y(s) + 4, "#8fa0bf", "right", "11px"); }
-  const hl = (v, col, lab, dash) => { c.strokeStyle = col; c.setLineDash(dash || [6, 4]); c.lineWidth = 1.5; c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(R, Y(v)); c.stroke(); c.setLineDash([]); TX(c, lab, R + 6, Y(v) + 4, col, "left", "600 12px"); };
+  const labs = [], hl = (v, col, lab, dash) => { c.strokeStyle = col; c.setLineDash(dash || [6, 4]); c.lineWidth = 1.5; c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(R, Y(v)); c.stroke(); c.setLineDash([]); labs.push({ y: Y(v) + 4, col, lab }); };
   if (!P.jit) hl(rol(P) + P.Q - P.d * P.L, "#7ee787", "maximum ≈ " + Math.round(rol(P) + P.Q - P.d * P.L), [2, 3]);
   hl(rol(P), "#ffd166", `re-order level ${rol(P)}`); hl(P.buf, "#ff9a5a", `buffer stock ${P.buf}`);
+  // write the labels, nudged apart if two lines are close (e.g. maximum = re-order level with a long lead time)
+  labs.sort((a, b) => a.y - b.y); for (let i = 1; i < labs.length; i++) labs[i].y = Math.max(labs[i].y, labs[i - 1].y + 15);
+  for (const q of labs) TX(c, q.lab, R + 6, q.y, q.col, "left", "600 12px");
   // stock line: falls during the day, jumps at deliveries (drawn as steps, like a bar-gate graph)
   c.strokeStyle = "#5ad1ff"; c.lineWidth = 2.4; c.beginPath(); let prev = null;
   for (const [d, s] of H) { if (prev == null) c.moveTo(X(d - 1), Y(s)); else { c.lineTo(X(d - 1), Y(prev)); } c.lineTo(X(d), Y(s)); prev = s; }

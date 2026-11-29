@@ -10,6 +10,7 @@ Open `luck-and-skill.html` in Chrome or Edge. Nothing to install; works offline.
 
 - **Controls**: the live model, with sliders and direct manipulation on the picture.
 - **Investigate**: one-click investigations, each with a question first and "what to look for" after.
+- **Revise**: key ideas (luck and skill, leagues and cups, regression to the mean, fair tests) and exam-style questions with mark schemes. This is statistics beyond the PE specs, so there is no Standard / Advanced switch.
 - **📊 Batch run**: many runs without drawing, plotted against theory with mean, SD and standard error; CSV export.
 - **The model**: the rules, equations, assumptions and simplifications.
 
@@ -24,5 +25,6 @@ simulation under **The model**.
 
 This is a ★ enhanced simulation built with the shared kit. Edit
 `tools/kit/src/luck_and_skill.js`, then run `node build.js` inside `tools/kit/`. Do not
-edit the HTML by hand. It replaced an earlier version (see the git history),
-and has no `worksheets.html` yet.
+edit the HTML by hand. It replaced an earlier version (see the git history).
+`worksheets.html` holds a printable sheet for every investigation and batch experiment, with teacher notes
+(regenerate with `node worksheets.js luck_and_skill` in `tools/kit/`).

@@ -755,7 +755,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       let k = 0; for (const [m, c] of mcards) { const on = m.lvl !== "adv" || ui.level === "adv"; c.style.display = on ? "" : "none"; if (on) { k++; if (!c.classList.contains("done")) c.querySelector("em").textContent = k; } }
       if (!o.revise) return; const P = panes.revise, see = x => x.lvl !== "adv" || ui.level === "adv", tagName = { std: "std", adv: "adv", beyond: "beyond" };
       P.innerHTML = (o.levels ? `<p class="k-spec">${o.levels.specs[ui.level]}</p>` : "") + `<h3>Key ideas</h3>` + o.revise.ideas.filter(see).map(x => `<div class="k-idea"><span class="k-tag ${tagName[x.lvl]}">${x.tag}</span> ${val(x.text)}</div>`).join("") +
-        `<h3>Exam practice</h3>` + o.revise.questions.filter(see).map((x, i) => `<div class="k-mcard k-q"><h4><em>${i + 1}</em><span class="k-tag ${tagName[x.lvl]}">${x.lvl === "adv" ? "A level" : "GCSE"}</span><span class="k-marks">[${x.marks} mark${x.marks > 1 ? "s" : ""}]</span></h4><p>${val(x.q)}</p><details><summary>Mark scheme</summary>${val(x.ans)}</details></div>`).join("");
+        `<h3>Exam practice</h3>` + o.revise.questions.filter(see).map((x, i) => `<div class="k-mcard k-q"><h4><em>${i + 1}</em><span class="k-tag ${tagName[x.lvl]}">${x.lvl === "adv" ? "A level" : x.lvl === "beyond" ? "Beyond the spec" : "GCSE"}</span><span class="k-marks">[${x.marks} mark${x.marks > 1 ? "s" : ""}]</span></h4><p>${val(x.q)}</p><details><summary>Mark scheme</summary>${val(x.ans)}</details></div>`).join("");
       if (o.revise.questions.some(x => typeof x.q === "function")) btn(P, "↻ Use the numbers on screen now", renderLevel, "small");
     }
     if (o.levels) { const lg = $("div", "k-group k-level"); panes.controls.append(lg); const sg = seg(lg, { value: ui.level, options: [["std", o.levels.std], ["adv", o.levels.adv]], on: v => { ui.level = v; try { localStorage.setItem("k-level", v); } catch (e) { } hint.textContent = o.levels.specs[v]; renderLevel(); ui.onLevel && ui.onLevel(v); } }); const hint = $("small", "", o.levels.specs[ui.level]); hint.style.cssText = "display:block;color:var(--muted);font-size:11.5px;margin-top:-4px"; lg.append(hint); ui.setLevel = v => sg.set(v, true); }
@@ -1034,9 +1034,12 @@ function drawStock(c, w, h) {
   TX(c, `Bar-gate stock graph (last 90 days) · day ${ST.day}`, L, 30, "#eef2f8", "left", "600 14px");
   c.strokeStyle = "#2a3550"; c.lineWidth = 1; const st = smax > 500 ? 100 : smax > 200 ? 50 : 25;
   for (let s = 0; s <= smax; s += st) { c.beginPath(); c.moveTo(L, Y(s)); c.lineTo(R, Y(s)); c.stroke(); TX(c, s, L - 6, Y(s) + 4, "#8fa0bf", "right", "11px"); }
-  const hl = (v, col, lab, dash) => { c.strokeStyle = col; c.setLineDash(dash || [6, 4]); c.lineWidth = 1.5; c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(R, Y(v)); c.stroke(); c.setLineDash([]); TX(c, lab, R + 6, Y(v) + 4, col, "left", "600 12px"); };
+  const labs = [], hl = (v, col, lab, dash) => { c.strokeStyle = col; c.setLineDash(dash || [6, 4]); c.lineWidth = 1.5; c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(R, Y(v)); c.stroke(); c.setLineDash([]); labs.push({ y: Y(v) + 4, col, lab }); };
   if (!P.jit) hl(rol(P) + P.Q - P.d * P.L, "#7ee787", "maximum ≈ " + Math.round(rol(P) + P.Q - P.d * P.L), [2, 3]);
   hl(rol(P), "#ffd166", `re-order level ${rol(P)}`); hl(P.buf, "#ff9a5a", `buffer stock ${P.buf}`);
+  // write the labels, nudged apart if two lines are close (e.g. maximum = re-order level with a long lead time)
+  labs.sort((a, b) => a.y - b.y); for (let i = 1; i < labs.length; i++) labs[i].y = Math.max(labs[i].y, labs[i - 1].y + 15);
+  for (const q of labs) TX(c, q.lab, R + 6, q.y, q.col, "left", "600 12px");
   // stock line: falls during the day, jumps at deliveries (drawn as steps, like a bar-gate graph)
   c.strokeStyle = "#5ad1ff"; c.lineWidth = 2.4; c.beginPath(); let prev = null;
   for (const [d, s] of H) { if (prev == null) c.moveTo(X(d - 1), Y(s)); else { c.lineTo(X(d - 1), Y(prev)); } c.lineTo(X(d), Y(s)); prev = s; }

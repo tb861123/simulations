@@ -72,7 +72,8 @@ if the two would overlap. The stage also carries a CSS variable
 is none), so an HTML panel laid over the stage can start below it, e.g.
 `padding-top: max(12px, calc(var(--k-banner-h, 0px) + 10px))` (Tropical Storms'
 "Three real storms" cards). A canvas drawing can read the same height in pixels with `ui.bannerH()` and start its
-top labels below it (Revolutions and Unrest, Population and Famine, Arms Races). `ui.hideTip()` hides the floating hint straight
+top labels below it (Revolutions and Unrest, Population and Famine, Arms Races, Cash-Flow Forecast's table,
+Investment Appraisal's table and decision tree). `ui.hideTip()` hides the floating hint straight
 away, for a view where it no longer applies.
 
 A canvas picture laid out at fixed positions can be kept clear of the question with
@@ -103,7 +104,9 @@ Pass `levels: { std, adv, specs: { std, adv } }` to `K.app` for a Standard /
 Advanced switch (`ui.level`, `ui.onLevel`); investigations with `lvl: "adv"`
 are hidden at Standard. Pass `revise: { ideas: [{ lvl, tag, text }],
 questions: [{ lvl, q, marks, ans }] }` for a Revise tab; `q` and `ans` may be
-functions so that questions can use the numbers on screen.
+functions so that questions can use the numbers on screen. A question with `lvl: "beyond"` is tagged "Beyond the spec"
+(`adv` is tagged "A level", anything else "GCSE"). A page without levels can still have a Revise tab
+(Luck, Skill and the League).
 
 ## Worksheets
 

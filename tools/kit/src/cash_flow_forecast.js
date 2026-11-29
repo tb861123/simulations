@@ -174,7 +174,8 @@ function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
   if (!F) return;
   const lw = 168, x0 = 16, cw = (w - lw - x0 - 16) / 12, rows = [["Cash sales", "cashSales", 1], ["Credit sales paid", "debtors", 1], ["Loans / capital", "loan", 1], ["Total inflows", "inT", 2], ["Materials", "mats", -1], ["Wages", "wages", -1], ["Rent", "rent", -1], ["Equipment, loan, interest", "other", -1], ["Total outflows", "outT", -2], ["Net cash flow", "net", 3], ["Opening balance", "open", 3], ["Closing balance", "close", 4]];
-  const T = 70, rh = Math.min(19, (h * 0.55 - T) / 13);
+  // the table starts below an investigation's question box (--k-banner-h), squeezing its rows a little, so no month is hidden
+  const bh = ui.bannerH(), T = Math.max(70, bh + 18), rh = Math.min(19, Math.max(13, (h * (bh ? 0.66 : 0.55) - T) / 13));
   TX(c, `${BIZ[P.biz].name}: cash-flow forecast for the year (£)`, x0, 24, "#eef2f8", "left", "600 14px");
   TX(c, "red = overdrawn · the actual year runs below, month by month", x0, 42, "#8fa0bf", "left", "11.5px");
   MON.forEach((mn, i) => { const x = x0 + lw + i * cw; if (i === Math.min(mNow, 11) && mNow < 12) { c.fillStyle = "rgba(90,209,255,0.10)"; c.fillRect(x, T - 15, cw, rh * 13 + 4); } TX(c, mn, x + cw - 6, T, "#cfd8ea", "right", "600 12px"); });
