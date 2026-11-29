@@ -77,7 +77,10 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 2, q: "Explain why a designer would use 95th percentile data for the width of a cinema seat.", ans: "<ul><li>Seat width is a clearance dimension (1)</li><li>if it fits the largest users it fits everyone smaller; 5th percentile would exclude most people (1).</li></ul>" },
+      { lvl: "std", marks: 2, q: "A designer is deciding how high to put a shelf in a supermarket so that customers can reach it. Which percentile should be used, and why?", ans: "<ul><li>The 5th percentile (of reach/stature, from the smallest users, usually women) (1)</li><li>because if the smallest people can reach it, everyone taller can too (1).</li></ul>" },
+      { lvl: "std", marks: 3, q: "Use the data: the 5th percentile popliteal height of women is 364 mm and the 95th percentile of men is 481 mm; shoes add 25 mm. Calculate the range an adjustable chair seat should cover, and explain why the seat is adjustable rather than fixed at the average.", ans: "<ul><li>364 + 25 = 389 mm to 481 + 25 = 506 mm (about 390–505 mm) (1)</li><li>A fixed 'average' seat suits only people near the middle (about a third of adults) (1)</li><li>shorter users' feet dangle and taller users' knees rise; adjustment fits about 90% (1).</li></ul>" },
       { lvl: "adv", marks: 3, q: () => `Women's ${DIM.stature.name} has mean ${DIM.stature.f[0]} mm and SD ${DIM.stature.f[1]} mm. Calculate the 95th percentile.`, ans: () => `<ul><li>95th = mean + 1.645 × SD (1)</li><li>= ${DIM.stature.f[0]} + 1.645 × ${DIM.stature.f[1]} (1)</li><li>= ${Math.round(DIM.stature.f[0] + 1.645 * DIM.stature.f[1])} mm (1)</li></ul>` },
+      { lvl: "adv", marks: 3, q: "A class of 30 students measure their forward reach and use the second-smallest value as the 5th percentile for a control-panel design. Evaluate this method.", ans: "<ul><li>Only one or two people lie below the 5th percentile in 30, so the estimate is very uncertain (±13 mm or so in this model) (1)</li><li>and the sample (one age group, one school) may not represent the real users (1)</li><li>better: use large published datasets, or mean − 1.645 SD if the data are normal; test with the actual user group (1).</li></ul>" },
       { lvl: "adv", marks: 6, q: "A designer is creating an office chair for an international company. Discuss how anthropometric data should be used.", ans: "<ul><li>Identify users: adults of both sexes and different nationalities (different datasets); disabled users.</li><li>Seat height adjustable from 5th percentile female to 95th percentile male popliteal height (+ shoes); seat width 95th percentile hip breadth (female).</li><li>Seat depth for 5th percentile buttock–popliteal length; test with users; consider comfort over time and posture (ergonomics).</li></ul>" }
     ]
   },
@@ -132,7 +135,7 @@ function figure(c, x, y, s, who, pose, col, alpha = 1) {
 }
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, b = BRIEFS[P.brief], d = design(); c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
-  TX(c, `${b.name} · ${POPS[P.pop]} · ${b.tip}`, 20, 30, "#eef2f8", "left", "600 14px");
+  TX(c, `${b.name} · ${POPS[P.pop]}`, 20, 30, "#eef2f8", "left", "600 14px"); TX(c, b.tip, 20, 50, "#ffd166", "left", "12px");   // two lines, so the title stays clear of the formula box
   // the scene (left)
   const floor = h - 50, s = (h - 110) / 2300, x0 = 90; c.strokeStyle = "#55627f"; c.beginPath(); c.moveTo(20, floor); c.lineTo(w * 0.55, floor); c.stroke();
   const sexP = P.sex, mk = q => { const o = { sex: sexP }; for (const k in DIM) o[k] = pct(k, sexP, q); return o; };
@@ -156,7 +159,7 @@ function draw() {
     TX(c, d.b > d.a ? `${d.a}–${d.b} mm` : `${d.a} mm`, wx + 140, floor - d.b * s - 10, "#ffd166", "center", "600 13px");
     figure(c, wx - 30, floor, s, small, "stand", "#8fa0bf", 0.35); figure(c, wx - 70, floor, s, big, "stand", "#8fa0bf", 0.35); figure(c, wx - 50, floor, s, you, "stand", col);
   }
-  TX(c, `shown: ${P.p}th percentile ${{ f: "woman", m: "man", c: "child aged 11" }[P.sex]} (green = accommodated) · faint: 5th percentile woman and 95th percentile man`, 20, h - 18, "#8fa0bf", "left", "11.5px");
+  TX(c, `shown: ${P.p}th percentile ${{ f: "woman", m: "man", c: "child aged 11" }[P.sex]} (green = fits)`, 20, h - 30, "#8fa0bf", "left", "11.5px"); TX(c, "faint: 5th percentile woman and 95th percentile man", 20, h - 14, "#8fa0bf", "left", "11.5px");
   // the crowd (right): each dot a person, by the dimension that matters
   const gx = w * 0.58, gw = w - gx - 20, gy = 104, gh = h - 180, dm = b.dim, vals = crowd.map(q => b.need(q)), lo = Math.min(...vals), hi = Math.max(...vals);
   TX(c, `${P.n} simulated users: ${DIM[dm].name}`, gx, gy - 14, "#eef2f8", "left", "600 12.5px");

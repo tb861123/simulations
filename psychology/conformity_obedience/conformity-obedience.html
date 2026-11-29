@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,14 +786,21 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -940,7 +947,7 @@ const ui = K.app({
   batch: [
     { title: "Asch: group size", question: "What percentage of critical answers conform, for different numbers of confederates?", how: "Each point: 40 simulated participants × 12 critical trials.", xLabel: "number of confederates", yLabel: "% conforming answers", xs: [1, 2, 3, 4, 6, 8, 12, 15], reps: 4, yMin: 0, yMax: 60, theory: n => 100 * PEOPLE_A / (PEOPLE_A + PEOPLE_B) * SIZE[n] * (1 + 1.2 * (DEF.diff - 0.3)), theoryLabel: "model average", run: (n, r) => { let k = 0; for (let i = 0; i < 40; i++) k += aschPerson(r, Object.assign({}, DEF, { n })).k; return 100 * k / 480; }, note: "Rises steeply to 3 then plateaus, as Asch found. Each point is one study of 40 people, so the points scatter around the model's average." },
     { title: "Asch: who never conforms?", question: "In a study of 40, what fraction of participants never conform on any of the 12 critical trials?", how: "Each run: one study of 40 (6 confederates).", yLabel: "fraction who never conformed", reps: 300, bins: 20, theory: 0.25, theoryLabel: "Asch: about 25%", run: (x, r) => { let k = 0; for (let i = 0; i < 40; i++) if (aschPerson(r, DEF).k === 0) k++; return k / 40; }, note: "Close to a quarter on average: people differ a lot in their tendency to conform. Samples of 40 give anything from about 10% to 40%." },
-    { title: "Milgram's variations", question: "What percentage obey to 450 V in each condition? (1 baseline, 2 same room, 3 touch, 4 phone, 5 office, 6 ordinary clothes, 7 rebel peers)", how: "Each point: a sample of 40 participants.", xLabel: "condition", yLabel: "% obedient to 450 V", xs: [1, 2, 3, 4, 5, 6, 7], reps: 4, yMin: 0, yMax: 100, theory: k => 100 * Object.values(MILG)[Math.round(k) - 1].p, theoryLabel: "Milgram's percentages", run: (k, r) => { const cnd = Object.keys(MILG)[k - 1]; let o = 0; for (let i = 0; i < 40; i++) if (milgramStop(r, cnd) === 450) o++; return 100 * o / 40; }, note: "Samples of 40 vary by about ±7 percentage points, so small differences between real variations (each run with 40 people) should be interpreted carefully." },
+    { title: "Milgram's variations", question: "What percentage obey to 450 V in each condition? (1 baseline, 2 same room, 3 touch, 4 phone, 5 office, 6 ordinary clothes, 7 rebel peers)", how: "Each point: a sample of 40 participants.", xLabel: "condition", yLabel: "% obedient to 450 V", xs: [1, 2, 3, 4, 5, 6, 7], reps: 10, yMin: 0, yMax: 100, theory: k => 100 * Object.values(MILG)[Math.round(k) - 1].p, theoryLabel: "Milgram's percentages", run: (k, r) => { const cnd = Object.keys(MILG)[k - 1]; let o = 0; for (let i = 0; i < 40; i++) if (milgramStop(r, cnd) === 450) o++; return 100 * o / 40; }, note: "Samples of 40 vary by about ±7 percentage points, so small differences between real variations (each run with 40 people) should be interpreted carefully." },
     { title: "Consistency and minority influence (A level)", question: "After 300 rounds, what share of the population holds the minority view, for different levels of consistency?", how: "Each point: one population of 100 with a committed minority of 4.", xLabel: "consistency of the minority", yLabel: "share holding the minority view", xs: [0.1, 0.3, 0.5, 0.7, 0.9, 1], reps: 4, yMin: 0, yMax: 1, run: (c, r) => { const s = minoritySim(r, Object.assign({}, DEF, { consist: c }), 300); return s.hist[s.hist.length - 1]; }, note: "Little change until the minority is quite consistent; then conversions snowball. The model's rates are chosen to show the pattern, not fitted to data." },
   ],
   revise: {
@@ -952,6 +959,9 @@ const ui = K.app({
       { lvl: "adv", tag: "Issues", text: "Ethics: Milgram and Asch used deception; Milgram's participants were distressed, and the right to withdraw was undermined by prods. Today these studies would need careful justification, debriefing and protection from harm." },
     ],
     questions: [
+      { lvl: "std", marks: 4, q: "Explain the difference between normative and informational social influence, using Asch's line study and a harder task as examples.", ans: "<ul><li>Normative: conforming to be liked or accepted, to avoid rejection (1); in Asch's study many knew the answer was wrong but went along publicly (compliance): conformity fell when answers were written privately (1)</li><li>Informational: conforming because others are thought to be right, when unsure (1); when the lines were made more similar (harder), conformity rose: people looked to the group for the answer (internalisation) (1)</li></ul>" },
+      { lvl: "std", marks: 3, q: "In a replication of Asch's study, 12 of 40 participants never conformed on any of the 12 critical trials. Calculate the percentage, and compare it with Asch's finding.", ans: "<ul><li>12 ÷ 40 × 100 = 30% never conformed (1)</li><li>Asch found about 25% never conformed (1)</li><li>so slightly more independence; with only 40 people the difference could easily be chance (or reflect a different culture/era) (1)</li></ul>" },
+      { lvl: "adv", marks: 6, q: "Explain how minority influence can lead to social change. Refer to consistency, commitment and flexibility.", ans: "<ul><li>Consistency: the minority keeps the same view over time and among its members, making the majority rethink (Moscovici's blue-green slides: 8% consistent vs 1% inconsistent).</li><li>Commitment: personal sacrifice shows the minority believes it (augmentation principle).</li><li>Flexibility: rigid minorities are dismissed; some compromise is more persuasive (Nemeth).</li><li>Deeper processing leads to internalisation; as more convert, the snowball effect turns the minority view into the majority (e.g. suffragettes), then social norms change.</li></ul>" },
       { lvl: "std", marks: 3, q: () => { if (P.mode !== "asch" || !people.length) return "In Asch's study, 25% of participants never conformed. Explain what this suggests about conformity."; const k = people.reduce((a, b) => a + b.k, 0), nv = people.filter(p => !p.k).length; return `In your simulated study (${P.people} participants, ${P.n} confederates${P.dissent ? ", one dissenter" : ""}), ${(100 * k / (12 * P.people)).toFixed(1)}% of critical answers conformed and ${nv} participants never conformed. What do these results suggest?`; }, ans: "<ul><li>a substantial minority of answers conformed even though the correct answer was obvious</li><li>but many people resisted, and there are large individual differences</li><li>situational factors (group size, unanimity, difficulty) change the level of conformity</li></ul>" },
       { lvl: "std", marks: 4, q: "Explain how two situational variables affect obedience, referring to Milgram's variations.", ans: "<ul><li>proximity: with the learner in the same room obedience fell to 40% (touch 30%): the consequences are harder to ignore</li><li>location: in a run-down office building 47.5%: less legitimate setting</li><li>uniform: an ordinary-clothed experimenter: 20%: less perceived legitimate authority</li><li>(any two, each explained)</li></ul>" },
       { lvl: "adv", marks: 6, q: "Discuss the role of consistency in minority influence, referring to research.", ans: "<ul><li>Moscovici (1969): a consistent minority calling blue slides 'green' produced 8.4% green answers; inconsistent only 1.25%</li><li>consistency makes others rethink (deeper processing, internalisation)</li><li>commitment and flexibility also matter (Nemeth: a rigid minority is less persuasive)</li><li>snowball effect explains social change (e.g. suffragettes)</li><li>evaluation: artificial tasks, and lab groups lack real-world power and history</li></ul>" },
@@ -994,7 +1004,7 @@ function draw() {
     // the line task and the group around the table
     const lx = w * 0.12, ly = 40, L = 110 + 0, cmp = [L * (1.05 + 0.5 * (1 - P.diff)), L, L * (0.95 - 0.4 * (1 - P.diff))].map(v => Math.max(30, v));
     TX(c, "standard", lx, ly + 14, "#8fa0bf", "center", "11px"); c.fillStyle = "#fff"; c.fillRect(lx - 3, ly + 24, 6, L); ["A", "B", "C"].forEach((n, i) => { const x = lx + 70 + i * 50; c.fillRect(x - 3, ly + 24, 6, cmp[i]); TX(c, n, x, ly + 14, "#8fa0bf", "center", "600 12px"); });
-    TX(c, "correct: B · the confederates all say 'A'", lx + 100, ly + L + 50, "#c9d4ea", "center", "12px");
+    TX(c, "correct: B · the confederates all say 'A'", lx + 100, ly + 24 + Math.max(L, ...cmp) + 20, "#c9d4ea", "center", "12px");   // below the longest line, so no line runs through the words
     const cx = w * 0.62, cy = h * 0.3, R = Math.min(w * 0.28, h * 0.2); for (let i = 0; i <= Math.min(P.n, 15); i++) { const a = Math.PI * (0.15 + 0.7 * i / Math.max(1, Math.min(P.n, 15))), x = cx + R * Math.cos(a) * 1.4, y = cy + R * Math.sin(a) * 0.6; const isP = i === Math.min(P.n, 15) - 1 && false; person(c, x, y, 22, i === 0 && P.dissent ? "#7ee787" : "#8fa0bf"); TX(c, i === 0 && P.dissent ? "'B'" : "'A'", x, y - 32, i === 0 && P.dissent ? "#7ee787" : "#ff9aa9", "center", "600 11px"); }
     person(c, cx, cy + R * 0.95, 30, "#ffb454"); TX(c, "real participant", cx, cy + R * 0.95 + 26, "#ffb454", "center", "600 12px");
     // the class's results: one row of 12 trials per participant

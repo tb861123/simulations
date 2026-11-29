@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,14 +786,21 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -935,7 +942,7 @@ const ui = K.app({
     { title: "Retroactive interference", q: "Learn list A, then a very similar list B (synonyms). Then recall A. Compare with no list B. Try dissimilar material.", hint: "Similar new learning disrupts recall of the old list most (McGeoch and McDonald, 1931: synonyms worst, numbers barely interfered).", setup: () => set({ mode: "interf", kind: "retro", sim: 0.9 }) },
     { title: "Proactive interference", q: "Now earlier learning interferes with a new list. Is it as strong as retroactive interference in this model?", hint: "Both reduce recall. Proactive interference builds up over several similar lists (Underwood, 1957: recall of a list fell with the number of lists learned before).", setup: () => set({ mode: "interf", kind: "pro", sim: 0.9 }) },
     { title: "Divers: context-dependent forgetting", q: "Godden and Baddeley (1975): divers learned words on land or under water, and recalled them on land or under water. Which conditions do best?", hint: "Matching contexts (land–land, water–water) recall about 40% more than mismatched ones: the environment acts as a retrieval cue. But the contexts were extremely different, which limits how far the finding generalises (e.g. to exam halls).", setup: () => set({ mode: "cue", state: "context" }) },
-    { lvl: "adv", title: "Design: independent groups", q: "The divers' study used four groups. Why would repeated measures be difficult here? What is the independent variable and the dependent variable?", hint: "IVs: learning context and recall context (2 × 2). DV: words recalled. Repeated measures would need different word lists and counterbalancing (order effects), but give better control of individual differences.", setup: () => set({ mode: "cue", state: "context", people: 40 }) },
+    { lvl: "adv", title: "Design: repeated measures or independent groups?", q: "Godden and Baddeley tested the same 18 divers in all four conditions (repeated measures). This simulation uses four separate groups instead. Identify the IVs and the DV. What problem does each design have, and how can it be dealt with?", hint: "IVs: learning context and recall context (a 2 × 2 design). DV: number of words recalled. Repeated measures (the real study) controls individual differences but risks order effects (practice, fatigue, remembering earlier lists), so G&B used different word lists and counterbalanced the order. Independent groups (this simulation) avoids order effects but differences between the people in each group add noise: run it a few times and watch the means move. ", setup: () => set({ mode: "cue", state: "context", people: 40 }) },
   ],
   batch: [
     { title: "Ebbinghaus forgetting curve", question: "Learn once: what fraction is retained after t days (class average)?", how: "Each point: a class of 30 with individual differences in memory stability.", xLabel: "days since learning", yLabel: "retention", xs: [0, 0.5, 1, 2, 4, 7, 14, 30], reps: 4, yMin: 0, yMax: 1, theory: t => Rf(t, DEF.S0), theoryLabel: "(1 + 3t/S)^−½ for the average person", run: (t, r) => { let s = 0; for (let i = 0; i < 30; i++) s += retentionAt([], DEF.S0, DEF.gain, t, Math.exp(0.25 * r.gauss())); return s / 30; }, note: "Steep then shallow. The class average falls slightly more slowly than the average person's curve, because people with very stable memories keep some for longer." },
@@ -954,6 +961,8 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 4, q: "Explain the difference between proactive and retroactive interference, using an example of each.", ans: "<ul><li>proactive: earlier learning disrupts recall of later learning</li><li>e.g. remembering your old phone number when trying to recall your new one</li><li>retroactive: later learning disrupts recall of earlier learning</li><li>e.g. after learning Spanish vocabulary, French words learned earlier are harder to recall</li></ul>" },
       { lvl: "std", marks: 4, q: () => { if (P.mode !== "cue" || cls.length < 4) return "Godden and Baddeley found matched contexts gave higher recall. Explain this using retrieval failure."; const m = cls.map(a => K.mean(a).toFixed(1)); return `In your simulation the mean recall was: land–land ${m[0]}, land–water ${m[1]}, water–land ${m[2]}, water–water ${m[3]}. Explain these results using retrieval failure.`; }, ans: "<ul><li>matched conditions recall more than mismatched</li><li>the learning context (land or water) is encoded with the words and acts as a cue</li><li>when the recall context differs, the cue is absent, so information is available but not accessible</li><li>this is context-dependent forgetting (encoding specificity)</li></ul>" },
+      { lvl: "std", marks: 3, q: "A student revises a topic four times in one evening before a test a month later. Use research into forgetting to explain why spacing the four sessions out would be better.", ans: "<ul><li>Forgetting is fastest soon after learning (Ebbinghaus's curve) (1)</li><li>reviewing after some forgetting strengthens the memory more, so each spaced review slows the next decline (the spacing effect) (1)</li><li>massed reviews in one evening all happen while the material is still fresh, so the memory stays weak and fades by the test (1)</li></ul>" },
+      { lvl: "adv", marks: 4, q: "Godden and Baddeley (1975) used a repeated measures design with 18 divers. Explain one strength and one weakness of this design for their study.", ans: "<ul><li>Strength: each diver is compared with themselves, so individual differences in memory/diving experience cannot explain the results (1 + 1)</li><li>Weakness: order effects (practice, fatigue, or recalling earlier lists), so they needed different word lists and counterbalancing; a small, specialist sample also limits generalisation (1 + 1)</li></ul>" },
       { lvl: "adv", marks: 6, q: "Discuss interference as an explanation of forgetting.", ans: "<ul><li>describe proactive and retroactive interference; similarity matters</li><li>support: lab experiments (McGeoch and McDonald) with controlled lists</li><li>support from real life: Baddeley and Hitch (1977) rugby players forgot more names of teams with more games in between</li><li>limitation: artificial lists and short intervals: low ecological validity</li><li>limitation: interference may be overcome by cues (Tulving and Psotka), suggesting retrieval failure explains some interference effects</li></ul>" },
     ]
   },

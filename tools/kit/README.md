@@ -51,6 +51,14 @@ gives the same numbers for every x within one repeat (and new ones for the next 
 that should be identical across a sweep, so that only x changes: for example the same winter for every thickness of
 loft insulation. Most experiments ignore it.
 
+## Chart reference lines
+
+`hlines: [{ y, color, label, dash, at }]` in a chart's options draws horizontal
+lines; `at` is `"right"` (default), `"mid"` or `"left"`, so the labels of lines
+that lie close together (a control chart's warning, action and tolerance
+lines) don't print on top of each other. A label too close to the top of the
+plot goes under its line instead of being cut off.
+
 ## Speed control in the header
 
 A simulation's playback-speed control (a `K.slider` or `K.seg`) goes in the
@@ -66,8 +74,9 @@ model setting such as a tempo, a presentation rate or a physical speed.
 "Set it up ▸" on an Investigate card pins its question in a box at the top left
 of the stage. The box has ✕ (close) and – (fold it down to its title line, so
 it stops covering the picture; click the title to open it again). While a
-question is showing, the heads-up box (`ui.hud`, top right) moves down below it
-if the two would overlap. The stage also carries a CSS variable
+question is showing and would overlap the heads-up box (`ui.hud`, top right),
+the question narrows to fit beside it (down to 330 px wide); only if there is
+no room for that does the heads-up box move down below the question. The stage also carries a CSS variable
 `--k-banner-h` (how far below the top of the stage the question ends, `0px` when there
 is none), so an HTML panel laid over the stage can start below it, e.g.
 `padding-top: max(12px, calc(var(--k-banner-h, 0px) + 10px))` (Tropical Storms'

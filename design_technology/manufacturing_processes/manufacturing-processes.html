@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,14 +786,21 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -946,7 +953,10 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 2, q: () => { const p = byK(P.proc); return `${p.name}: tooling ${gbp(p.tool)}, ${gbp(vc(p))} per part. Calculate the cost per unit for ${P.qty.toLocaleString()} stands.`; }, ans: () => { const p = byK(P.proc); return `<ul><li>${gbp(p.tool)} ÷ ${P.qty.toLocaleString()} + ${gbp(vc(p))}</li><li>= ${gbp(unitCost(p, P.qty))}</li></ul>`; } },
       { lvl: "std", marks: 4, q: "Explain why injection moulding is used for mass production but not for prototypes.", ans: "<ul><li>The steel mould is very expensive (1) so the cost is only low per part when spread over many thousands (1).</li><li>Each part is cheap and quick to make, accurate and repeatable (1); a prototype is one part whose design may change, so 3D printing with no tooling is better (1).</li></ul>" },
+      { lvl: "std", marks: 3, q: "A bracket is specified as 60 ± 0.10 mm. Five parts measure 60.04, 59.93, 60.12, 59.98 and 60.10 mm. How many are rejected? Explain why a manufacturer does not simply make the tolerance as tight as possible.", ans: "<ul><li>Limits 59.90 to 60.10 mm, so only 60.12 is rejected (60.10 is on the limit and accepted) (1)</li><li>Tighter tolerances need more accurate (slower, more expensive) processes and checking (1)</li><li>and cause more rejects/scrap; the designer specifies only the accuracy the product needs to fit and work (1).</li></ul>" },
+      { lvl: "std", marks: 2, q: "Give two reasons why a company might choose batch production rather than one-off production for 200 school chairs.", ans: "<ul><li>Lower cost per chair: jigs, templates or moulds are shared over the batch (1)</li><li>Faster and more consistent: repeated operations by less-skilled or automated labour give identical chairs (1).</li></ul>" },
       { lvl: "adv", marks: 3, q: "Process A: tooling £800, £3.20 per part. Process B: tooling £5,000, £1.10 per part. Above what quantity is B cheaper?", ans: "<ul><li>800 + 3.20n = 5,000 + 1.10n (1)</li><li>2.10n = 4,200 (1)</li><li>n = 2,000 parts (1)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "On a control chart of sample means, the warning lines are at ±2σ/√n and the action lines at ±3σ/√n. Five sample means in a row lie above the centre line but inside the warning lines. What should the operator do, and why?", ans: "<ul><li>The process is drifting (a run on one side is unlikely by chance: (½)⁵ ≈ 3%) (1)</li><li>e.g. tool wear or a temperature change, even though no single point is out of limits (1)</li><li>so investigate and adjust/reset the tool before parts go out of tolerance, rather than waiting for an action-line point (1).</li></ul>" },
       { lvl: "adv", marks: 6, q: "Discuss the difference between quality control and quality assurance in the manufacture of a moulded product.", ans: "<ul><li>QC: inspection of parts/samples against tolerances, control charts, rejecting faulty parts; reactive.</li><li>QA: procedures, mould maintenance, training, supplier checks, standards (ISO 9001); proactive, prevents faults.</li><li>Both needed; QA reduces cost of scrap; QC detects drift such as tool wear.</li></ul>" }
     ]
   },
@@ -999,14 +1009,14 @@ function draw() {
   const gx = bx0 + (bx1 - bx0) * 0.55; c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.strokeRect(gx - 22, my - 40, 44, 56); c.lineWidth = 1; TX(c, "gauge", gx, my - 46, "#ffd166", "center", "11px");
   belt.forEach(b => { const x = bx0 + b.x * (bx1 - bx0); if (x > bx1) return; const measured = x > gx; c.fillStyle = measured ? (b.ok ? "#7ee787" : "#ff5c5c") : p.col; c.beginPath(); c.moveTo(x, my + 20); c.lineTo(x + 10, my - 2); c.lineTo(x + 26, my - 2); c.lineTo(x + 18, my + 20); c.fill(); if (measured && !b.ok) TX(c, "✗", x + 14, my - 8, "#ff5c5c", "center", "600 14px"); });
   TX(c, `last part: ${parts.length && parts[parts.length - 1].size ? parts[parts.length - 1].size.toFixed(3) + " mm" : "–"}`, gx, my + 54, "#cfd8ea", "center", "12px");
-  // cost table for every process at this quantity
+  // cost table for every process at this quantity (time in 8-hour working days; 250 working days ≈ 1 year)
   const tx = 30, ty = h * 0.56; let y = ty;
   ["process", "tooling", "per part", "cost per unit", "order total", "time"].forEach((hd, i) => TX(c, hd, tx + [0, 260, 340, 440, 540, 620][i], y, "#8fa0bf", i ? "right" : "left", "11.5px"));
   const best = cheapest(P.qty);
-  PROC.forEach((q, i) => { y = ty + 20 + i * 21; if (q === best) { c.fillStyle = "rgba(126,231,135,0.14)"; c.fillRect(tx - 4, y - 14, 630, 20); } c.fillStyle = q.col; c.fillRect(tx, y - 9, 9, 9); TX(c, q.name + (q.k === P.proc ? "  ◀" : ""), tx + 14, y, "#cfd8ea", "left", (q.k === P.proc ? "600 " : "") + "12px"); TX(c, gbp(q.tool), tx + 260, y, "#cfd8ea", "right", "12px"); TX(c, gbp(vc(q)), tx + 340, y, "#cfd8ea", "right", "12px"); TX(c, gbp(unitCost(q, P.qty)), tx + 440, y, q === best ? "#7ee787" : "#cfd8ea", "right", "600 12px"); TX(c, gbp(unitCost(q, P.qty) * P.qty), tx + 540, y, "#cfd8ea", "right", "12px"); const d = daysToMake(q, P.qty, P.machines); TX(c, d < 365 ? d.toFixed(d < 10 ? 1 : 0) + " days" : (d / 365).toFixed(1) + " years", tx + 620, y, d > 365 ? "#ff8a70" : "#cfd8ea", "right", "12px"); });
-  TX(c, "green row = cheapest per unit at this quantity", tx, y + 22, "#8fa0bf", "left", "11px");
-  // tolerance picture: the distribution of sizes against the tolerance band
-  const dx = w * 0.66, dw = w - dx - 24, dy0 = 110, dh = h * 0.32, sp = Math.max(4 * p.sd + Math.abs(drift), P.tol * 1.4), X = v => dx + (v - 60 + sp) / (2 * sp) * dw;
+  PROC.forEach((q, i) => { y = ty + 20 + i * 21; if (q === best) { c.fillStyle = "rgba(126,231,135,0.14)"; c.fillRect(tx - 4, y - 14, 630, 20); } c.fillStyle = q.col; c.fillRect(tx, y - 9, 9, 9); TX(c, q.name + (q.k === P.proc ? "  ◀" : ""), tx + 14, y, "#cfd8ea", "left", (q.k === P.proc ? "600 " : "") + "12px"); TX(c, gbp(q.tool), tx + 260, y, "#cfd8ea", "right", "12px"); TX(c, gbp(vc(q)), tx + 340, y, "#cfd8ea", "right", "12px"); TX(c, gbp(unitCost(q, P.qty)), tx + 440, y, q === best ? "#7ee787" : "#cfd8ea", "right", "600 12px"); TX(c, gbp(unitCost(q, P.qty) * P.qty), tx + 540, y, "#cfd8ea", "right", "12px"); const d = daysToMake(q, P.qty, P.machines); TX(c, d < 250 ? d.toFixed(d < 10 ? 1 : 0) + " days" : (d / 250).toFixed(1) + " years", tx + 620, y, d >= 250 ? "#ff8a70" : "#cfd8ea", "right", "12px"); });
+  TX(c, "green row = cheapest per unit at this quantity · time in 8-hour working days (250 a year)", tx, y + 22, "#8fa0bf", "left", "11px");
+  // tolerance picture: the distribution of sizes against the tolerance band (its height is limited so it stays clear of the cost table below)
+  const dx = w * 0.66, dw = w - dx - 24, dy0 = 110, dh = Math.max(60, Math.min(h * 0.32, ty - dy0 - 34)), sp = Math.max(4 * p.sd + Math.abs(drift), P.tol * 1.4), X = v => dx + (v - 60 + sp) / (2 * sp) * dw;
   TX(c, "Sizes made (mm) and the tolerance", dx, dy0 - 10, "#eef2f8", "left", "600 12.5px");
   c.fillStyle = "rgba(126,231,135,0.12)"; c.fillRect(X(60 - P.tol), dy0, X(60 + P.tol) - X(60 - P.tol), dh);
   const recent = parts.filter(q => q.size).slice(-200), hg = K.histogram(recent.map(q => q.size), 24, 60 - sp, 60 + sp), hmax = Math.max(1, ...hg.pts.map(q => q[1]));
@@ -1027,8 +1037,8 @@ function charts() {
   const meas = parts.filter(q => q.size); let pts = [];
   if (adv) { for (let i = 0; i + 5 <= meas.length; i += 5) { const g5 = meas.slice(i, i + 5); pts.push([g5[4].n, K.mean(g5.map(q => q.size))]); } }
   else pts = meas.map(q => [q.n, q.size]);
-  const s5 = p.sd / Math.sqrt(5), hl = [{ y: 60 + P.tol, color: "#ff5c5c", label: "tolerance" }, { y: 60 - P.tol, color: "#ff5c5c" }];
-  if (adv) hl.push({ y: 60 + 3 * s5, color: "#ff8a70", label: "action" }, { y: 60 - 3 * s5, color: "#ff8a70" }, { y: 60 + 2 * s5, color: "#ffd166", label: "warning" }, { y: 60 - 2 * s5, color: "#ffd166" });
+  const s5 = p.sd / Math.sqrt(5), hl = [{ y: 60 + P.tol, color: "#ff5c5c", label: "tolerance", at: "left" }, { y: 60 - P.tol, color: "#ff5c5c" }];   // labels at different places along the lines so they never sit on top of each other
+  if (adv) hl.push({ y: 60 + 3 * s5, color: "#ff8a70", label: "action", at: "mid" }, { y: 60 - 3 * s5, color: "#ff8a70" }, { y: 60 + 2 * s5, color: "#ffd166", label: "warning" }, { y: 60 - 2 * s5, color: "#ffd166" });
   chB.draw([{ pts, type: adv ? "line" : "dots", r: 2.5, color: p.col, label: p.name.split(" ")[0] }].concat(adv ? [{ pts, type: "dots", r: 3, color: p.col }] : []), { hlines: hl });
   const cpk = (P.tol - Math.abs(drift)) / (3 * p.sd), best = cheapest(P.qty), days = daysToMake(p, P.qty, P.machines);
   read.set("unit", gbp(unitCost(p, P.qty))); read.set("total", gbp(unitCost(p, P.qty) * P.qty)); read.set("best", best.name); read.set("be", be ? `${Math.round(be).toLocaleString()} parts` : "never (one is always cheaper)");

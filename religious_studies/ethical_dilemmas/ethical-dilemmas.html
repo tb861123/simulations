@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,14 +786,21 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -1020,7 +1027,12 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 4, q: "Explain how a Christian following situation ethics might respond to euthanasia.", ans: "<ul><li>Agape is the only absolute; rules like 'do not kill' serve love (1 + 1).</li><li>Judge each case: if ending life is the most loving act for a suffering patient who asks, it may be right (1); Fletcher supported voluntary euthanasia (1).</li></ul>" },
+      { lvl: "std", marks: 2, q: "Give two types of ethical theory that are absolutist.", ans: "<ul><li>Natural law (Aquinas) (1)</li><li>Kantian ethics / deontology / divine command (1).</li></ul>" },
+      { lvl: "std", marks: 4, q: "Explain two contrasting beliefs about euthanasia.", ans: "<ul><li>Against: sanctity of life: life is a gift from God and only God may take it (Genesis 1:27; 'do not murder') (1); developed: so deliberately ending life is wrong however great the suffering, though palliative care may be given (1).</li><li>For: quality of life/compassion: ending unbearable suffering that the patient chooses is the loving act (situation ethics, agape) (1); developed: autonomy: a competent person has the right to decide about their own death, with safeguards (1).</li></ul>" },
+      { lvl: "std", marks: 5, q: "Explain the difference between absolute and relative morality. Refer to a source of religious or ethical teaching in your answer.", ans: "<ul><li>Absolute: some actions are always right or wrong whatever the situation or consequences (1), e.g. natural law's primary precept to preserve life forbids killing the innocent (1).</li><li>Relative: the right action depends on the situation or its consequences (1), e.g. situation ethics: do whatever is most loving; utilitarianism: the greatest good (1).</li><li>Source, e.g. Fletcher: 'love is the only norm'; or Jesus healing on the Sabbath (Mark 3) putting love before rules; or Exodus 20:13 'do not murder' read as an absolute (1).</li></ul>" },
+      { lvl: "std", marks: 12, q: "'It is always wrong to break a promise.' Evaluate this statement.", ans: "<ul><li>For: Kant: a maxim of breaking promises when convenient cannot be universalised: promising would collapse; trust and cooperation depend on promises (see the society view); Christian teaching on honesty ('let your yes be yes', Matthew 5:37).</li><li>Against: situation ethics: love may require breaking a promise to help someone in need (the injured stranger); act utilitarianism: break it if that does more good; even rule utilitarians allow exceptions to prevent serious harm.</li><li>Weighs the arguments and reaches a justified conclusion (e.g. promises should almost always be kept, but not at the cost of a life).</li></ul>" },
       { lvl: "adv", marks: 15, q: "Explain how the doctrine of double effect distinguishes the switch and footbridge trolley cases.", ans: "<ul><li>Conditions of double effect: nature of the act, intention, means–end, proportionality.</li><li>Switch: diverting is neutral; death foreseen but not intended, not the means; 5 against 1 proportionate.</li><li>Footbridge: the man's death is the means of stopping the trolley; act is killing the innocent; fails the conditions.</li></ul>" },
+      { lvl: "adv", marks: 6, q: "Distinguish between hypothetical and categorical imperatives, and explain why Kant thought only the categorical imperative is moral.", ans: "<ul><li>Hypothetical: 'if you want X, do Y': binds only those with that desire (1 + 1).</li><li>Categorical: 'do Y': binds every rational being whatever they want (1 + 1).</li><li>Morality must be universal and done from duty, not to get something; the good will acts for duty's sake, so moral commands must be categorical (1 + 1).</li></ul>" },
       { lvl: "adv", marks: 40, q: "'Rule utilitarianism is a better approach to moral decision-making than act utilitarianism.' Discuss.", ans: "<ul><li>AO1: Bentham's act utilitarianism and hedonic calculus; Mill's rule utilitarianism, higher pleasures, harm principle.</li><li>AO2: act: flexible, but can justify injustice (footbridge, scapegoat), hard to calculate; rule: protects rights and trust (promising), but rule worship or collapse into act (Smart).</li><li>Evaluation using examples; reasoned conclusion.</li></ul>" }
     ]
   },

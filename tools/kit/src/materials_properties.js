@@ -108,8 +108,12 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 2, q: "Explain why acrylic is not suitable for a child's swing seat.", ans: "<ul><li>Acrylic is brittle / not tough (1)</li><li>so it could crack suddenly under the impact of a child landing, giving sharp edges (1).</li></ul>" },
+      { lvl: "std", marks: 3, q: "A table leg is made from pine. Explain why the designer uses a bigger factor of safety for pine than for a steel leg of the same strength.", ans: "<ul><li>Timber's strength varies a lot from piece to piece (knots, grain direction, moisture) (1)</li><li>so some legs will be much weaker than the typical value (1)</li><li>a bigger factor of safety makes sure even the weakest likely piece is strong enough; steel's strength is consistent (a few %) (1).</li></ul>" },
+      { lvl: "std", marks: 4, q: "Name the working property described: (a) returns to its original shape after the load is removed; (b) can be drawn out into a wire; (c) resists scratching and wear; (d) absorbs energy without breaking.", ans: "<ul><li>(a) elasticity (1)</li><li>(b) ductility (1)</li><li>(c) hardness (1)</li><li>(d) toughness (1)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Glass has a Young's modulus 25 times that of nylon, yet nylon is used for a toy's hinge. Explain why.", ans: "<ul><li>Glass is stiffer but brittle: it snaps with no plastic stretch, so it would crack when the hinge is bent or dropped (1)</li><li>nylon is tough and flexible: it bends and absorbs energy without breaking (1).</li></ul>" },
       { lvl: "adv", marks: 3, q: () => `A ${byK(P.mat).name.toLowerCase()} rod of cross-section 20 mm² carries a load of 1.5 kN. Calculate the stress and the factor of safety against ${byK(P.mat).ys ? "yield" : "fracture"}.`, ans: () => { const m = treated(byK(P.mat), P.treat), s = 1500 / 20, str = m.ys || m.uts; return `<ul><li>σ = F/A = 1500 ÷ 20 = ${s} N/mm² (MPa) (1)</li><li>FoS = ${str.toFixed(0)} ÷ ${s} (1)</li><li>= ${(str / s).toFixed(2)} (1)${str / s < 1 ? ": it would fail" : ""}</li></ul>`; } },
       { lvl: "adv", marks: 2, q: "In a tensile test, a stress of 120 MPa gives a strain of 0.0017. Calculate Young's modulus.", ans: "<ul><li>E = σ/ε = 120 ÷ 0.0017 (1)</li><li>= 70,600 MPa ≈ 71 GPa (aluminium) (1)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Mild steel sheet is cold rolled to make a car-body panel, then needs to be pressed into a deeper shape. Explain what happens to its properties and what must be done.", ans: "<ul><li>Cold rolling work hardens it: yield strength and hardness rise (1)</li><li>but ductility falls, so it may crack if pressed further (1)</li><li>anneal it (heat, then cool slowly) to restore ductility before pressing (1).</li></ul>" },
       { lvl: "adv", marks: 9, q: "A designer is choosing between aluminium and carbon fibre for a bicycle frame. Evaluate the choice.", ans: "<ul><li>Properties: CFRP higher specific stiffness and strength (lighter frame); aluminium ductile, tough, dents rather than cracks, recyclable.</li><li>Manufacture: aluminium tubes welded/hydroformed, cheaper; CFRP laid up in moulds, labour intensive.</li><li>Cost and market: CFRP for racing, aluminium for mid-range; sustainability and repair; justified conclusion.</li></ul>" }
     ]
   },
@@ -189,15 +193,24 @@ const R0 = w => w * 0.5;
 function drawSelect(c, w, h) {
   const b = BRIEFS[P.brief], adv = ui.level === "adv";
   TX(c, `Design brief: ${b.name}: ${b.note}`, 20, 30, "#eef2f8", "left", "600 14px");
-  TX(c, "area needed = the larger of FoS × F ÷ strength and F L ÷ (E × stretch);  mass = ρ A L", R0(w) + 30, 76, "#8fa0bf", "left", "11.5px");
+  TX(c, "area needed = the larger of FoS × F ÷ strength", R0(w) + 30, 62, "#8fa0bf", "left", "11.5px"); TX(c, "and F L ÷ (E × stretch);  mass = ρ A L", R0(w) + 30, 78, "#8fa0bf", "left", "11.5px");   // two lines so it fits beside the chart
   // the selection (Ashby-style) chart, log–log
   const L = 70, R = w * 0.5, T = 60, B = h - 50, xs = P.idx === "Ec" ? [0.3, 100] : [300, 10000], ys = P.idx === "Sρ" ? [5, 3000] : [0.3, 400];
   const X = v => L + Math.log10(v / xs[0]) / Math.log10(xs[1] / xs[0]) * (R - L), Y = v => B - Math.log10(v / ys[0]) / Math.log10(ys[1] / ys[0]) * (B - T);
   c.strokeStyle = "#2a3550"; [0.1, 1, 10, 100, 1000, 10000].forEach(v => { if (v >= xs[0] && v <= xs[1]) { c.beginPath(); c.moveTo(X(v), T); c.lineTo(X(v), B); c.stroke(); TX(c, v, X(v), B + 15, "#8fa0bf", "center", "11px"); } if (v >= ys[0] && v <= ys[1]) { c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(R, Y(v)); c.stroke(); TX(c, v, L - 6, Y(v) + 4, "#8fa0bf", "right", "11px"); } });
   c.strokeStyle = "#cfd8ea"; c.strokeRect(L, T, R - L, B - T);
   TX(c, P.idx === "Ec" ? "cost (£/kg)" : "density (kg/m³)", (L + R) / 2, B + 32, "#8fa0bf", "center", "11.5px"); TX(c, P.idx === "Sρ" ? "strength (MPa)" : "Young's modulus E (GPa)", L, T - 8, "#8fa0bf", "left", "11.5px");
-  if (P.idx !== "Ec") { const ref = P.idx === "Eρ" ? 210 / 7850 : 250 / 7850; c.strokeStyle = "#ffd166"; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(X(xs[0]), Y(ref * xs[0])); c.lineTo(X(xs[1]), Y(ref * xs[1])); c.stroke(); c.setLineDash([]); TX(c, P.idx === "Eρ" ? "same E/ρ as steel" : "same strength/ρ as steel", X(400), Y(ref * 400) - 8, "#ffd166", "left", "11px"); }
-  MAT.forEach(m => { const xv = P.idx === "Ec" ? m.cost : m.rho, yv = P.idx === "Sρ" ? (m.ys || m.uts) : m.E; c.fillStyle = FAMC[m.fam]; c.beginPath(); c.arc(X(xv), Y(yv), 6, 0, 6.3); c.fill(); TX(c, m.name.replace(" (along grain)", "").replace(" (PMMA)", ""), X(xv) + 8, Y(yv) + 4, "#cfd8ea", "left", "10.5px"); });
+  if (P.idx !== "Ec") { const ref = P.idx === "Eρ" ? 210 / 7850 : 250 / 7850; c.strokeStyle = "#ffd166"; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(X(xs[0]), Y(ref * xs[0])); c.lineTo(X(xs[1]), Y(ref * xs[1])); c.stroke(); c.setLineDash([]); TX(c, P.idx === "Eρ" ? "same E/ρ as steel" : "same strength/ρ as steel", X(1800) + 6, Y(ref * 1800) + 16, "#ffd166", "left", "11px"); }
+  // the dots first, then each name where it overlaps no other name or dot and stays inside the chart (right, left, above or below its dot)
+  const pts = MAT.map(m => { const xv = P.idx === "Ec" ? m.cost : m.rho, yv = P.idx === "Sρ" ? (m.ys || m.uts) : m.E; return { m, x: X(xv), y: Y(yv), name: m.name.replace(" (along grain)", "").replace(" (PMMA)", "") }; });
+  pts.forEach(p => { c.fillStyle = FAMC[p.m.fam]; c.beginPath(); c.arc(p.x, p.y, 6, 0, 6.3); c.fill(); });
+  c.font = "10.5px Segoe UI,sans-serif"; const boxes = pts.map(p => [p.x - 6, p.y - 6, p.x + 6, p.y + 6]), hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+  pts.slice().sort((a, b) => a.y - b.y).forEach(p => {
+    const tw = c.measureText(p.name).width, cand = [[p.x + 9, p.y + 4], [p.x - 9 - tw, p.y + 4], [p.x - tw / 2, p.y - 10], [p.x - tw / 2, p.y + 18], [p.x + 9, p.y - 8], [p.x + 9, p.y + 16], [p.x - 9 - tw, p.y - 8], [p.x - 9 - tw, p.y + 16]];
+    let best = null; for (const [lx, ly] of cand) { const bx = [lx - 1, ly - 10, lx + tw + 1, ly + 3]; if (bx[0] < L + 2 || bx[2] > R - 2 || bx[1] < T + 2 || bx[3] > B - 2) continue; if (!boxes.some(q => hit(q, bx))) { best = [lx, ly, bx]; break; } if (!best) best = [lx, ly, bx, true]; }
+    if (!best) best = [p.x + 9, p.y + 4, [p.x + 8, p.y - 6, p.x + 10 + tw, p.y + 7]];
+    boxes.push(best[2]); TX(c, p.name, best[0], best[1], "#cfd8ea", "left", "10.5px");
+  });
   // the design table: area needed, mass, cost; ranked
   const rows = MAT.map(m => ({ m, d: design(m, b, P.fos) })); const mn = Math.min(...rows.map(r => r.d.mass)), cn = Math.min(...rows.map(r => r.d.cost));
   rows.forEach(r => r.score = P.weight * Math.log(r.d.mass / mn) + (1 - P.weight) * Math.log(r.d.cost / cn)); rows.sort((a, b) => a.score - b.score);

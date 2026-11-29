@@ -311,7 +311,7 @@ const K = (() => {
   const tickFmt = (v, step) => { const a = Math.abs(v); if (a >= 1e5 || (a > 0 && a < 1e-3)) return v.toExponential(clamp(Math.floor(Math.log10(a) + 1e-9) - Math.floor(Math.log10(step) + 1e-9), 0, 4)); return v.toFixed(clamp(-Math.floor(Math.log10(step) + 1e-9), 0, 4)); };
   /* chart(parent,{title,xLabel,yLabel,xMin,xMax,yMin,yMax,yZero})  then  .draw(series, extra)
      series: [{pts:[[x,y(,err)]...], type:"line"|"dots"|"bars"|"area"|"err", color, label, dash, width, r, alpha, fillAlpha (area fill, default .22; 1 for solid stacked areas)}]
-     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,...}], bands:[{x0,x1,color}]} */
+     extra:  {xMin..yMax overrides, vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash,at: "right"|"mid"|"left"}], bands:[{x0,x1,color}]} */
   function chart(parent, o = {}) {
     const wrap = $("div", "k-chart"), cv = $("canvas"); wrap.append(cv); parent.append(wrap);
     const ctx = cv.getContext("2d"); let last = [[], {}];
@@ -364,7 +364,7 @@ const K = (() => {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       });
       for (const l of q.vlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(l.x), T); ctx.lineTo(X(l.x), T + ph); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = X(l.x) > L + pw * .7 ? "right" : "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + (ctx.textAlign === "right" ? -5 : 5), T + 4 + (l.row || 0) * 13); } }
-      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || muted; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, L + pw - 5, Y(l.y) - 2); } }
+      for (const l of q.hlines || []) { ctx.strokeStyle = l.color || muted; ctx.setLineDash(l.dash || [5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, Y(l.y)); ctx.lineTo(L + pw, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { /* at: "right" (default), "mid" or "left" along the line, so labels of close lines don't overlap; a label too near the top goes under its line */ const at = l.at || "right", lx = at === "left" ? L + 5 : at === "mid" ? L + pw / 2 : L + pw - 5, low = Y(l.y) - 13 < T; ctx.fillStyle = l.color || muted; ctx.textAlign = at === "left" ? "left" : at === "mid" ? "center" : "right"; ctx.textBaseline = low ? "top" : "bottom"; ctx.fillText(l.label, lx, Y(l.y) + (low ? 2 : -2)); } }
       ctx.restore();
       // title on the left, legend on the right
       ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = text; ctx.font = "11px Segoe UI,system-ui,sans-serif"; let lx = W - R;
@@ -786,14 +786,21 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       hSpeed.style.display = any ? "" : "none";
     }
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
-    // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
-    // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    // an investigation's question (top left) and the heads-up box (top right) must not overlap. First the question narrows to fit
+    // beside the box (if it can stay at least 330 px wide); only if it can't does the box move down below the question, where it
+    // would cover part of the picture. The stage also carries --k-banner-h (the question's height plus a gap, 0px when there is
+    // none) so that HTML panels over the stage can start below it.
     ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
+      if (hudEl) hudEl.style.top = "";
+      if (banner) {
+        const st = stage.getBoundingClientRect(), hb = hudEl && hudEl.style.display !== "none" && hudEl.innerHTML ? hudEl.getBoundingClientRect() : null;
+        const room = hb ? hb.left - st.left - 12 - 10 : Infinity, mw = room >= 330 && room < 520 ? Math.floor(room) + "px" : "";
+        if (banner.style.maxWidth !== mw) banner.style.maxWidth = mw;
+      }
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
-      if (!hudEl) return; hudEl.style.top = "";
-      if (!banner || hudEl.style.display === "none") return;
+      if (!hudEl || !banner || hudEl.style.display === "none") return;
       const a = banner.getBoundingClientRect(), b = hudEl.getBoundingClientRect();
       if (a.right > b.left - 6 && a.bottom > b.top && a.top < b.bottom) hudEl.style.top = (a.bottom - stage.getBoundingClientRect().top + 8) + "px";
     }
@@ -912,6 +919,15 @@ function evaluate(Cc, inp, prev) {
 }
 // 4-bit ripple-carry adder: returns sum bits, carries, and how far the carry rippled
 function ripple(A, B, n = 4) { const s = [], c = [0]; for (let i = 0; i < n; i++) { const a = (A >> i) & 1, b = (B >> i) & 1; s.push(a ^ b ^ c[i]); c.push((a & b) | ((a ^ b) & c[i])); } return { s, c, value: s.reduce((t, bit, i) => t + (bit << i), 0) + (c[n] << n) }; }
+/* Exact expected longest carry chain for random n-bit numbers. Each column independently GENERATES a carry (a = b = 1, chance ¼),
+   PROPAGATES one (a ≠ b, chance ½) or KILLS it (a = b = 0, chance ¼). Track the chance of each (current run, longest so far). */
+function expectedLongestChain(n) {
+  let dist = new Map([["0,0", 1]]);
+  for (let i = 0; i < n; i++) { const nx = new Map(), add = (run, best, p) => { const k = run + "," + Math.max(best, run); nx.set(k, (nx.get(k) || 0) + p); };
+    for (const [k, p] of dist) { const [run, best] = k.split(",").map(Number); add(1, best, p / 4); add(run > 0 ? run + 1 : 0, best, p / 2); add(0, best, p / 4); }
+    dist = nx; }
+  let e = 0; for (const [k, p] of dist) e += +k.split(",")[1] * p; return e;
+}
 function longestCarryChain(A, B, n) { let best = 0, run = 0, carry = 0; for (let i = 0; i < n; i++) { const a = (A >> i) & 1, b = (B >> i) & 1; const gen = a & b, prop = a ^ b; if (gen) { run = 1; } else if (prop && carry) run++; else run = 0; carry = gen | (prop & carry); best = Math.max(best, run); } return best; }
 
 // ---------------- 2. State ----------------
@@ -940,7 +956,7 @@ const ui = K.app({
   ],
   batch: [
     { title: "Does the adder add? (A level)", question: "For random 4-bit numbers, does the ripple-carry adder's 5-bit output equal A + B?", how: "Each run: 50 random pairs; records the fraction correct.", yLabel: "fraction correct", reps: 100, bins: 5, lo: 0.5, hi: 1.05, theory: 1, theoryLabel: "always", run: (x, r) => { let k = 0; for (let i = 0; i < 50; i++) { const a = r.int(16), b = r.int(16); if (ripple(a, b).value === a + b) k++; } return k / 50; }, note: "Always correct, because each full adder implements the column-addition rule exactly. This is a check of the logic, like testing a program." },
-    { title: "How far does the carry ripple? (A level)", question: "Adding two random n-bit numbers, what is the longest run of columns a carry passes through?", how: "Each point: 200 random additions; the mean longest carry chain.", xLabel: "bits n", yLabel: "mean longest carry chain", xs: [4, 8, 12, 16, 20, 24, 30], reps: 4, yMin: 0, theory: n => Math.log2(n) - 1, theoryLabel: "≈ log₂ n − 1", run: (n, r) => { let s = 0; for (let i = 0; i < 200; i++) { let A = 0, B = 0; for (let k = 0; k < n; k++) { if (r() < 0.5) A |= 1 << k; if (r() < 0.5) B |= 1 << k; } s += longestCarryChain(A, B, n); } return s / 200; }, note: "Usually short (about log₂ n − 1), but a ripple-carry adder must wait for the worst case (n columns), which is why fast processors use carry-lookahead adders." },
+    { title: "How far does the carry ripple? (A level)", question: "Adding two random n-bit numbers, what is the longest run of columns a carry passes through?", how: "Each point: 200 random additions; the mean longest carry chain.", xLabel: "bits n", yLabel: "mean longest carry chain", xs: [4, 8, 12, 16, 20, 24, 30], reps: 4, yMin: 0, theory: n => expectedLongestChain(n), theoryLabel: "exact expectation (≈ log₂ n − 0.8)", run: (n, r) => { let s = 0; for (let i = 0; i < 200; i++) { let A = 0, B = 0; for (let k = 0; k < n; k++) { if (r() < 0.5) A |= 1 << k; if (r() < 0.5) B |= 1 << k; } s += longestCarryChain(A, B, n); } return s / 200; }, note: "Usually short (it grows only like log₂ n: the theory line is the exact average, worked out from the chances that each column generates, passes on or stops a carry), but a ripple-carry adder must wait for the worst case (n columns), which is why fast processors use carry-lookahead adders." },
     { title: "Does the flip-flop remember? (A level)", question: "Send random pulses to an SR flip-flop. After each, is Q equal to the last command (set or reset)?", how: "Each run: 40 random pulses (S, R or neither, never both); fraction of times Q matches the last set/reset.", yLabel: "fraction remembered", reps: 100, bins: 5, lo: 0.5, hi: 1.05, theory: 1, theoryLabel: "always", run: (x, r) => { let v = evaluate(CIRC.sr, { S: 0, R: 1 }); v = evaluate(CIRC.sr, { S: 0, R: 0 }, v); let last = 0, ok = 0; for (let i = 0; i < 40; i++) { const u = r(), S = u < 0.33 ? 1 : 0, R = u > 0.66 ? 1 : 0; v = evaluate(CIRC.sr, { S, R }, v); v = evaluate(CIRC.sr, { S: 0, R: 0 }, v); if (S) last = 1; if (R) last = 0; if (v.Q === last) ok++; } return ok / 40; }, note: "The feedback loop keeps Q steady when S = R = 0: a 1-bit memory cell, the basis of registers and static RAM." },
   ],
   revise: {
@@ -954,6 +970,9 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 4, q: "Complete the truth table for X = (A AND B) OR NOT C.", ans: "<ul><li>C = 0: X = 1 in all four rows</li><li>C = 1: X = A AND B</li><li>so X = 0 for ABC = 001, 011, 101</li><li>X = 1 for the other five rows</li></ul>" },
       { lvl: "std", marks: 2, q: () => `Write the output X of the ${CIRC[P.circ].name} for the inputs on screen (${(CIRC[P.circ].inputs || []).map(k => k + " = " + (P[k] | 0)).join(", ")}).`, ans: () => { const Cc = CIRC[P.circ]; if (Cc.ripple) return ""; const v = evaluate(Cc, inputsOf(), state); return `<ul>${Cc.outputs.map(o => `<li>${o[0]} = ${v[o[1]]}</li>`).join("")}</ul>`; } },
+      { lvl: "std", marks: 4, q: "A greenhouse alarm X sounds if the temperature is too high (T = 1) and the window is closed (W = 0), or if the heater is faulty (H = 1). Write a logic expression for X and draw the circuit.", ans: "<ul><li>X = (T AND NOT W) OR H (2: one for each part)</li><li>circuit: W through a NOT gate; that and T into an AND gate (1)</li><li>the AND output and H into an OR gate giving X (1)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Complete the truth table for a NOR gate and state how it is related to the OR gate.", ans: "<ul><li>A B X: 0 0 1, 0 1 0, 1 0 0, 1 1 0 (1)</li><li>NOR = NOT (A OR B): every output of OR is inverted (1)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Use De Morgan's laws and Boolean algebra to simplify NOT(NOT A AND NOT B) AND A.", ans: "<ul><li>De Morgan: NOT(NOT A AND NOT B) = A OR B (1)</li><li>(A + B)·A = A·A + A·B = A + AB (1)</li><li>= A (absorption) (1)</li></ul>" },
       { lvl: "adv", marks: 3, q: "Explain the purpose of feedback in an SR flip-flop and what happens when S = R = 0.", ans: "<ul><li>each NOR gate's output is an input to the other</li><li>so the outputs hold each other in place</li><li>when S = R = 0 the flip-flop keeps its previous state: it stores one bit</li></ul>" },
       { lvl: "adv", marks: 3, q: "Use a Karnaugh map to simplify the full adder carry Cout (1 for ABCin = 011, 101, 110, 111).", ans: "<ul><li>K-map with three overlapping pairs</li><li>pairs AB, A·Cin and B·Cin</li><li>Cout = AB + ACin + BCin</li></ul>" },
     ]
