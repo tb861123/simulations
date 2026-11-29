@@ -204,7 +204,7 @@ else page();
 function page() {
 // ---------------- State ----------------
 let env = { p: P_ATM, B: 0 }, src = "am", mystery = "am", strength = 4, bgOn = true, speed = 1, colourBy = false, labels = false, simT = 0;
-let rnAtoms = 0, pendingPo = [], live = [], countLog = [], countBin = { a: 0, e: 0, mu: 0 }, binT = 0, alphaLens = [], pairDelays = [], measures = [], tool = "look";
+let shownFrom = 0, rnAtoms = 0, pendingPo = [], live = [], countLog = [], countBin = { a: 0, e: 0, mu: 0 }, binT = 0, alphaLens = [], pairDelays = [], measures = [], tool = "look";
 const view = { x: 0, y: 0, s: 1, fit: true };   // camera: centre (cm) and scale (CSS px per cm)
 const R = K.rng((Math.random() * 1e9) | 0);   // the live view's random numbers
 const srcNow = () => src === "mys" ? mystery : src;
@@ -296,7 +296,7 @@ ctl.speed = K.seg(g, { label: "Speed", value: 1, options: [[0.1, "× 0.1"], [0.2
 g = ui.group("Measure");
 ctl.tool = K.seg(g, { value: tool, options: [["look", "✋ Look"], ["ruler", "📏 Ruler"], ["circle", "◯ Circle"]], on: v => setTool(v) });
 K.note(g, "Pause (space bar) to freeze the tracks. Ruler: drag along a track. Circle: click three points on a curved track. Scroll to zoom; with ✋ drag to move.");
-r1 = K.row(g); K.btn(r1, "⤢ Fit view", () => { view.fit = true; }, "small"); K.btn(r1, "✕ Clear", () => { measures = []; showMeasures(); }, "small");
+r1 = K.row(g); K.btn(r1, "⤢ Fit view", () => { view.fit = true; }, "small"); K.btn(r1, "✕ Clear", () => { measures = []; shownFrom = 0; showMeasures(); }, "small");
 K.btn(r1, "⬇ CSV", () => measures.length && K.download("cloud-chamber-measurements.csv", "n,type,value (cm),pressure (kPa),B (T),source\n" + measures.map((m, i) => `${i + 1},${m.type},${m.v.toFixed(3)},${m.p},${m.B},${m.src}`).join("\n")), "small");
 const readM = K.readout(g, [["last", "last measurement"], ["mean", "mean ± SE"], ["pBQr", "p = BQr (last circle)"]]);
 g = ui.group("Show");
@@ -307,7 +307,7 @@ const read = K.readout(g, [["src", "source"], ["rate", "tracks per minute (α ·
 function setTool(v) { tool = v; ctl.tool.set(v); pend = []; ui.hideTip(); }
 function setSpeed(v) { speed = v; ctl.speed.set(v); }
 function setSource(v) { if (v === "mys") { const pool = ["am", "th", "sr", "bi", "co"]; mystery = pool[Math.floor(Math.random() * pool.length)]; } src = v; if (v === "rn" && rnAtoms < 50) rnAtoms += 400; alphaLens = []; pairDelays = []; }
-function setUp(o) { rnAtoms = 0; setSource(o.src); ctl.src.set(o.src); env.p = o.p; ctl.p.set(o.p); env.B = o.B; ctl.B.set(o.B); strength = o.strength; ctl.str.set(o.strength); bgOn = o.bg; ctl.bg.set(o.bg);
+function setUp(o) { rnAtoms = 0; shownFrom = measures.length; setSource(o.src); ctl.src.set(o.src); env.p = o.p; ctl.p.set(o.p); env.B = o.B; ctl.B.set(o.B); strength = o.strength; ctl.str.set(o.strength); bgOn = o.bg; ctl.bg.set(o.bg);
   setSpeed(1); setTool("look"); live = []; pendingPo = []; countLog = []; countBin = { a: 0, e: 0, mu: 0 }; binT = simT; view.fit = true; ui.setPlaying(true); }
 function showMeasures() { const v = measures.map(m => m.v), last = measures[measures.length - 1];
   readM.set("last", last ? `${last.type} ${last.v.toFixed(2)} cm` : "–"); readM.set("mean", v.length ? `${K.mean(v).toFixed(2)} ± ${(v.length > 1 ? K.se(v) : 0).toFixed(2)} cm (n = ${v.length})` : "–");
@@ -378,7 +378,7 @@ function makeTargets() { if (!ok) return; const W = gl.drawingBufferWidth, H = g
 // put a track's droplets into the buffer: about 22 × (dE/dx ÷ 2.8 keV/cm)^0.45 per cm, scattered across the trail's width
 const KIND_COL = { a: 0, e: 1, mu: 2 };
 function seedDroplets(t, t0) {
-  const wid = t.kind === "a" ? 0.04 : 0.012, bright = t.kind === "a" ? 0.11 : 0.75, ci = KIND_COL[t.kind], size = t.kind === "a" ? 1.15 : 1;
+  const wid = t.kind === "a" ? 0.04 : 0.012, bright = t.kind === "a" ? 0.08 : 0.75, ci = KIND_COL[t.kind], size = t.kind === "a" ? 1.15 : 1;
   for (let i = 1; i < t.x.length; i++) { if (!t.vis[i] || !t.vis[i - 1]) continue;
     const dx = t.x[i] - t.x[i - 1], dy = t.y[i] - t.y[i - 1], L = Math.hypot(dx, dy), n = poisson(22 * Math.pow(t.de[i - 1] / 2.8, 0.45) * L, R);
     for (let k = 0; k < n; k++) { const f = R(), o = wid * R.gauss(), nx = L ? -dy / L : 0, ny = L ? dx / L : 0, j = wp * 8;
@@ -475,7 +475,7 @@ function overlay(c) {
     c.globalAlpha = 1; }
   // measurements: the last few rulers and circles
   c.lineWidth = 1.5; c.font = "12px Segoe UI,system-ui,sans-serif";
-  const ms = measures.slice(-4); if (drag && drag.a) ms.push({ type: "length", v: Math.hypot(drag.b[0] - drag.a[0], drag.b[1] - drag.a[1]), a: drag.a, b: drag.b, now: true });
+  const ms = measures.slice(Math.max(shownFrom, measures.length - 4));   // drawn only since the last set-up; all stay in the log if (drag && drag.a) ms.push({ type: "length", v: Math.hypot(drag.b[0] - drag.a[0], drag.b[1] - drag.a[1]), a: drag.a, b: drag.b, now: true });
   for (const m of ms) { c.strokeStyle = c.fillStyle = m.now ? "#ffe066" : "rgba(255,224,102,.55)";
     if (m.type === "length") { const [ax, ay] = toScr(...m.a), [bx, by] = toScr(...m.b); c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); const n = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / n * 5, ny = (bx - ax) / n * 5; c.beginPath(); c.moveTo(ax - nx, ay - ny); c.lineTo(ax + nx, ay + ny); c.moveTo(bx - nx, by - ny); c.lineTo(bx + nx, by + ny); c.stroke(); c.textAlign = "left"; c.textBaseline = "bottom"; c.fillText(m.v.toFixed(2) + " cm", bx + 6, by - 4); }
     else if (m.c) { const [cx, cy] = toScr(m.c.x, m.c.y); c.setLineDash([5, 4]); c.beginPath(); c.arc(cx, cy, m.v * k, 0, 7); c.stroke(); c.setLineDash([]); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText("r = " + m.v.toFixed(2) + " cm", cx, cy - 4); } }
@@ -490,16 +490,17 @@ const chL = K.chart(ui.dock, { title: "Alpha track lengths", xLabel: "length (cm
 let fr = 0;
 function charts() {
   const s = srcNow(), cols = [K.cssVar("--s0"), K.cssVar("--s1"), K.cssVar("--s2")];
-  chC.draw([{ pts: countLog.map(q => [q[0], q[1]]), color: cols[0], label: "alpha" }, { pts: countLog.map(q => [q[0], q[2]]), color: cols[1], label: "electron" }, { pts: countLog.map(q => [q[0], q[3]]), color: cols[2], label: "muon" }], {});
+  const part = simT - binT, now = [countBin.a * 10 / part, countBin.e * 10 / part, countBin.mu * 10 / part], log = part > 2 ? countLog.concat(countLog.length ? [[simT, ...now]] : [[binT, ...now], [simT, ...now]]) : countLog;   // the bin still filling, scaled up to 10 s
+  chC.draw([{ pts: log.map(q => [q[0], q[1]]), color: cols[0], label: "alpha" }, { pts: log.map(q => [q[0], q[2]]), color: cols[1], label: "electron" }, { pts: log.map(q => [q[0], q[3]]), color: cols[2], label: "muon" }], {});
   if (src === "rn" || pairDelays.length) {
     const h = pairDelays.length ? K.histogram(pairDelays, 16, 0, 0.8) : { pts: [], w: 0.05 }, n = pairDelays.length, lam = LN2 / T_PO216, m = n ? K.mean(pairDelays) : NaN;
     const th = []; for (let x = 0; x <= 0.8; x += 0.01) th.push([x, n * h.w * lam * Math.exp(-lam * x)]);
-    chL.draw([{ pts: h.pts, w: h.w, type: "bars", color: cols[1] }, { pts: th, color: cols[0], dash: [5, 4], label: "T½ = 0.145 s" }], { title: `Thoron pair delays (n = ${n}${n > 1 ? `, T½ = 0.693 × mean = ${(LN2 * m).toFixed(3)} s` : ""})`, xLabel: "delay between the pair of tracks (s)", xMin: 0, xMax: 0.8, vlines: [] });
+    chL.draw([{ pts: h.pts, w: h.w, type: "bars", color: cols[1], label: "measured delays" }, { pts: th, color: cols[0], dash: [5, 4], label: "theory, T½ = 0.145 s" }], { title: `Thoron pair delays (n = ${n}${n > 1 ? `, T½ = 0.693 × mean = ${(LN2 * m).toFixed(3)} s` : ""})`, xLabel: "delay between the pair of tracks (s)", xMin: 0, xMax: 0.8, vlines: [] });
   } else {
     const h = alphaLens.length ? K.histogram(alphaLens, 50, 0, 9) : { pts: [], w: 0.18 }, Es = s === "am" ? [5.49] : s === "th" ? TH_ALPHAS.map(q => q[1]) : [];
     chL.draw([{ pts: h.pts, w: h.w, type: "bars", color: cols[0] }], { title: `Alpha track lengths (n = ${alphaLens.length}${alphaLens.length ? ", mean " + K.mean(alphaLens).toFixed(2) + " cm" : ""})`, xLabel: "length (cm)", xMin: 0, xMax: 9, vlines: Es.length === 1 ? [{ x: alphaRange(Es[0], env), label: "Geiger's rule" }] : [] });
   }
-  const rate = countLog.length ? countLog.slice(-3) : null, per = k => rate ? (K.mean(rate.map(q => q[k])) * 6).toFixed(0) : "–";
+  const rate = log.length ? log.slice(-3) : null, per = k => rate ? (K.mean(rate.map(q => q[k])) * 6).toFixed(0) : "–";
   read.set("src", src === "mys" ? "mystery" + (labels ? " (" + SOURCES[mystery].short + ")" : "") : SOURCES[src].name);
   read.set("rate", `${per(1)} · ${per(2)} · ${per(3)}`); read.set("range", alphaRange(5.49, env).toFixed(2) + " cm"); read.set("rn", rnAtoms ? rnAtoms.toFixed(0) : "–");
   ui.hud(`<b style="font-size:15px">${src === "mys" ? "Mystery source" : SOURCES[src].name}</b><br>${env.p.toFixed(0)} kPa · B = ${env.B.toFixed(2)} T · t = ${simT.toFixed(0)} s`);
