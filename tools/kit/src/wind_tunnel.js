@@ -132,7 +132,7 @@ function build(restart) {
   if (shape === "blank") Lref = 20;
   for (const k of ["alpha", "camber", "thick"]) S[k].el.style.opacity = shape === "aerofoil" || (k === "alpha" && shape === "tear") ? 1 : 0.35;
   if (restart) { tun.reset(0.06, rand); parts = []; log = { cl: [], cd: [] }; }
-  S.nu.set(S.nu.value);
+  S.nu.set(S.nu.value); bodyVer++;
 }
 // ---- Drawing ----
 const img = document.createElement("canvas"); img.width = NX; img.height = NY; const ictx = img.getContext("2d"), idata = ictx.createImageData(NX, NY), px = idata.data;
@@ -218,7 +218,50 @@ function paint() {
   if (smoke) { c.fillStyle = view === "speed" ? "rgba(255,255,255,.75)" : "rgba(235,240,255,.6)"; for (const p of parts) c.fillRect(ox + p.x * s - 1, oy + p.y * s - 1, 2.2, 2.2); }
   overlay(c, s, ox, oy);
 }
+/* ---- Artwork (look only: nothing here changes the flow) ----
+   The model in the tunnel is drawn as a shaded metal shape with a soft shadow, and the tunnel has a glass
+   front with a darkened edge (a vignette). These are painted onto hidden canvases only when the shape or the
+   window size changes, then copied with drawImage each frame, so the flow stays fast on a tablet. */
+let bodyVer = 0, bodyArt = null;
+function makeBodyArt(W, H) {
+  // 1. how "solid" each grid cell is, averaged over a 5 × 5 patch around it (so stair-steps become smooth slopes)
+  const f = new Float32Array(tun.n), r = new Float32Array(tun.n); let any = false, y0 = NY, y1 = 0;
+  for (let y = 0; y < NY; y++) for (let x = 2; x < NX - 2; x++) { const c = x + y * NX; let t = 0; for (let d = -2; d <= 2; d++) t += tun.solid[c + d]; r[c] = t / 5; if (tun.solid[c]) { any = true; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  for (let y = 2; y < NY - 2; y++) for (let x = 0; x < NX; x++) { const c = x + y * NX; let t = 0; for (let d = -2; d <= 2; d++) t += r[c + d * NX]; f[c] = t / 5; }
+  const out = document.createElement("canvas"), OW = Math.ceil(W), OH = Math.ceil(H); out.width = OW; out.height = OH; if (!any) return out;
+  const g = out.getContext("2d"), im = g.createImageData(OW, OH), D = im.data, k = OW / NX;
+  // 2. at every screen pixel: blend the softened values smoothly, then keep the pixel if it is more than 30% solid.
+  //    A narrow ramp there gives an anti-aliased edge. The colour is a top-lit metal gradient.
+  const top = (y0 - 1) * k, bot = (y1 + 2) * k;
+  for (let py = 0; py < OH; py++) {
+    const gy = (py + .5) / k - .5, j = Math.max(0, Math.min(NY - 2, gy | 0)), fy = gy - j;
+    const tt = Math.max(0, Math.min(1, (py - top) / (bot - top))), lum = tt < .3 ? 244 - tt / .3 * 50 : 194 - (tt - .3) / .7 * 100;
+    for (let px = 0; px < OW; px++) {
+      const gx = (px + .5) / k - .5, i = Math.max(0, Math.min(NX - 2, gx | 0)), fx = gx - i, c = i + j * NX;
+      const v = (f[c] * (1 - fx) + f[c + 1] * fx) * (1 - fy) + (f[c + NX] * (1 - fx) + f[c + NX + 1] * fx) * fy;
+      const a = Math.max(0, Math.min(1, (v - .3) * 4 * k + .5)); if (!a) continue;
+      const q = 4 * (px + py * OW); D[q] = lum * .93; D[q + 1] = lum * .96; D[q + 2] = Math.min(255, lum * 1.04 + 8); D[q + 3] = a * 255;
+    }
+  }
+  g.putImageData(im, 0, 0);
+  // 3. a soft shadow below the body: the finished body drawn small, stretched (which blurs it) and darkened, behind the body
+  const sm = document.createElement("canvas"); sm.width = OW >> 3; sm.height = OH >> 3; const sg = sm.getContext("2d"); sg.drawImage(out, 0, 0, sm.width, sm.height); sg.globalCompositeOperation = "source-in"; sg.fillStyle = "#000"; sg.fillRect(0, 0, sm.width, sm.height);
+  g.globalCompositeOperation = "destination-over"; g.globalAlpha = .5; g.imageSmoothingEnabled = true; g.drawImage(sm, OW * .004, OH * .035, OW, OH);
+  g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+  return out;
+}
+const glassArt = (W, H) => { const d = Math.min(window.devicePixelRatio || 1, 2), o = document.createElement("canvas"); o.width = Math.ceil(W * d); o.height = Math.ceil(H * d); const g = o.getContext("2d"); g.scale(d, d);
+  const v = g.createRadialGradient(W / 2, H / 2, H * .35, W / 2, H / 2, W * .62); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.42)"); g.fillStyle = v; g.fillRect(0, 0, W, H);
+  const r = g.createLinearGradient(0, 0, W, H); r.addColorStop(0, "rgba(255,255,255,0)"); r.addColorStop(.18, "rgba(255,255,255,.05)"); r.addColorStop(.22, "rgba(255,255,255,0)"); r.addColorStop(.6, "rgba(255,255,255,0)"); r.addColorStop(.64, "rgba(255,255,255,.035)"); r.addColorStop(.7, "rgba(255,255,255,0)"); g.fillStyle = r; g.fillRect(0, 0, W, H);   // faint reflections on the glass
+  // the tunnel's metal walls along the top and bottom edges
+  for (const [y, up] of [[0, false], [H - 6, true]]) { const m = g.createLinearGradient(0, y, 0, y + 6); m.addColorStop(up ? 1 : 0, "#9aa3b5"); m.addColorStop(up ? 0 : 1, "#2c3242"); g.fillStyle = m; g.fillRect(0, y, W, 6); g.fillStyle = "rgba(255,255,255,.35)"; for (let x = 12; x < W; x += 48) g.fillRect(x, y + 2, 2, 2); }
+  return o; };
+let glass = null, glassKey = "", bodyKey = "";
 function overlay(c, s, ox, oy) {
+  const W = NX * s, H = NY * s, gk = Math.round(W) + "x" + Math.round(H), bk = gk + ":" + bodyVer;
+  if (bodyKey !== bk) { bodyArt = makeBodyArt(W, H); bodyKey = bk; }
+  if (glassKey !== gk) { glass = glassArt(W, H); glassKey = gk; }
+  c.drawImage(bodyArt, ox, oy, W, H); c.drawImage(glass, ox, oy, W, H);
   // force arrows from the centre of the body
   let sx = 0, sy = 0, k = 0; for (let i = 0; i < tun.n; i += 3) if (tun.solid[i]) { sx += i % NX; sy += i / NX | 0; k++; }
   if (k) { const bx = ox + (sx / k + .5) * s, by = oy + (sy / k + .5) * s, arrow = (dx, dy, col, txt) => { const len = Math.hypot(dx, dy); if (len < 4) return; c.strokeStyle = c.fillStyle = col; c.lineWidth = 3.5; c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + dx, by + dy); c.stroke(); const a = Math.atan2(dy, dx); c.beginPath(); c.moveTo(bx + dx + 9 * Math.cos(a), by + dy + 9 * Math.sin(a)); c.lineTo(bx + dx + 7 * Math.cos(a + 2.4), by + dy + 7 * Math.sin(a + 2.4)); c.lineTo(bx + dx + 7 * Math.cos(a - 2.4), by + dy + 7 * Math.sin(a - 2.4)); c.fill(); c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(txt, bx + dx + 22 * Math.cos(a), by + dy + 22 * Math.sin(a) + 4); };
@@ -226,7 +269,7 @@ function overlay(c, s, ox, oy) {
   c.fillStyle = "#dfe8f7"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("wind ➜", ox + 10, oy + 18);
 }
 const toGrid = p => ({ x: (p.x - vr.ox) / vr.s, y: (p.y - vr.oy) / vr.s });
-function dab(q) { const rad = tool === "draw" ? 2.5 : 5; for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) { const x = Math.round(q.x + dx), y = Math.round(q.y + dy); if (dx * dx + dy * dy <= rad * rad && x > 3 && y > 3 && x < NX - 4 && y < NY - 4) { const c = x + y * NX; if (tool === "draw") tun.solid[c] = 1; else if (tun.solid[c]) { tun.solid[c] = 0; for (let i = 0; i < 9; i++) tun.f[i * tun.n + c] = tun.eq(i, 1, tun.u0 * .3, 0); } } } }
+function dab(q) { const rad = tool === "draw" ? 2.5 : 5; for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) { const x = Math.round(q.x + dx), y = Math.round(q.y + dy); if (dx * dx + dy * dy <= rad * rad && x > 3 && y > 3 && x < NX - 4 && y < NY - 4) { const c = x + y * NX; bodyVer++; if (tool === "draw") tun.solid[c] = 1; else if (tun.solid[c]) { tun.solid[c] = 0; for (let i = 0; i < 9; i++) tun.f[i * tun.n + c] = tun.eq(i, 1, tun.u0 * .3, 0); } } } }
 K.pointer(cv.el, { down(p) { if (tool === "none") return; lastPt = toGrid(p); dab(lastPt); }, drag(p) { if (!lastPt) return; const q = toGrid(p), n = Math.max(1, Math.ceil(Math.hypot(q.x - lastPt.x, q.y - lastPt.y))); for (let k = 1; k <= n; k++) dab({ x: lastPt.x + (q.x - lastPt.x) * k / n, y: lastPt.y + (q.y - lastPt.y) * k / n }); lastPt = q; }, up() { lastPt = null; } });
 const chF = K.chart(ui.dock, { title: "Force coefficients against time", xLabel: "time (steps)", yLabel: "coefficient" });
 const chP = K.chart(ui.dock, { title: "Your recorded points", xLabel: "angle of attack (degrees)", yLabel: "coefficient" });
