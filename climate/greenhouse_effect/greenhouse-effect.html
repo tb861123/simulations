@@ -1108,34 +1108,123 @@ function updatePackets(dt) {
   }
   if (pk.length > 2500) pk.splice(0, pk.length - 2500);
 }
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// Pictures that never change (sky, hills, clouds, molecules) are painted ONCE onto
+// hidden "offscreen" canvases and copied to the screen each frame with drawImage.
+// That is much cheaper than rebuilding every path 60 times a second on a tablet.
+function bake(w, h, paint) {
+  const dpr = cv.dpr || 1, o = document.createElement("canvas"); o.width = Math.max(1, Math.ceil(w * dpr)); o.height = Math.max(1, Math.ceil(h * dpr));
+  const g = o.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); paint(g, w, h); return o;
+}
+const art = { key: "" };
+// a cheap repeatable "random" number from a seed, so the hills and stars are the same every time
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+// one puffy cloud: overlapping soft circles, lit from above
+function cloudSprite(wd, ht, tone) {
+  return bake(wd, ht, g => {
+    for (let k = 0; k < 9; k++) { const x = wd * (0.18 + 0.64 * hash(k + tone)), y = ht * (0.45 + 0.25 * hash(k * 3 + 1)), r = ht * (0.26 + 0.22 * hash(k * 7 + 2));
+      const gr = g.createRadialGradient(x, y - r * 0.4, r * 0.1, x, y, r); gr.addColorStop(0, "rgba(255,255,255,0.95)"); gr.addColorStop(0.7, "rgba(214,224,238,0.75)"); gr.addColorStop(1, "rgba(180,196,220,0)");
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); }
+  });
+}
+// a shaded ball (an atom), drawn once per colour: a highlight makes it look round
+function ball(g, x, y, r, col) {
+  const gr = g.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r); gr.addColorStop(0, "#fff"); gr.addColorStop(0.25, col); gr.addColorStop(1, "rgba(0,0,0,0.55)");
+  g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); g.fillStyle = gr; g.globalAlpha = 0.75; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); g.globalAlpha = 1;
+}
+function molSprites() {
+  const S = 22, m = (paint) => bake(S, S, g => { g.translate(S / 2, S / 2); paint(g); });
+  return {
+    co2: m(g => { ball(g, -5, 0, 2.9, "#e05a5a"); ball(g, 5, 0, 2.9, "#e05a5a"); ball(g, 0, 0, 3.4, "#4a5468"); }),
+    h2o: m(g => { ball(g, -4, 3, 2.2, "#e8edf4"); ball(g, 4, 3, 2.2, "#e8edf4"); ball(g, 0, 0, 3.4, "#e05a5a"); }),
+    ch4: m(g => { for (let k = 0; k < 4; k++) ball(g, 4.6 * Math.cos(k * 1.57 + 0.6), 4.6 * Math.sin(k * 1.57 + 0.6), 2, "#e8edf4"); ball(g, 0, 0, 3.4, "#4a5468"); }),
+    glow: bake(24, 24, g => { const gr = g.createRadialGradient(12, 12, 0, 12, 12, 12); gr.addColorStop(0, "rgba(255,140,90,0.6)"); gr.addColorStop(1, "rgba(255,120,80,0)"); g.fillStyle = gr; g.fillRect(0, 0, 24, 24); })
+  };
+}
+// The backdrop for each kind of world: starry space fading into sky, far hills (behind
+// the light rays) and the near ground (in front), each with simple relief shading.
+function bakeWorld(w, h, top, ground, kind) {
+  const skyBot = { venus: "#6a4f24", mars: "#3a2218", none: "#0c1424", earth: "#1d3a66", snow: "#2a4a72" }[kind];
+  const sky = bake(w, h, g => {
+    const gr = g.createLinearGradient(0, 0, 0, ground); gr.addColorStop(0, "#02040a"); gr.addColorStop(0.35, "#060b18"); gr.addColorStop(1, skyBot); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    // stars only show in the thin, dark top of the sky
+    for (let i = 0; i < 220; i++) { const y = hash(i * 2 + 1) * (ground - top) * 0.55, a = (1 - y / ((ground - top) * 0.55)) * (0.3 + 0.7 * hash(i * 5)); g.fillStyle = `rgba(230,236,255,${a.toFixed(2)})`; g.fillRect(hash(i * 3) * w, y, hash(i) < 0.9 ? 1 : 1.8, hash(i) < 0.9 ? 1 : 1.8); }
+    // the Sun's glow in the top corner
+    const sg = g.createRadialGradient(w - 40, -10, 4, w - 40, -10, 220); sg.addColorStop(0, "rgba(255,236,170,0.55)"); sg.addColorStop(0.15, "rgba(255,214,120,0.18)"); sg.addColorStop(1, "rgba(255,200,100,0)"); g.fillStyle = sg; g.fillRect(0, 0, w, h);
+    // glow of the atmosphere just above the horizon
+    const hz = g.createLinearGradient(0, ground - 90, 0, ground); hz.addColorStop(0, "rgba(140,190,255,0)"); hz.addColorStop(1, kind === "venus" ? "rgba(255,200,120,0.35)" : kind === "mars" ? "rgba(230,150,110,0.25)" : "rgba(150,200,255,0.28)"); g.fillStyle = hz; g.fillRect(0, ground - 90, w, 90);
+    // far hills, pale and bluish with distance (aerial perspective)
+    const far = { venus: "#7a5530", mars: "#8a4a32", none: "#3a4458", earth: "#3d5f7a", snow: "#b8c8dc" }[kind];
+    for (const [amp, off, col, alpha] of [[34, 0, far, 0.55], [22, 17, far, 0.85]]) {
+      g.globalAlpha = alpha; g.fillStyle = col; g.beginPath(); g.moveTo(0, ground + 2);
+      for (let x = 0; x <= w; x += 8) g.lineTo(x, ground - 6 - amp * (0.5 + 0.5 * Math.sin(x / 90 + off) * Math.sin(x / 37 + off * 2)));
+      g.lineTo(w, ground + 2); g.fill(); }
+    g.globalAlpha = 1;
+  });
+  const land = bake(w, h - ground + 24, (g, W, H) => {
+    const y0 = 24; // the near ground starts 24 px below the top of this picture
+    const base = { venus: ["#a06a34", "#5a3418"], mars: ["#b0583a", "#5a2616"], none: ["#5a6272", "#262a34"], earth: ["#4f8a4a", "#1d3a22"], snow: ["#f0f6fc", "#a8bed4"] }[kind];
+    // rolling near ground with a lit top edge and a darker foot (relief shading)
+    g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += 6) g.lineTo(x, y0 - 10 * Math.sin(x / 150) * Math.sin(x / 61) - 4); g.lineTo(W, H); g.closePath();
+    const gr = g.createLinearGradient(0, y0 - 14, 0, H); gr.addColorStop(0, base[0]); gr.addColorStop(1, base[1]); g.fillStyle = gr; g.fill();
+    g.strokeStyle = "rgba(255,255,255,0.18)"; g.lineWidth = 1.5; g.beginPath(); for (let x = 0; x <= W; x += 6) g.lineTo(x, y0 - 10 * Math.sin(x / 150) * Math.sin(x / 61) - 4); g.stroke();
+    if (kind === "earth" || kind === "snow") {
+      // a strip of sea on the left, then trees and houses (simple silhouettes with a sunlit side)
+      const sea = g.createLinearGradient(0, y0, 0, H); sea.addColorStop(0, kind === "snow" ? "#c8d8e8" : "#2a5d8c"); sea.addColorStop(1, kind === "snow" ? "#9db4cc" : "#123354"); g.fillStyle = sea; g.fillRect(0, y0 - 2, W * 0.24, H); 
+      g.fillStyle = "rgba(255,255,255,0.12)"; for (let i = 0; i < 14; i++) g.fillRect(hash(i) * W * 0.22, y0 + 6 + hash(i + 9) * (H - 12), 10 + 14 * hash(i + 3), 1);
+      for (let i = 0; i < 40; i++) { const x = W * 0.27 + hash(i * 1.7) * W * 0.7, s = 6 + 6 * hash(i * 2.3), y = y0 - 10 * Math.sin(x / 150) * Math.sin(x / 61) + 2;
+        if (x > W * 0.56 && x < W * 0.64) continue;
+        g.fillStyle = "rgba(0,0,0,0.25)"; g.beginPath(); g.ellipse(x + s * 0.5, y + 1, s * 0.7, 2, 0, 0, 6.3); g.fill();
+        g.fillStyle = kind === "snow" ? "#5a6a72" : "#1e4a26"; g.beginPath(); g.moveTo(x - s * 0.55, y); g.lineTo(x, y - s * 1.8); g.lineTo(x + s * 0.55, y); g.fill();
+        g.fillStyle = kind === "snow" ? "#ffffff" : "#3e7a3c"; g.beginPath(); g.moveTo(x, y - s * 1.8); g.lineTo(x + s * 0.55, y); g.lineTo(x + s * 0.1, y); g.fill(); }
+      for (let i = 0; i < 5; i++) { const x = W * 0.57 + i * 13, y = y0 - 10 * Math.sin(x / 150) * Math.sin(x / 61) + 1;
+        g.fillStyle = "#d8cfc0"; g.fillRect(x, y - 8, 10, 8); g.fillStyle = "#9a4a3a"; g.beginPath(); g.moveTo(x - 1, y - 8); g.lineTo(x + 5, y - 13); g.lineTo(x + 11, y - 8); g.fill(); g.fillStyle = "#ffe8a0"; g.fillRect(x + 3, y - 5, 3, 3); }
+    } else {
+      // rocks and craters on a dry planet
+      for (let i = 0; i < 26; i++) { const x = hash(i * 4.1) * W, y = y0 + 6 + hash(i * 2.9) * (H - 12), r = 3 + 9 * hash(i * 1.3);
+        g.fillStyle = "rgba(0,0,0,0.25)"; g.beginPath(); g.ellipse(x, y, r, r * 0.35, 0, 0, 6.3); g.fill(); g.fillStyle = "rgba(255,255,255,0.12)"; g.beginPath(); g.ellipse(x, y - r * 0.1, r * 0.8, r * 0.22, 0, 3.4, 6); g.fill(); }
+    }
+  });
+  const vig = bake(w, h, g => { const gr = g.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.35, w / 2, h * 0.45, Math.max(w, h) * 0.75); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,0.45)"); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  return { sky, land, vig };
+}
 function draw(dt) {
   const c = cv.ctx, w = cv.w, h = cv.h, top = 40, ground = h - 70, LH = (ground - top) / (NL + 1), tau = tauOf(cl.p, cl.T);
-  const sky = c.createLinearGradient(0, 0, 0, ground); sky.addColorStop(0, "#03050b"); sky.addColorStop(1, P.planet === "venus" ? "#5a4320" : P.planet === "mars" ? "#2a1a14" : "#14284a"); c.fillStyle = sky; c.fillRect(0, 0, w, h);
+  const kind = P.planet === "venus" ? "venus" : P.planet === "mars" ? "mars" : P.planet === "none" ? "none" : cl.p.a > 0.5 ? "snow" : "earth";
+  const key = [w, h, cv.dpr, kind].join();
+  if (art.key !== key) { art.key = key; Object.assign(art, bakeWorld(w, h, top, ground, kind)); if (!art.mol) { art.mol = molSprites(); art.clouds = [0, 1, 2, 3].map(k => cloudSprite(110, 34, k * 5)); } }
+  art.t = (art.t || 0) + dt;
+  c.drawImage(art.sky, 0, 0, w, h);
   // greenhouse gas molecules: more of them for a thicker blanket
   const want = Math.round(Math.min(160, 14 * Math.log(1 + 6 * tau) + (tau > 0 ? 4 : 0)));
   while (mol.length < want) mol.push({ x: Math.random() * w, y: top + LH * 0.5 + Math.random() * (ground - top - LH), kind: Math.random() < 0.55 ? "co2" : Math.random() < 0.7 ? "h2o" : "ch4", glow: 0, ph: Math.random() * 6 }); mol.length = want;
   for (const m of mol) { m.ph += dt * 3; const j = m.glow > 0 ? 2.5 * Math.sin(m.ph * 9) : 0; m.glow = Math.max(0, m.glow - dt); const x = m.x + j, y = m.y + Math.sin(m.ph) * 2;
-    c.globalAlpha = 0.85; if (m.glow > 0) { c.fillStyle = "rgba(255,120,80,0.35)"; c.beginPath(); c.arc(x, y, 9, 0, 6.3); c.fill(); }
-    if (m.kind === "co2") { c.fillStyle = "#e05a5a"; c.beginPath(); c.arc(x - 5, y, 2.6, 0, 6.3); c.arc(x + 5, y, 2.6, 0, 6.3); c.fill(); c.fillStyle = "#333b4a"; c.beginPath(); c.arc(x, y, 3, 0, 6.3); c.fill(); }
-    else if (m.kind === "h2o") { c.fillStyle = "#e0e6ee"; c.beginPath(); c.arc(x - 4, y + 3, 2, 0, 6.3); c.arc(x + 4, y + 3, 2, 0, 6.3); c.fill(); c.fillStyle = "#e05a5a"; c.beginPath(); c.arc(x, y, 3, 0, 6.3); c.fill(); }
-    else { c.fillStyle = "#e0e6ee"; for (let k = 0; k < 4; k++) { c.beginPath(); c.arc(x + 4.5 * Math.cos(k * 1.57 + 0.6), y + 4.5 * Math.sin(k * 1.57 + 0.6), 1.8, 0, 6.3); c.fill(); } c.fillStyle = "#333b4a"; c.beginPath(); c.arc(x, y, 3, 0, 6.3); c.fill(); }
-  } c.globalAlpha = 1;
-  // a cloud/haze band that reflects some sunlight
-  const hz = K.clamp((cl.p.a + cl.volc - 0.1) * 1.4, 0, 0.9); c.fillStyle = `rgba(220,226,236,${0.12 + 0.35 * hz})`; for (let x = 0; x < w; x += 70) { c.beginPath(); c.ellipse(x + 35 + 10 * Math.sin(x), top + LH * 0.6, 40, 8 + 6 * hz, 0, 0, 6.3); c.fill(); }
+    // a molecule glows and jiggles for a moment after it absorbs an infrared packet
+    if (m.glow > 0) c.drawImage(art.mol.glow, x - 12, y - 12);
+    c.drawImage(art.mol[m.kind], x - 11, y - 11); }
+  // a cloud/haze layer that reflects some sunlight; it drifts slowly in the wind
+  const hz = K.clamp((cl.p.a + cl.volc - 0.1) * 1.4, 0, 0.9), cy = top + LH * 0.6, drift = (art.t * 8) % 140;
+  c.globalAlpha = 0.25 + 0.6 * hz; for (let x = -140, k = 0; x < w + 140; x += 70, k++) c.drawImage(art.clouds[k & 3], x + drift - 55 + 10 * Math.sin(k * 3.1), cy - 17 - (k % 2) * 4, 110, 26 + 14 * hz); c.globalAlpha = 1;
   if (cl.volc > 0.002) { c.fillStyle = `rgba(200,190,150,${Math.min(0.4, cl.volc * 25)})`; c.fillRect(0, top + LH * 0.35, w, LH * 0.5); }
   // packets: sunlight (short wavelength, straight) and infrared (long wavelength, wavy)
+  c.lineCap = "round";
   for (const q of pk) { if (q.kind === "sun") { c.strokeStyle = q.refl ? "rgba(255,240,170,0.7)" : "#ffd84d"; c.lineWidth = 2; c.beginPath(); c.moveTo(q.x, q.y - Math.sign(q.vy) * 8); c.lineTo(q.x, q.y); c.stroke(); }
     else { c.strokeStyle = q.glow > 0 ? "#ffb08a" : "#ff5d4d"; c.lineWidth = 2; c.beginPath(); for (let k = 0; k <= 8; k++) { const yy = q.y - Math.sign(q.vy) * k * 1.4; c.lineTo(q.x + 2.5 * Math.sin(k * 1.4 + q.y * 0.3), yy); } c.stroke(); } }
-  // the ground, coloured by temperature
+  c.lineCap = "butt";
+  // the near ground (in front of the rays), then a wash of colour showing its temperature
+  c.drawImage(art.land, 0, ground - 24, w, h - ground + 24);
   const Tc = C(cl.T), warm = K.clamp((Tc + 30) / 60, 0, 1);
-  c.fillStyle = P.planet === "venus" ? "#8a5a2a" : P.planet === "mars" ? "#9a4a2a" : cl.p.a > 0.5 ? "#d8e6f2" : `rgb(${Math.round(18 + 40 * warm)},${Math.round(60 + 30 * warm)},${Math.round(150 - 40 * warm)})`; c.fillRect(0, ground, w, h - ground);
-  if (P.planet === "earth" && cl.p.a <= 0.5) { c.fillStyle = `rgb(${Math.round(50 + 110 * warm)},${Math.round(120 - 20 * warm)},${Math.round(60 - 20 * warm)})`; c.beginPath(); c.moveTo(w * 0.35, ground); c.quadraticCurveTo(w * 0.5, ground - 14, w * 0.68, ground); c.lineTo(w * 0.72, h); c.lineTo(w * 0.3, h); c.fill(); }
+  if (kind === "earth") { c.fillStyle = `rgba(${Math.round(200 * warm)},${Math.round(80 - 40 * warm)},${Math.round(160 * (1 - warm))},0.22)`; c.fillRect(0, ground - 14, w, h - ground + 14); }
+  c.drawImage(art.vig, 0, 0, w, h);
   c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(PLANET[cl.p.planet].name + (P.hist ? "  ·  " + Math.floor(yr) : ""), 14, 24);
-  c.font = "11.5px Segoe UI,sans-serif"; c.fillStyle = "#aab6cc"; c.fillText("space", 14, top + 4); c.textAlign = "right"; c.fillText("yellow: sunlight · red: infrared · molecules: CO₂, water vapour, methane", w - 14, ground - 8);
-  c.textAlign = "left"; c.fillStyle = cl.p.a > 0.5 ? "#0b0f18" : "#fff"; c.font = "700 22px Segoe UI,sans-serif"; c.fillText(Tc.toFixed(1) + " °C", 16, ground + 40); c.font = "12px Segoe UI,sans-serif"; c.fillText("average surface temperature", 16, ground + 58);
+  c.font = "11.5px Segoe UI,sans-serif"; c.fillStyle = "#aab6cc"; c.fillText("space", 14, top + 4); c.textAlign = "right"; c.fillText("yellow: sunlight · red: infrared · molecules: CO₂, water vapour, methane", w - 14, ground - 30);
+  // a dark rounded label so the temperature reads clearly over the scenery
+  c.textAlign = "left"; c.fillStyle = "rgba(8,12,22,0.6)"; c.beginPath(); c.roundRect(8, ground + 14, 200, 50, 8); c.fill();
+  c.fillStyle = "#fff"; c.font = "700 22px Segoe UI,sans-serif"; c.fillText(Tc.toFixed(1) + " °C", 16, ground + 40); c.font = "12px Segoe UI,sans-serif"; c.fillText("average surface temperature", 16, ground + 58);
   // energy budget bars on the right
   const inn = absorbed(Object.assign({}, cl.p, { aer: cl.volc })), out = olr(cl.p, cl.T), sc = 150 / Math.max(240, inn, out), bx = w - 130, by = ground + 52;
-  c.font = "11px Segoe UI,sans-serif"; for (const [v, col, lab, k] of [[inn, "#ffd84d", "in", 0], [out, "#ff5d4d", "out", 1]]) { c.fillStyle = col; c.fillRect(bx + k * 52, by - v * sc * 0.25, 38, v * sc * 0.25); c.fillStyle = cl.p.a > 0.5 ? "#0b0f18" : "#fff"; c.fillText(lab + " " + v.toFixed(0), bx + k * 52, by + 12); }
+  c.fillStyle = "rgba(8,12,22,0.6)"; c.beginPath(); c.roundRect(bx - 8, ground + 4, 112, 64, 8); c.fill();
+  c.font = "11px Segoe UI,sans-serif"; for (const [v, col, lab, k] of [[inn, "#ffd84d", "in", 0], [out, "#ff5d4d", "out", 1]]) { c.fillStyle = col; c.fillRect(bx + k * 52, by - v * sc * 0.25, 38, v * sc * 0.25); c.fillStyle = "#fff"; c.fillText(lab + " " + v.toFixed(0), bx + k * 52, by + 12); }
 }
 
 const chT = K.chart(ui.dock, { title: "Temperature", xLabel: "years", yLabel: "°C" });
