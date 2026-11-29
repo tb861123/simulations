@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -887,6 +894,8 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
 const G = 9.81, DT = 1 / 600, ITER = 12;
 const DOM = { h: 0.048, t: 0.0075, m: 0.010 };   // a standard domino: 48 mm tall, 7.5 mm thick, 10 g
 const PHYS = { ddMu: 0.25 };                     // friction between two dominoes (sliding over each other); the table grips more
+// run fn with a fixed domino-on-domino friction, then put the slider's value back (so a Batch run never depends on the slider)
+function withMu(mu, fn) { const mu0 = PHYS.ddMu; PHYS.ddMu = mu; try { return fn(); } finally { PHYS.ddMu = mu0; } }
 const cross = (ax, ay, bx, by) => ax * by - ay * bx;
 
 let BID = 0;
@@ -1157,7 +1166,7 @@ const ui = K.app({
       hint: "It stops where the gap between one domino's front and the next one's back is a little more than the height: the falling domino's top can no longer reach. Before that, the wave slows down as the gaps grow.",
       setup: () => { S.preset.set("spacing"); load("spacing"); } },
     { title: "Friction matters", q: "Set friction between dominoes to 0, push, and read the front speed. Then set it to 0.5. Compare both with the <b>model</b> readout (van Leeuwen's frictionless model).",
-      hint: "With no friction the simulation agrees with van Leeuwen's model to a few per cent. Real dominoes rub as they slide over each other, which wastes energy, so real waves are slower (about 30% here). A good model tells you what you have left out.",
+      hint: "With no friction the simulation agrees with van Leeuwen's model to within about 10 per cent. Real dominoes rub as they slide over each other, which wastes energy, so real waves are slower (about 30% here). A good model tells you what you have left out.",
       setup: () => { S.mu.set(0, true); S.preset.set("classic"); load("classic"); } },
     { title: "The domino amplifier", q: "Each domino is 1.35 times taller than the one before. Push the tiny first one (12 mm). Can it really knock over the last one, 15 times taller and 3000 times heavier?",
       hint: "Yes: the energy that tips each domino is not the push from the one before but its own stored potential energy. A small domino only has to lift a big one slightly to tip it. This is an amplifier: a tiny input releases a huge output. Lorne Whitehead (1983) showed that real dominoes can grow by about 1.5 times each step; in this model the collisions are not springy, so the limit is about 1.4 (see the Batch run).",
@@ -1174,7 +1183,7 @@ const ui = K.app({
       xLabel: "spacing ÷ height (d/h)", yLabel: "wave speed (m/s)", xs: [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], reps: 3, yMin: 0,
       run: (x, r) => { const mu0 = PHYS.ddMu; PHYS.ddMu = 0; const L = dominoLine(30, x * DOM.h, { jitter: 0.0003, rand: r }); const v = frontSpeed(L, runLine(L), 10, 26); PHYS.ddMu = mu0; return v; },
       theory: x => modelSpeed(x * DOM.h, DOM.h), theoryLabel: "van Leeuwen's model (2004)",
-      note: "The model treats the fallen dominoes as a train leaning on each other, with sticky collisions and no friction. It agrees with the simulation to a few per cent. Closer spacing means a faster wave; at d/h ≈ 1.16 (height plus thickness) the dominoes can no longer reach each other." },
+      note: "The model treats the fallen dominoes as a train leaning on each other, with sticky collisions and no friction. It agrees with the simulation to within about 10 per cent (best at medium spacings; at the closest spacings the simulated wave is slower). Closer spacing means a faster wave; at d/h ≈ 1.16 (height plus thickness) the dominoes can no longer reach each other." },
     { title: "Friction slows the wave", question: "How much does friction between the dominoes slow the wave?", how: "30 standard dominoes at d/h = 0.5; friction between dominoes from 0 to 0.5.",
       xLabel: "friction between dominoes (μ)", yLabel: "wave speed (m/s)", xs: [0, 0.1, 0.2, 0.3, 0.4, 0.5], reps: 3, yMin: 0,
       run: (x, r) => { const mu0 = PHYS.ddMu; PHYS.ddMu = x; const L = dominoLine(30, 0.5 * DOM.h, { jitter: 0.0003, rand: r }); const v = frontSpeed(L, runLine(L), 10, 26); PHYS.ddMu = mu0; return v; },
@@ -1182,22 +1191,22 @@ const ui = K.app({
       note: "Each fallen domino slides down the back of the next one. Friction turns some of the energy into heat, so the train pushes less hard and the wave is slower. Real dominoes (μ about 0.2–0.3) run about 25–35% slower than the frictionless model." },
     { title: "Bigger dominoes, faster wave", question: "If every domino (and the spacing) is scaled up, how does the speed change?", how: "Dominoes of different heights, all the same shape, spaced at half their height; friction 0.25.",
       xLabel: "domino height (mm)", yLabel: "wave speed (m/s)", xs: [12, 24, 48, 96, 192], reps: 3, yMin: 0,
-      run: (x, r) => { const h = x / 1000, L = dominoLine(30, 0.5 * h, { h, t: h * DOM.t / DOM.h, jitter: 0.0003 * h / DOM.h, rand: r }); return frontSpeed(L, runLine(L, 12), 10, 26); },
+      run: (x, r) => withMu(0.25, () => { const h = x / 1000, L = dominoLine(30, 0.5 * h, { h, t: h * DOM.t / DOM.h, jitter: 0.0003 * h / DOM.h, rand: r }); return frontSpeed(L, runLine(L, 12), 10, 26); }),
       theory: x => modelSpeed(0.5 * x / 1000, x / 1000, x / 1000 * DOM.t / DOM.h) * 0.71, theoryLabel: "∝ √h (model × 0.71, the friction factor)",
       note: "Everything about a falling domino scales with √(g h): the wave speed is proportional to the square root of the height. Four times taller, twice as fast. The theory line is the frictionless model scaled by 0.71 (the slowing found in the friction experiment); only its shape is being tested." },
     { title: "Does the wave get through?", question: "How likely is the wave to reach the end of a line of 15, as the spacing grows?", how: "15 standard dominoes; each placed within ±2 mm of its spot, so the gaps vary. Result = 1 if all 15 fall.",
       xLabel: "spacing ÷ height (d/h)", yLabel: "chance the wave gets through", xs: [0.6, 0.8, 1.0, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3], reps: 8, yMin: 0, yMax: 1.05,
-      run: (x, r) => { const L = dominoLine(15, x * DOM.h, { jitter: 0.002, rand: r }); const tt = runLine(L, 4); return tt.every(t => t != null) ? 1 : 0; },
+      run: (x, r) => withMu(0.25, () => { const L = dominoLine(15, x * DOM.h, { jitter: 0.002, rand: r }); const tt = runLine(L, 4); return tt.every(t => t != null) ? 1 : 0; }),
       theory: x => x * DOM.h - DOM.t < DOM.h ? 1 : 0, theoryLabel: "reaches if gap < height (d − t < h)",
       note: "A domino can only reach the next one if the gap between them (spacing minus thickness) is less than its height. Near the limit, small placement errors decide it: one slightly-too-wide gap anywhere stops the whole wave, so the success rate falls off before the theoretical limit." },
     { title: "How fast can an amplifier grow?", question: "If each domino is bigger than the last by a factor k, how big can k be?", how: "10 dominoes, the first 12 mm tall, each k times taller (and thicker, and further on) than the one before. Result = how many fall. Placement within ±0.5% of size.",
       xLabel: "growth factor k", yLabel: "dominoes that fall (of 10)", xs: [1.1, 1.2, 1.3, 1.35, 1.4, 1.5, 1.6], reps: 3, yMin: 0, yMax: 10.5,
-      run: (x, r) => { const w = new World(); w.add(plank(-1, 0, 5, 0, 0.03, { kind: "table", mu: 0.6 })); const ds = []; let hh = 0.012, xx = 0.03; for (let i = 0; i < 10; i++) { ds.push(w.add(domino(xx + hh * 0.005 * (2 * r() - 1), 0, hh, hh * 0.15))); xx += hh * 0.075 + 0.6 * hh + hh * x * 0.075; hh *= x; } push(ds[0], 1.3); for (let i = 0; i < 600 * 6; i++) w.step(); return ds.filter(d => tilt(d) > 0.5).length; },
+      run: (x, r) => withMu(0.25, () => { const w = new World(); w.add(plank(-1, 0, 5, 0, 0.03, { kind: "table", mu: 0.6 })); const ds = []; let hh = 0.012, xx = 0.03; for (let i = 0; i < 10; i++) { ds.push(w.add(domino(xx + hh * 0.005 * (2 * r() - 1), 0, hh, hh * 0.15))); xx += hh * 0.075 + 0.6 * hh + hh * x * 0.075; hh *= x; } push(ds[0], 1.3); for (let i = 0; i < 600 * 6; i++) w.step(); return ds.filter(d => tilt(d) > 0.5).length; }),
       note: "The bigger domino is k³ times heavier. With bouncy real dominoes Whitehead reached k = 1.5; here, collisions are not springy and less of the falling domino's momentum is passed on, so the chain fails above about k = 1.4." },
   ],
   notes: `<h3>What is being calculated</h3><p>A small 2-D rigid-body engine, written for this page. Each body (domino, ball, see-saw) has a position, an angle, a velocity and a spin. Every 1/600 s: gravity changes the velocities; the computer finds every pair of bodies that touch and where (up to two contact points each); it applies impulses at the contacts, 12 times round, until nothing is moving into anything else and friction (at most μ × the push) stops sliding; then everything moves on. This "sequential impulses" method is the one used in game physics engines.</p>
   <h3>Why the wave travels</h3><p>A standing domino has its centre of mass high up, so it stores gravitational potential energy. Tipping it past the point where its centre is over its front edge needs only a little energy; it then falls, releasing much more, and pushes the next. The wave speed depends on the dominoes and the spacing, not on the first push.</p>
-  <h3>The model readout</h3><p>van Leeuwen (2004) modelled fallen dominoes as a train leaning on each other with no friction and sticky collisions. It predicts the steady speed for a given spacing, height and thickness. The simulation with friction set to 0 agrees with it to a few per cent; real friction slows the wave.</p>
+  <h3>The model readout</h3><p>van Leeuwen (2004) modelled fallen dominoes as a train leaning on each other with no friction and sticky collisions. It predicts the steady speed for a given spacing, height and thickness. The simulation with friction set to 0 agrees with it to within about 10 per cent; real friction slows the wave.</p>
   <h3>Assumptions and simplifications</h3><ul><li>2-D: dominoes, balls and planks are seen side-on and cannot twist sideways, so a line cannot curve or branch on the table (the Two-way split shows two lines started at once instead).</li><li>Bodies are perfectly rigid; collisions between dominoes are not springy (no bounce), balls bounce a little (coefficient of restitution 0.3).</li><li>Dominoes have the sizes of real ones (48 × 7.5 mm, 10 g); bigger ones are scaled in every direction.</li><li>Friction is the same everywhere it acts (table 0.6, domino on domino 0.25 unless changed, ball 0.3); there is no rolling resistance or air resistance.</li><li>Time steps of 1/600 s, so very fast impacts are slightly smoothed.</li><li>A domino counts as "fallen" once it has tipped 30°.</li></ul>
   <h3>Mouse</h3><p>Choose a tool, then click or drag on the table. Push: click a domino to tip it (it falls away from the side you click). Row: drag along a surface. Ramp: drag from one end to the other. Right-drag to pan, wheel to zoom.</p>`,
 });

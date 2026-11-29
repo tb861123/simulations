@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -1011,6 +1018,8 @@ const ui = K.app({
       { lvl: "adv", tag: "A level", text: "Hill radius a(m/3M)^⅓: the zone where a planet's gravity beats the star's tides; planets end up many Hill radii apart." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "Explain why the planets all orbit the Sun in the same direction and in nearly the same plane.", ans: "<ul><li>the planets formed from one spinning disc of dust and gas</li><li>as the cloud collapsed it spun faster and flattened into a disc; the planets kept its direction of spin</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Calculate the escape speed from Earth (M = 6.0 × 10²⁴ kg, R = 6.4 × 10⁶ m, G = 6.67 × 10⁻¹¹ N m² kg⁻²). Suggest why giant planets far from the Sun kept their hydrogen.", ans: "<ul><li>v = √(2GM/R) = √(2 × 6.67 × 10⁻¹¹ × 6.0 × 10²⁴ ÷ 6.4 × 10⁶)</li><li>= 1.1 × 10⁴ m/s (11 km/s)</li><li>giant planets have much bigger escape speeds, and far from the Sun the gas is cold, so even light hydrogen molecules move too slowly to escape</li></ul>" },
       { lvl: "std", marks: 3, q: "Explain why the inner planets of the Solar System are rocky but the outer planets are gas giants.", ans: "<ul><li>near the Sun it is hot, so only rock and metal are solid</li><li>beyond the frost line ice is also solid, so more material: bigger cores</li><li>big cores pull in hydrogen and helium gas before the gas disc disappears</li></ul>" },
       { lvl: "adv", marks: 3, q: "A planet orbits a 1.0 M☉ star at 5.2 AU. Find its orbital period and orbital speed (1 AU = 1.5 × 10¹¹ m, M☉ = 2.0 × 10³⁰ kg, G = 6.67 × 10⁻¹¹ N m² kg⁻²).", ans: "<ul><li>T² = a³ (years, AU) → T = 5.2^1.5 = 11.9 years</li><li>v = √(GM/r) = √(6.67 × 10⁻¹¹ × 2.0 × 10³⁰ ÷ 7.8 × 10¹¹)</li><li>v = 1.3 × 10⁴ m/s (13 km/s)</li></ul>" },
       { lvl: "adv", marks: 2, q: "Earth's Hill radius is about 0.01 AU. Use a(m/3M)^⅓ to find Jupiter's (318 M⊕ at 5.2 AU; M☉ = 333 000 M⊕).", ans: "<ul><li>(318 ÷ 999 000)^⅓ = 0.068</li><li>× 5.2 AU = 0.35 AU</li></ul>" }

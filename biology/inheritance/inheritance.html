@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -993,10 +1000,15 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 3, q: "Two pea plants, both heterozygous for height (Tt), are crossed. Use a genetic diagram to find the probability that an offspring is dwarf.", ans: "<ul><li>gametes T and t from each parent</li><li>offspring TT, Tt, Tt, tt</li><li>probability of dwarf (tt) = ¼ (25%)</li></ul>" },
-      { lvl: "std", marks: 2, q: () => `In the lab ${brood.length ? shown : 100} offspring were counted. Using the expected ratio, how many would you expect to have vestigial wings from Vv × Vv?`, ans: () => `<ul><li>¼ of ${brood.length ? shown : 100}</li><li>= ${((brood.length ? shown : 100) / 4).toFixed(0)}</li></ul>` },
+      { lvl: "std", marks: 2, q: () => `In the lab ${brood.length ? Math.floor(shown) || brood.length : 100} offspring were counted. Using the expected ratio, how many would you expect to have vestigial wings from Vv × Vv?`, ans: () => `<ul><li>¼ of ${brood.length ? Math.floor(shown) || brood.length : 100}</li><li>= ${((brood.length ? Math.floor(shown) || brood.length : 100) / 4).toFixed(0)}</li></ul>` },
       { lvl: "std", marks: 3, q: "Explain how two parents without cystic fibrosis can have a child with cystic fibrosis.", ans: "<ul><li>cystic fibrosis is caused by a recessive allele</li><li>both parents are heterozygous carriers (Ff)</li><li>the child inherits f from each parent (ff): a 1 in 4 chance</li></ul>" },
       { lvl: "adv", marks: 3, q: "Explain why haemophilia is much more common in males than in females.", ans: "<ul><li>the allele is recessive and on the X chromosome</li><li>males have one X, so one copy causes the condition</li><li>females need two copies, so most with one are carriers</li></ul>" },
-      { lvl: "adv", marks: 4, q: "A dihybrid test cross gave 42, 8, 9, 41 offspring (parental, recombinant, recombinant, parental). Explain the results and calculate the recombination frequency.", ans: "<ul><li>far from 1 : 1 : 1 : 1, so the genes are linked</li><li>recombinants come from crossing over in meiosis</li><li>recombination frequency = (8 + 9) ÷ 100</li><li>= 17%</li></ul>" }
+      { lvl: "adv", marks: 4, q: "A dihybrid test cross gave 42, 8, 9, 41 offspring (parental, recombinant, recombinant, parental). Explain the results and calculate the recombination frequency.", ans: "<ul><li>far from 1 : 1 : 1 : 1, so the genes are linked</li><li>recombinants come from crossing over in meiosis</li><li>recombination frequency = (8 + 9) ÷ 100</li><li>= 17%</li></ul>" },
+      { lvl: "std", marks: 3, q: "In roan cattle, red (C<sup>R</sup>C<sup>R</sup>) × white (C<sup>W</sup>C<sup>W</sup>) gives roan offspring. Two roan cattle are crossed. Give the expected phenotypes and their ratio.", ans: "<ul><li>the alleles are codominant: C<sup>R</sup>C<sup>W</sup> is roan</li><li>C<sup>R</sup>C<sup>W</sup> × C<sup>R</sup>C<sup>W</sup> gives C<sup>R</sup>C<sup>R</sup> : C<sup>R</sup>C<sup>W</sup> : C<sup>W</sup>C<sup>W</sup> = 1 : 2 : 1</li><li>red : roan : white = 1 : 2 : 1</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain why there is a 50% chance that a baby will be a boy.", ans: "<ul><li>the mother's eggs all carry X; half the father's sperm carry X and half carry Y</li><li>so XX : XY = 1 : 1 at fertilisation</li></ul>" },
+      { lvl: "adv", marks: 4, q: "A cross expected to give 3 : 1 produced 290 tall and 110 dwarf plants. Use the chi-squared test (critical value 3.84 at p = 0.05, 1 degree of freedom) to decide whether the results fit.", ans: "<ul><li>expected: 300 tall, 100 dwarf</li><li>χ² = (290 − 300)² ÷ 300 + (110 − 100)² ÷ 100 = 0.33 + 1.00 = 1.33</li><li>1.33 &lt; 3.84 (df = 2 − 1 = 1)</li><li>so the difference is not significant: the results fit 3 : 1; the difference is due to chance</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Two pea plants heterozygous for seed shape (Rr) and seed colour (Yy), on different chromosomes, are crossed. Give the expected phenotype ratio and explain it.", ans: "<ul><li>each parent makes four gametes in equal numbers: RY, Ry, rY, ry (independent assortment)</li><li>16 equally likely combinations</li><li>round yellow : round green : wrinkled yellow : wrinkled green = 9 : 3 : 3 : 1</li></ul>" },
+      { lvl: "adv", marks: 3, q: "In labradors, B (black) is dominant to b (chocolate), but ee dogs are yellow whatever the B gene. Explain why BbEe × BbEe gives 9 black : 3 chocolate : 4 yellow.", ans: "<ul><li>epistasis: the E gene is epistatic to the B gene</li><li>9 B_E_ black, 3 bbE_ chocolate</li><li>the 3 B_ee and 1 bbee are all yellow, giving 4: the B gene is not expressed in ee dogs</li></ul>" }
     ]
   },
   notes: `<h3>What is being modelled</h3>

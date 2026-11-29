@@ -15,10 +15,14 @@
    ===================================================================== */
 
 // ---------------- 1. The functions (each with its exact derivatives and an antiderivative) ----------------
+// tidy algebra for the chord box: negative numbers in brackets, zero terms left out, so it reads
+// "12 − 6h + h²" rather than "12 + −6h + h²"
+const par = v => (+fx(v) < 0 ? `(${fx(v).replace("-", "−")})` : fx(v));
+const terms = list => { let out = ""; for (const [c, s] of list) { if (Math.abs(c) < 1e-9) continue; const m = Math.abs(c) === 1 && s ? "" : fx(Math.abs(c)); out += out ? (c < 0 ? " − " : " + ") + m + s : (c < 0 ? "−" : "") + m + s; } return out || "0"; };
 const FN = {
   cubic: { name: "cubic ax³ + bx² + cx + d", x0: -3, x1: 3, f: (x, q) => ((q.a * x + q.b) * x + q.c) * x + q.d, d1: (x, q) => (3 * q.a * x + 2 * q.b) * x + q.c, d2: (x, q) => 6 * q.a * x + 2 * q.b, F: (x, q) => q.a * x ** 4 / 4 + q.b * x ** 3 / 3 + q.c * x * x / 2 + q.d * x, tex: q => poly(q) },
-  sq: { name: "x²", x0: -3, x1: 3, f: x => x * x, d1: x => 2 * x, d2: () => 2, F: x => x ** 3 / 3, tex: () => "y = x²", fp: (x, h) => `[(${fx(x)} + h)² − ${fx(x)}²] ÷ h = (${fx(2 * x)}h + h²) ÷ h = ${fx(2 * x)} + h` },
-  cube: { name: "x³", x0: -2.5, x1: 2.5, f: x => x ** 3, d1: x => 3 * x * x, d2: x => 6 * x, F: x => x ** 4 / 4, tex: () => "y = x³", fp: (x, h) => `[(${fx(x)} + h)³ − ${fx(x)}³] ÷ h = ${fx(3 * x * x)} + ${fx(3 * x)}h + h²` },
+  sq: { name: "x²", x0: -3, x1: 3, f: x => x * x, d1: x => 2 * x, d2: () => 2, F: x => x ** 3 / 3, tex: () => "y = x²", fp: (x, h) => `[(${fx(x)} + h)² − ${par(x)}²] ÷ h = (${terms([[2 * x, "h"], [1, "h²"]])}) ÷ h = ${terms([[2 * x, ""], [1, "h"]])}` },
+  cube: { name: "x³", x0: -2.5, x1: 2.5, f: x => x ** 3, d1: x => 3 * x * x, d2: x => 6 * x, F: x => x ** 4 / 4, tex: () => "y = x³", fp: (x, h) => `[(${fx(x)} + h)³ − ${par(x)}³] ÷ h = ${terms([[3 * x * x, ""], [3 * x, "h"], [1, "h²"]])}` },
   sin: { name: "sin x (A level)", adv: true, x0: -1, x1: 7, f: Math.sin, d1: Math.cos, d2: x => -Math.sin(x), F: x => -Math.cos(x), tex: () => "y = sin x  (x in radians)" },
   exp: { name: "eˣ (A level)", adv: true, x0: -3, x1: 2.5, f: Math.exp, d1: Math.exp, d2: Math.exp, F: Math.exp, tex: () => "y = eˣ" },
   ln: { name: "ln x (A level)", adv: true, x0: 0.05, x1: 8, f: Math.log, d1: x => 1 / x, d2: x => -1 / (x * x), F: x => x * Math.log(x) - x, tex: () => "y = ln x" },
@@ -85,7 +89,7 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 4, q: "Prove from first principles that the derivative of x³ is 3x².", ans: "<ul><li>gradient of chord = [(x + h)³ − x³]/h</li><li>= (3x²h + 3xh² + h³)/h</li><li>= 3x² + 3xh + h²</li><li>as h → 0 this tends to 3x², so dy/dx = 3x²</li></ul>" },
-      { lvl: "std", marks: 5, q: () => `Find the stationary points of ${poly(P.fn === "cubic" ? P : DEF)} and determine their nature.`, ans: () => { const Q = P.fn === "cubic" ? P : DEF, s = stationary(Object.assign({}, Q, { fn: "cubic" })); return `<ul><li>dy/dx = ${fx(3 * Q.a)}x² ${Q.b < 0 ? "−" : "+"} ${fx(Math.abs(2 * Q.b))}x ${Q.c < 0 ? "−" : "+"} ${fx(Math.abs(Q.c))} = 0</li>${s.length ? s.map(p => `<li>x = ${fx(p.x)}, y = ${fx(p.y)}: f'' = ${fx(p.s2)} → ${p.kind}</li>`).join("") : "<li>no real solutions: no stationary points</li>"}</ul>`; } },
+      { lvl: "std", marks: 5, q: () => `Find the stationary points of ${poly(P.fn === "cubic" ? P : DEF)} and determine their nature.`, ans: () => { const Q = P.fn === "cubic" ? P : DEF, s = stationary(Object.assign({}, Q, { fn: "cubic" })); return `<ul><li>dy/dx = ${terms([[3 * Q.a, "x²"], [2 * Q.b, "x"], [Q.c, ""]])} = 0</li>${s.length ? s.map(p => `<li>x = ${fx(p.x)}, y = ${fx(p.y)}: f'' = ${fx(p.s2)} → ${p.kind}</li>`).join("") : "<li>no real solutions: no stationary points</li>"}</ul>`; } },
       { lvl: "std", marks: 3, q: "Find the area enclosed by y = x(4 − x) and the x-axis.", ans: "<ul><li>crosses the axis at x = 0 and 4</li><li>∫₀⁴ (4x − x²) dx = [2x² − x³/3]₀⁴</li><li>= 32 − 64/3 = 32/3 ≈ 10.67</li></ul>" },
       { lvl: "adv", marks: 4, q: "Use the trapezium rule with 4 strips to estimate ∫₀² eˣ dx. State, with a reason, whether it is an over- or underestimate.", ans: "<ul><li>h = 0.5; y = 1, 1.6487, 2.7183, 4.4817, 7.3891</li><li>½ × 0.5 × [1 + 7.3891 + 2(1.6487 + 2.7183 + 4.4817)] = 6.522</li><li>overestimate (exact e² − 1 = 6.389)</li><li>because eˣ is convex: the trapezia lie above the curve</li></ul>" },
       { lvl: "adv", marks: 3, q: "Show that the curve y = x³ − 3x + 1 has a point of inflection at (0, 1).", ans: "<ul><li>d²y/dx² = 6x</li><li>= 0 at x = 0, y = 1</li><li>6x changes sign (negative for x < 0, positive for x > 0), so the curve changes from concave to convex: a point of inflection</li></ul>" },

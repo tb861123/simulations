@@ -225,7 +225,8 @@ const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillSty
 function WRAP(c, s, x, y, maxW, lh = 15, col = "#8fa0bf", f = "11.5px") { c.font = f + " Segoe UI,sans-serif"; let line = ""; for (const wd of s.split(" ")) { if (c.measureText(line + wd).width > maxW && line) { TX(c, line, x, y, col, "left", f); y += lh; line = ""; } line += wd + " "; } TX(c, line, x, y, col, "left", f); return y + lh; }
 function drawLeft() {
   if (!cv) return; const c = cv.ctx, w = cv.w, h = cv.h, i = cur(), m = MOLS[i], adv = ui.level === "adv", hide = P.mystery && guess === null; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
-  let y = 26; TX(c, hide ? "🕵 Mystery molecule" : m.name, 14, y, "#eef2f8", "left", "600 16px"); y += 22;
+  // start below the investigation question, if one is showing
+  let y = Math.max(26, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 20); TX(c, hide ? "🕵 Mystery molecule" : m.name, 14, y, "#eef2f8", "left", "600 16px"); y += 22;
   if (!hide || P.formula) TX(c, m.f + (hide ? "" : `   Mr = ${m.ms[0][0]}`), 14, y, "#cfd8ea", "left", "13px"); y += 30;
   if (!hide) { let x = 14; c.font = "600 17px Segoe UI,sans-serif"; for (const [txt, env] of m.s) { const wd = c.measureText(txt).width; if (x + wd > w - 10) { x = 14; y += 26; } TX(c, txt, x, y, env == null ? "#8fa0bf" : ENVC[env], "left", "600 17px"); x += wd + 1; } y += 30;
     if (adv) { TX(c, "¹H environments", 14, y, "#8fa0bf", "left", "600 11.5px"); y += 16; m.h1.forEach(hh => { const gone = P.d2o && hh[5]; TX(c, `δ ${hh[0].toFixed(1)}  ${hh[4]}: ${hh[1]}H, ${hh[5] ? "broad singlet" : SPLIT[hh[2]]}${gone ? " (gone with D₂O)" : ""}`, 22, y, gone ? "#56607a" : ENVC[hh[3]], "left", "11.5px"); y += 16; });
@@ -270,6 +271,6 @@ function drawAll() {
   drawLeft(); ui.hud(""); dirty = false;
 }
 ui.onLevel = () => redraw(); ui.onTheme = () => redraw();
-ui.run(() => { }, () => { if (dirty) drawAll(); });
+ui.run(() => { }, () => { if (dirty) drawAll(); else drawLeft(); });   // the text panel is cheap: redraw it every frame so it follows the question box
 set({});
 ui.tip("Four spectra of the same molecule. Choose a molecule, or switch on Mystery molecule and work it out.", 7000);

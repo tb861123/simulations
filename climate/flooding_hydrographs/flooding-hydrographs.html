@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -960,7 +967,7 @@ const ui = K.app({
   reset: () => set({}),
   levels: { std: "Standard (GCSE)", adv: "Advanced (A level)", specs: { std: "Pearson Edexcel GCSE (9–1) Geography A (1GA0) Topic 1B River landscapes: the drainage basin, storm hydrographs (peak discharge, lag time, rising and falling limbs), physical and human factors affecting flood risk, hard and soft engineering; magnitude and frequency of floods (e.g. 1 : 100 events).", adv: "Pearson Edexcel A level Geography (9GE0) Topic 5 The water cycle and water insecurity: the drainage basin as an open system (inputs, stores, flows, outputs), infiltration-excess and saturation-excess overland flow, human impacts, storm hydrographs and their controls, recurrence intervals." } },
   missions: [
-    { title: "Read a storm hydrograph", q: "Watch 40 mm of rain fall in 12 hours. On the hydrograph, find the peak discharge and the lag time (from the peak rainfall to the peak discharge). Why does the river keep rising after the rain has stopped?", hint: "Water takes time to reach the gauging station: overland flow arrives first, then throughflow, while rain from the far end of the basin is still travelling down the channels. The lag time here is about 7 hours. After the peak, the falling limb is gentler than the rising limb because throughflow and groundwater keep draining for days. The shaded part at the bottom is base flow from groundwater.", setup() { set({}); } },
+    { title: "Read a storm hydrograph", q: "Watch 40 mm of rain fall in 12 hours. On the hydrograph, find the peak discharge and the lag time (from the peak rainfall to the peak discharge). Why does the river keep rising after the rain has stopped?", hint: "Water takes time to reach the gauging station: overland flow arrives first, then throughflow, while rain from the far end of the basin is still travelling down the channels. The lag time here is about 4 hours. After the peak, the falling limb is gentler than the rising limb because throughflow and groundwater keep draining for days. The shaded part at the bottom is base flow from groundwater.", setup() { set({}); } },
     { title: "Urbanisation", q: "Keep this hydrograph, then build on 60% of the basin. What happens to the peak and the lag time? Look at the hillslope: where does the rain go now?", hint: "Roofs and roads are impermeable: rain cannot infiltrate, so almost all of it runs off at once, and drains carry it to the river quickly. The peak is much higher and arrives sooner: a flashy hydrograph. That is why towns flood after storms that a rural basin would absorb, and why new estates must include SuDS (sustainable drainage).", setup() { set({}); finish(); keepNow("rural"); P.urban = 0.6; ctl.urban.set(0.6); recompute(); } },
     { title: "Deforestation", q: "Set woodland to 80% and keep the hydrograph. Then cut the trees down (woodland 0%). How do trees change the flood?", hint: "Trees intercept rain (some evaporates from the leaves), their roots open up the soil so more infiltrates, and the deeper soil stores more. Remove them and more rain reaches the ground and runs off quickly. The peak rises and the lag shortens. Replanting upland woods is part of natural flood management.", setup() { set({ wood: 0.8 }); finish(); keepNow("80% woodland"); P.wood = 0; ctl.wood.set(0); recompute(); } },
     { title: "Saturated ground", q: "The same 40 mm storm falls after a dry month (soil wetness 10%) and after a week of rain (90%). Compare the peaks.", hint: "Dry soil soaks up most of the rain. Saturated soil cannot: once it is full, rain runs over the surface (saturation-excess overland flow). The same storm gives a much bigger flood. Antecedent conditions (what the weather was like before the storm) matter as much as the storm itself.", setup() { set({ wet: 0.1 }); finish(); keepNow("dry soil"); P.wet = 0.9; ctl.wet.set(0.9); recompute(); } },

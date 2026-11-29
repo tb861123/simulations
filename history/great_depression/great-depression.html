@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -1035,8 +1042,8 @@ const chA = K.chart(ui.dock, { title: "Output (real GDP, 1929 = 100)", xLabel: "
 const chB = K.chart(ui.dock, { title: "Unemployment", xLabel: "year", yMin: 0 });
 const FONT = "Segoe UI,system-ui,sans-serif";
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, n = Math.min(43, Math.floor(tq)), q = RUN.out[n], H = HIST[P.country];
-  c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); c.textAlign = "left";
+  const off = Math.max(0, ui.bannerH() - 8), c = cv.ctx, w = cv.w, h = cv.h - off, n = Math.min(43, Math.floor(tq)), q = RUN.out[n], H = HIST[P.country];
+  c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, cv.h); c.save(); c.translate(0, off);   // start below an investigation's question c.textAlign = "left";
   c.font = "600 16px " + FONT; c.fillStyle = "#eef2f8"; c.fillText(`${H.name}, ${["spring", "summer", "autumn", "winter"][n % 4]} ${Math.floor(q.yr)}`, 24, 32);
   c.font = "12px " + FONT; c.fillStyle = "#aab6cc"; c.fillText(P.mode === "hist" ? "Policies as they happened" : "Your policies from 1930", 24, 50);
   // banks: 100 small buildings; red = failed, amber = facing a run this quarter
@@ -1064,6 +1071,7 @@ function draw() {
   const evs = (P.mode === "hist" ? H.events : H.events.filter(e => e[1].match(/Crash|loans|panic/))).filter(e => e[0] <= q.yr + 0.01);
   evs.forEach((e, i) => { c.fillStyle = "#ffd166"; c.beginPath(); c.arc(X(e[0]), ty, 3.5, 0, 6.3); c.fill(); });
   if (evs.length) { const e = evs[evs.length - 1]; c.textAlign = "left"; c.fillStyle = "#ffd166"; c.font = "600 13px " + FONT; c.fillText(`${yrFmt(e[0])}: ${e[1]}`, 24, ty - 14); }
+  c.restore();
 }
 
 // ---------------- The loop ----------------

@@ -71,8 +71,18 @@ if the two would overlap. The stage also carries a CSS variable
 `--k-banner-h` (how far below the top of the stage the question ends, `0px` when there
 is none), so an HTML panel laid over the stage can start below it, e.g.
 `padding-top: max(12px, calc(var(--k-banner-h, 0px) + 10px))` (Tropical Storms'
-"Three real storms" cards). `ui.hideTip()` hides the floating hint straight
+"Three real storms" cards). A canvas drawing can read the same height in pixels with `ui.bannerH()` and start its
+top labels below it (Revolutions and Unrest, Population and Famine, Arms Races). `ui.hideTip()` hides the floating hint straight
 away, for a view where it no longer applies.
+
+A canvas picture laid out at fixed positions can be kept clear of the question with
+`ui.belowQuestion(ctx, w, h, draw)`: it calls `draw(ctx, w, h)` shrunk towards the
+bottom right into the space below the question (by at most 35% of the stage height;
+with no question it draws as normal). If the picture is clickable, turn pointer
+positions back into drawing coordinates with `ui.unshrink(x, y)`. Used by Acids,
+Moles, Electrochemical Cells, Rate Equations, Transition Metals, Organic Mechanisms
+and Chromatography (gas chromatography view). "Set it up ▸" also hides the floating
+hint, since the question replaces it.
 
 ## Sound
 

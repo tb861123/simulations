@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -999,7 +1006,9 @@ function stateNow() {   // interpolate between keyframes (in log L and log T)
   const name = a[0], comp = /Neutron|Black/.test(b[0]) && f > 0.5 ? b : a; let R = radiusFrom(L, T); if (/Neutron/.test(comp[0])) R = 1.4e-5; if (/Black/.test(comp[0])) R = 2.95e3 * remMass(P.M) / RSUN;
   return { L, T, R, age, name: f > 0.5 ? b[0] : name, core: f > 0.5 ? b[4] : a[4] };
 }
-function setTitles() { chA.opts.title = { life: "Luminosity and temperature through its life", spec: "Black-body spectrum", hr: "Main-sequence lifetime against mass" }[P.mode]; chB.opts.title = { life: "Radius through its life", spec: "Peak wavelength against temperature (Wien)", hr: "Mass and luminosity" }[P.mode]; }
+// big numbers as 9.22 × 10⁶ rather than the computer's 9.22e+6
+const SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹", bigNum = v => { if (!(v >= 1e5)) return K.sig(v, 3); const e = Math.floor(Math.log10(v)); let m = +(v / 10 ** e).toPrecision(3); return m === 10 ? "1.00 × 10" + String(e + 1).split("").map(d => SUP[d]).join("") : m.toFixed(2) + " × 10" + String(e).split("").map(d => SUP[d]).join(""); };
+function setTitles() { chA.opts.title = { life: "L and T", spec: "Black-body spectrum", hr: "Main-sequence lifetime against mass" }[P.mode]; chB.opts.title = { life: "Radius through its life", spec: "Wien's law", hr: "Mass and luminosity" }[P.mode]; }
 function set(o) { Object.assign(P, { M: 1, s: 0, auto: true }, o); K2 = lifeOf(P.M); ctl.M.set(sFromMass(P.M)); ctl.mode.set(P.mode); ctl.auto.set(P.auto); kept = []; setTitles(); }
 
 // ---------------- Drawing ----------------
@@ -1023,7 +1032,7 @@ function drawLife(c, w, h) {
   const tx = 30, tw = w - 60, ty = h - 40; K2.forEach((k, i) => { const x = tx + tw * i / (K2.length - 1); c.fillStyle = i <= P.s ? "#ffd166" : "#3a4560"; c.beginPath(); c.arc(x, ty, 5, 0, 6.3); c.fill(); }); c.strokeStyle = "#3a4560"; c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx + tw, ty); c.stroke(); c.strokeStyle = "#ffd166"; c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx + tw * P.s / (K2.length - 1), ty); c.stroke();
   // side panel: numbers
   const x = w * 0.7; let y = 120; const L2 = (s, col = "#eef2f8", f = "13px") => { T2(c, s, x, y, col, "left", f); y += 22; };
-  L2(`${P.M} × the Sun's mass`, "#eef2f8", "600 14px"); L2(`age ${fmtYears(S.age)}`); L2(`L = ${K.sig(S.L, 3)} × the Sun`); L2(`T = ${Math.round(S.T).toLocaleString()} K`); L2(`R = ${K.sig(S.R, 3)} × the Sun`); y += 6; L2(`ends as: ${remnant(P.M)}`, "#c58cff", "600 13px");
+  L2(`${P.M} × the Sun's mass`, "#eef2f8", "600 14px"); L2(`age ${fmtYears(S.age)}`); L2(`L = ${bigNum(S.L)} × the Sun`); L2(`T = ${Math.round(S.T).toLocaleString()} K`); L2(`R = ${K.sig(S.R, 3)} × the Sun`); y += 6; L2(`ends as: ${remnant(P.M)}`, "#c58cff", "600 13px");
 }
 function drawSpec(c, w, h) {
   const S = stateNow(), x0 = 60, x1 = w - 30, y0 = 60, y1 = h - 50, lamMax = 3e-6, X = l => x0 + l / lamMax * (x1 - x0);
@@ -1035,7 +1044,7 @@ function drawSpec(c, w, h) {
   const lp = WIEN / S.T; if (lp < lamMax) { c.strokeStyle = "#ffd166"; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(X(lp), y1); c.lineTo(X(lp), Y(peakB)); c.stroke(); c.setLineDash([]); T2(c, `λmax = b ÷ T = ${(lp * 1e9).toFixed(0)} nm`, X(lp) + 6, Y(peakB) - 6, "#ffd166", "left", "600 12px"); }
   else T2(c, `peak at ${(lp * 1e9).toFixed(0)} nm: off the right of the graph (infrared)`, x1, y0 + 20, "#ffd166", "right", "600 12px");
   T2(c, `${S.name}: T = ${Math.round(S.T).toLocaleString()} K`, x0 + 10, y0 + 20, "#eef2f8", "left", "600 14px");
-  T2(c, `each m² gives out σT⁴ = ${K.sig(SIGMA * S.T ** 4, 3)} W`, x0 + 10, y0 + 42, "#aab6cc"); T2(c, `whole star: L = 4πR²σT⁴ = ${K.sig(S.L * LSUN, 3)} W`, x0 + 10, y0 + 62, "#aab6cc");
+  T2(c, `each m² gives out σT⁴ = ${bigNum(SIGMA * S.T ** 4)} W`, x0 + 10, y0 + 42, "#aab6cc"); T2(c, `whole star: L = 4πR²σT⁴ = ${bigNum(S.L * LSUN)} W`, x0 + 10, y0 + 62, "#aab6cc");
 }
 function drawHR(c, w, h) {
   const x0 = 70, x1 = w - 30, y0 = 30, y1 = h - 50, lT0 = Math.log10(40000), lT1 = Math.log10(2500), X = T => x0 + (lT0 - Math.log10(T)) / (lT0 - lT1) * (x1 - x0), Y = L => y1 - (Math.log10(L) + 5) / 11 * (y1 - y0);
@@ -1063,7 +1072,7 @@ ui.run(dt => { if (!(dt > 0) || !P.auto) return; const i = Math.floor(P.s), slow
   if (P.mode === "life") {
     const pts = []; let age = 0; for (let s = 0; s <= K2.length - 1; s += 0.1) { const save = P.s; P.s = s; const q = stateNow(); P.s = save; pts.push([s, q.L, q.T, q.R]); }
     chA.opts.xLabel = "stage"; chA.opts.yLabel = "log₁₀ L (Suns) · T ÷ 10 000 K"; chB.opts.xLabel = "stage"; chB.opts.yLabel = "log₁₀ radius (Suns)"; chA.opts.xFmt = chB.opts.xFmt = whole(v => (K2[Math.round(v)] || [""])[0].split(" ")[0]);
-    chA.draw([{ pts: pts.map(q => [q[0], Math.log10(q[1])]), color: "#ffd166", label: "log₁₀ luminosity" }, { pts: pts.map(q => [q[0], q[2] / 10000]), color: "#6fb1ff", label: "temperature ÷ 10 000 K" }], { xMin: 0, xMax: K2.length - 1, vlines: [{ x: P.s, color: "#fff" }] });
+    chA.draw([{ pts: pts.map(q => [q[0], Math.log10(q[1])]), color: "#ffd166", label: "log₁₀ luminosity" }, { pts: pts.map(q => [q[0], q[2] / 10000]), color: "#6fb1ff", label: "T ÷ 10 000 K" }], { xMin: 0, xMax: K2.length - 1, vlines: [{ x: P.s, color: "#fff" }] });
     chB.draw([{ pts: pts.map(q => [q[0], Math.log10(Math.max(1e-6, q[3]))]), color: "#ff8a70", label: "log₁₀ radius" }], { xMin: 0, xMax: K2.length - 1, vlines: [{ x: P.s, color: "#fff" }] });
   } else if (P.mode === "spec") {
     chA.opts.xFmt = chB.opts.xFmt = null; chA.opts.xLabel = "wavelength (nm)"; chA.opts.yLabel = "intensity (relative to the hottest)"; chB.opts.xLabel = "temperature (K)"; chB.opts.yLabel = "peak wavelength (nm)";
@@ -1076,7 +1085,7 @@ ui.run(dt => { if (!(dt > 0) || !P.auto) return; const i = Math.floor(P.s), slow
     chA.draw([{ pts: lt, color: "#ffd166", label: "10¹⁰ M^−2.5" }, { pts: [[P.M, Math.log10(lifetime(Math.max(0.1, P.M)))]], type: "dots", color: "#fff", r: 5 }], { xMin: 0, xMax: 40, hlines: [{ y: Math.log10(1.38e10), color: "#7d8aa5", label: "age of the universe" }] });
     chB.draw([{ pts: ml, color: "#7fe3a0", label: "main sequence L" }, { pts: [[P.M, Math.log10(msL(Math.max(0.1, P.M)))]], type: "dots", color: "#fff", r: 5 }], { xMin: 0, xMax: 40 });
   }
-  read.set("age", fmtYears(S.age)); read.set("L", K.sig(S.L, 3) + " L☉"); read.set("T", Math.round(S.T).toLocaleString() + " K"); read.set("R", S.R < 1e-3 ? (S.R * RSUN / 1000).toFixed(0) + " km" : K.sig(S.R, 3) + " R☉"); read.set("lam", (WIEN / S.T * 1e9).toFixed(0) + " nm"); read.set("core", S.core.split(":")[0]);
+  read.set("age", fmtYears(S.age)); read.set("L", bigNum(S.L) + " L☉"); read.set("T", Math.round(S.T).toLocaleString() + " K"); read.set("R", S.R < 1e-3 ? (S.R * RSUN / 1000).toFixed(0) + " km" : K.sig(S.R, 3) + " R☉"); read.set("lam", (WIEN / S.T * 1e9).toFixed(0) + " nm"); read.set("core", S.core.split(":")[0]);
   ui.hud(`<b>${S.name}</b><br>${fmtYears(S.age)} old`);
 });
 set({});

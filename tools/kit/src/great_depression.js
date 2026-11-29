@@ -166,8 +166,8 @@ const chA = K.chart(ui.dock, { title: "Output (real GDP, 1929 = 100)", xLabel: "
 const chB = K.chart(ui.dock, { title: "Unemployment", xLabel: "year", yMin: 0 });
 const FONT = "Segoe UI,system-ui,sans-serif";
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, n = Math.min(43, Math.floor(tq)), q = RUN.out[n], H = HIST[P.country];
-  c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); c.textAlign = "left";
+  const off = Math.max(0, ui.bannerH() - 8), c = cv.ctx, w = cv.w, h = cv.h - off, n = Math.min(43, Math.floor(tq)), q = RUN.out[n], H = HIST[P.country];
+  c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, cv.h); c.save(); c.translate(0, off);   // start below an investigation's question c.textAlign = "left";
   c.font = "600 16px " + FONT; c.fillStyle = "#eef2f8"; c.fillText(`${H.name}, ${["spring", "summer", "autumn", "winter"][n % 4]} ${Math.floor(q.yr)}`, 24, 32);
   c.font = "12px " + FONT; c.fillStyle = "#aab6cc"; c.fillText(P.mode === "hist" ? "Policies as they happened" : "Your policies from 1930", 24, 50);
   // banks: 100 small buildings; red = failed, amber = facing a run this quarter
@@ -195,6 +195,7 @@ function draw() {
   const evs = (P.mode === "hist" ? H.events : H.events.filter(e => e[1].match(/Crash|loans|panic/))).filter(e => e[0] <= q.yr + 0.01);
   evs.forEach((e, i) => { c.fillStyle = "#ffd166"; c.beginPath(); c.arc(X(e[0]), ty, 3.5, 0, 6.3); c.fill(); });
   if (evs.length) { const e = evs[evs.length - 1]; c.textAlign = "left"; c.fillStyle = "#ffd166"; c.font = "600 13px " + FONT; c.fillText(`${yrFmt(e[0])}: ${e[1]}`, 24, ty - 14); }
+  c.restore();
 }
 
 // ---------------- The loop ----------------

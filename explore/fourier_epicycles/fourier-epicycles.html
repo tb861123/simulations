@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -940,7 +947,7 @@ const ui = K.app({
   ],
   batch: [
     { title: "Error against circles: the heart", question: "How quickly does the M-circle version of the heart approach the real thing?", how: "Each run: the heart, turned to a random angle and started from a random point, 256 points; the error is the RMS distance between drawing and reconstruction on 1024 points along it (the heart is about 2 units across).", xLabel: "number of circles M", yLabel: "RMS error", xs: [1, 2, 3, 5, 8, 12, 20, 30, 50], reps: 4, yMin: 0, theory: M => parseval(SHAPES.heart[1](), 256, M), theoryLabel: "Parseval: √(Σ left-out r²)", run: (x, r) => rmsError(SHAPES.heart[1](), 256, x, r), note: "The error falls quickly at first (about 10% of the heart’s size with 1 circle, about 1.5% with 10) and then more slowly (about 0.1% with 50), because the heart has a sharp point at the bottom and a dent at the top, and sharp features need many fast circles. Parseval's theorem says the mean-square error at the sample points is exactly the sum of the left-out circles' radii squared; measured between the samples the error comes out very slightly smaller." },
-    { title: "Error against circles: the square", question: "How does the error fall for a shape with sharp corners?", how: "As above, for the square (1.6 units across).", xLabel: "number of circles M", yLabel: "RMS error", xs: [1, 2, 3, 5, 8, 12, 20, 30, 50], reps: 4, yMin: 0, theory: M => parseval(SHAPES.square[1](), 256, M), theoryLabel: "Parseval", run: (x, r) => rmsError(SHAPES.square[1](), 256, x, r), note: "The square's circles shrink like 1/k² (because of its corners), so its error falls roughly like M^(−1.5): about 0.3% of its size with 10 circles and 0.03% with 50, but its corners stay slightly rounded however many you use. Its four-fold symmetry helps: only every fourth k (1, −3, 5, −7, …) is used at all." },
+    { title: "Error against circles: the square", question: "How does the error fall for a shape with sharp corners?", how: "As above, for the square (1.6 units across).", xLabel: "number of circles M", yLabel: "RMS error", xs: [1, 2, 3, 5, 8, 12, 20, 30, 50], reps: 4, yMin: 0, theory: M => parseval(SHAPES.square[1](), 256, M), theoryLabel: "Parseval", run: (x, r) => rmsError(SHAPES.square[1](), 256, x, r), note: "The square's circles shrink like 1/k² (because of its corners), so its error falls roughly like M^(−1.5): about 0.3% of its size with 10 circles and 0.03% with 50, but its corners stay slightly rounded however many you use. Its four-fold symmetry helps: only every fourth k (1, −3, 5, −7, …) is used at all. Measured between the sample points, the error comes out up to about a fifth below the Parseval line for large M: Parseval is exact only at the 256 sample points themselves." },
     { title: "How many circles for 1%?", question: "For each shape, how many circles are needed before the RMS error is under 1% of the shape's size?", how: "Each run: the shape at a random angle and start point; circles are added one at a time until the error is below 1% of the shape's width. Shapes: 1 circle, 2 heart, 3 bird, 4 star, 5 square.", xLabel: "shape (1 circle, 2 heart, 3 bird, 4 star, 5 square)", yLabel: "circles needed for 1% error", xs: [1, 2, 3, 4, 5], reps: 3, yMin: 0, run(x, r) { const key = ["circle", "heart", "bird", "star", "square"][x - 1], P = SHAPES[key][1](), xs = P.map(p => p[0]), w = Math.max(...xs) - Math.min(...xs); for (let m = 1; m <= 128; m++) if (rmsError(P, 128, m, r) < 0.01 * w) return m; return 128; }, note: "The circle needs exactly 1. The star (4) and the square (5) need few, because their symmetry means only every fifth or fourth k is used and a few big circles do most of the work. The heart (about 13) and the bird (about 16), with no such symmetry and with sharp points and thin wings, need more. This is the idea behind JPEG pictures and MP3 sound: most of a real signal is carried by a few big Fourier components, so the rest can be thrown away." }
   ],
   notes: `<h3>What is being modelled</h3>
@@ -1034,7 +1041,7 @@ ui.run(dt => { t = (t + speed * dt) % 1; if (t < lastT) trail = []; lastT = t; i
   chA.draw([{ pts: C.slice(0, 60).map((q, i) => [i + 1, q.r]), type: "bars", w: 0.8, color: K.cssVar("--s0") }], { vlines: [{ x: M + 0.5, color: K.cssVar("--s1"), label: "in use" }] });
   if (fr % 60 === 1) { const E = []; for (const m of [1, 2, 3, 5, 8, 12, 20, 30, 50, 80, 128, 256]) E.push([m, parseval(poly, N, m)]); chE.draw([{ pts: E, color: K.cssVar("--s2") }], { vlines: [{ x: M, color: K.cssVar("--s1") }] }); }
   read.set("M", M + " of " + C.length); read.set("err", parseval(poly, N, M).toExponential(2)); read.set("big", "r = " + C[0].r.toFixed(3) + ", k = " + C[0].k);
-  read.set("k", Math.max(...C.slice(0, M).map(q => Math.abs(q.k))) + " turns a lap");
+  read.set("k", Math.max(...C.slice(0, M).filter(q => q.r > 1e-9 * C[0].r).map(q => Math.abs(q.k))) + " turns a lap");   // circles of radius ~10⁻¹⁶ are only rounding errors (a circle needs just one real one), so they do not count
   ui.hud(`<b style="font-size:15px">${shape === "draw" ? "Your drawing" : SHAPES[shape][0]}</b><br>${M} circle${M > 1 ? "s" : ""}`);
 });
 window.fourierTest = { load, setM, setT: v => { t = v; } };

@@ -170,7 +170,7 @@ function drawWB(c, w, h) {
   c.fillStyle = "#aab6cc"; c.font = "11px " + FONT; c.textAlign = "center"; for (const [T, n] of [[1900, "candle"], [2900, "tungsten"], [5500, "sun"], [8000, "shade"]]) c.fillText(n, KX(T), ky + 32);
   c.fillStyle = "#fff"; c.beginPath(); c.moveTo(KX(P.T), ky - 2); c.lineTo(KX(P.T) - 6, ky - 12); c.lineTo(KX(P.T) + 6, ky - 12); c.fill();
   c.fillStyle = "#ffd166"; c.beginPath(); c.moveTo(KX(TwbK), ky + 20); c.lineTo(KX(TwbK) - 6, ky + 30); c.lineTo(KX(TwbK) + 6, ky + 30); c.fill();
-  c.textAlign = "left"; c.fillStyle = "#aab6cc"; c.fillText("▼ light   ▲ white balance (scale in equal steps of mireds)", kx0, ky + 50);
+  c.textAlign = "left"; c.fillStyle = "#aab6cc"; c.fillText("▼ light   ▲ white balance (mired scale)", kx0, ky + 50);
   return Twb;
 }
 function drawMix(c, w, h) {

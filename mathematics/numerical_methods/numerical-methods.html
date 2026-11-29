@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -964,7 +971,7 @@ const ui = K.app({
       { lvl: "std", marks: 3, q: "Show that x³ − x − 1 = 0 has a root α between 1.3 and 1.4, and that α = 1.32 to 2 decimal places.", ans: "<ul><li>f(1.3) = −0.103 < 0, f(1.4) = 0.344 > 0: sign change, f continuous, so a root in (1.3, 1.4)</li><li>f(1.315) = −0.0410 < 0 and f(1.325) = 0.00128 > 0</li><li>sign change, so 1.315 < α < 1.325 and α = 1.32 (2 d.p.)</li></ul>" },
       { lvl: "std", marks: 3, q: "Use x(n+1) = ∛(x(n) + 1) with x₀ = 1 to find x₁, x₂ and x₃ to 4 decimal places.", ans: "<ul><li>x₁ = ∛2 = 1.2599</li><li>x₂ = 1.3123</li><li>x₃ = 1.3224</li></ul>" },
       { lvl: "std", marks: 3, q: "f(x) = x² − 2. Use one step of Newton–Raphson from x₀ = 1.5 to find x₁. Explain why x₀ = 0 cannot be used.", ans: "<ul><li>f'(x) = 2x; x₁ = 1.5 − (0.25)/(3) = 1.41667</li><li>at x₀ = 0, f'(0) = 0</li><li>the tangent is horizontal and never meets the x-axis (division by zero)</li></ul>" },
-      { lvl: "std", marks: 2, q: () => { const E = EQ[P.eq]; return `For ${E.name}, explain why the iteration ${E.gs[P.gi] ? E.gs[P.gi].t : "x = g(x)"} ${P.method === "iter" && xs.length > 3 && isFinite(xs[xs.length - 1]) && Math.abs(xs[xs.length - 1] - xs[xs.length - 2]) < 1e-4 ? "converges" : "may not converge"} from x₀ = ${fmt(P.start)}, with reference to the diagram.`; }, ans: "<ul><li>near the root, compare the gradient of y = g(x) with the gradient of y = x (1)</li><li>if the curve is flatter (|g'| < 1) the steps shrink and it converges; if steeper, the steps grow and it diverges</li></ul>" },
+      { lvl: "std", marks: 2, q: () => { const E = EQ[P.eq]; return `For ${E.name}, explain why the iteration ${E.gs[P.gi] ? E.gs[P.gi].t : "x = g(x)"} ${(() => { /* decide by running the chosen iteration itself, whatever method is on screen */ const g = E.gs[P.gi]; if (!g) return "may not converge"; let v = P.start, last = NaN; for (let k = 0; k < 200; k++) { last = v; v = g.g(v); if (!isFinite(v)) return "does not converge"; } return Math.abs(v - last) < 1e-7 ? "converges" : "does not converge"; })()} from x₀ = ${fmt(P.start)}, with reference to the diagram.`; }, ans: "<ul><li>near the root, compare the gradient of y = g(x) with the gradient of y = x (1)</li><li>if the curve is flatter (|g'| < 1) the steps shrink and it converges; if steeper, the steps grow and it diverges</li></ul>" },
       { lvl: "adv", marks: 3, q: "x = cos x has root α = 0.7391. Explain why iterating x = cos x converges, and why the diagram is a cobweb.", ans: "<ul><li>g'(x) = −sin x, g'(α) = −0.674</li><li>|g'(α)| < 1, so the errors shrink (multiplied by about 0.67 each step)</li><li>g'(α) < 0, so the iterates alternate sides of α: a cobweb</li></ul>" },
     ]
   },

@@ -164,7 +164,7 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 3, q: "Explain, in terms of bonds, why the combustion of methane is exothermic.", ans: "<ul><li>energy is needed to break the bonds in methane and oxygen</li><li>energy is released when bonds form in carbon dioxide and water</li><li>more energy is released making bonds than is needed to break bonds</li></ul>" },
-      { lvl: "std", marks: 3, q: () => { const q = cup || cupRun({ rx: "neut", conc: 1, cont: "lid", stir: true }, K.rng(3)); return `In the cup, 50 g of solution rose by ${q.dTmax.toFixed(1)} °C. Calculate the heat energy given out (c = 4.18 J/g/°C).`; }, ans: () => { const q = cup || cupRun({ rx: "neut", conc: 1, cont: "lid", stir: true }, K.rng(3)); return `<ul><li>Q = m c ΔT = 50 × 4.18 × ${q.dTmax.toFixed(1)}</li><li>= ${(50 * 4.18 * Math.abs(q.dTmax)).toFixed(0)} J</li></ul>`; } },
+      { lvl: "std", marks: 3, q: () => { const q = cup || cupRun({ rx: "neut", conc: 1, cont: "lid", stir: true }, K.rng(3)), dT = +q.dTmax.toFixed(1); return `In the cup, the temperature of 50 g of solution ${dT >= 0 ? "rose" : "fell"} by ${Math.abs(dT).toFixed(1)} °C. Calculate the heat energy ${dT >= 0 ? "given out" : "taken in"} (c = 4.18 J/g/°C).`; }, ans: () => { const q = cup || cupRun({ rx: "neut", conc: 1, cont: "lid", stir: true }, K.rng(3)), dT = Math.abs(+q.dTmax.toFixed(1)); return `<ul><li>Q = m c ΔT = 50 × 4.18 × ${dT.toFixed(1)}</li><li>= ${(50 * 4.18 * dT).toFixed(0)} J</li></ul>`; } },
       { lvl: "std", marks: 3, q: "Use bond energies to calculate ΔH for H₂ + Cl₂ → 2HCl (H–H 436, Cl–Cl 243, H–Cl 432 kJ/mol).", ans: "<ul><li>bonds broken: 436 + 243 = 679 kJ</li><li>bonds made: 2 × 432 = 864 kJ</li><li>ΔH = 679 − 864 = −185 kJ/mol</li></ul>" },
       { lvl: "std", marks: 2, q: "Draw and label a reaction profile for an endothermic reaction.", ans: "<ul><li>products higher than reactants, ΔH shown as an upward arrow</li><li>a hump above both, with the activation energy from the reactants to the top</li></ul>" },
       { lvl: "std", marks: 3, q: "Suggest why the enthalpy of combustion of ethanol measured with a spirit burner is much less exothermic than the data-book value.", ans: "<ul><li>heat lost to the surroundings / air, not all reaches the water</li><li>heat warms the can</li><li>incomplete combustion; some alcohol evaporates</li></ul>" },
@@ -235,6 +235,8 @@ const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const ACOL = { H: "#f2f2f2", C: "#555c6b", O: "#ff5d6c", N: "#6fb1ff", Cl: "#7fe3a0", I: "#c58cff" };
 let geoP = null;
+// how far down the stage the pinned investigation question reaches (0 when none is showing), so text can start below it
+const bannerH = () => parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0;
 function drawProfile(c, w, h) {
   const R = RX[P.rx], dH = bondDH(P.rx), Ea = R.Ea * (P.cat ? 0.6 : 1), Ea0 = R.Ea, x0 = 60, x1 = w * 0.62, top = 95, bot = h * 0.62, lo = Math.min(0, dH), hi = Math.max(Ea0, Ea0 + Math.min(0, dH), dH + 60);
   const Y = e => bot - (e - lo) / (hi - lo) * (bot - top), X = s => x0 + s * (x1 - x0);
@@ -256,8 +258,10 @@ function drawProfile(c, w, h) {
   drawAtoms(c, x0, bot + 40, x1 - x0, h - bot - 50);
   // energy-level staircase on the right: up by bonds broken, down by bonds made
   const br = sumBonds(bondsIn(R.r)), mk = sumBonds(bondsIn(R.p)), sx = x1 + 70, sw = w - sx - 30, st = 130, sb = h - 40, sY = e => sb - (e - Math.min(0, br - mk)) / (br - Math.min(0, br - mk)) * (sb - st);
-  const lvl = (y, lab, col) => { c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.moveTo(sx, y); c.lineTo(sx + sw, y); c.stroke(); T(c, lab, sx + sw, y - 6, col, "right", "11.5px"); };
-  lvl(sY(0), "reactants", "#eef2f8"); lvl(sY(br), "separate atoms", "#ffd166"); lvl(sY(br - mk), "products", "#eef2f8");
+  const lvl = (y, lab, col, below) => { c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.moveTo(sx, y); c.lineTo(sx + sw, y); c.stroke(); T(c, lab, sx + sw, below ? y + 15 : y - 6, col, "right", "11.5px"); };
+  // when ΔH is small the reactant and product lines nearly meet: write the lower one's label underneath its line so the two do not overprint
+  const close = Math.abs(sY(0) - sY(br - mk)) < 16;
+  lvl(sY(0), "reactants", "#eef2f8", close && sY(0) > sY(br - mk)); lvl(sY(br), "separate atoms", "#ffd166"); lvl(sY(br - mk), "products", "#eef2f8", close && sY(br - mk) >= sY(0));
   arr(sx + sw * 0.25, sY(0), sY(br), "#ff8a70", `+${br}`); arr(sx + sw * 0.6, sY(br), sY(br - mk), "#7fe3a0", `−${mk}`);
   T(c, "bonds broken ↑   bonds made ↓", sx, st - 20, "#aab6cc");
 }
@@ -277,7 +281,7 @@ function drawAtoms(c, x0, y0, w, h) {
 }
 function drawCup(c, w, h) {
   const R = CUP[P.cup], q = cup, k = Math.min(q.trace.length - 1, Math.floor(cupT / 0.05)), Tl = q.trace[k][1], t = q.trace[k][0];
-  const cx = w * 0.3, top = 90, bot = h - 60, cw = 150, glass = P.cont === "glass";
+  const cx = w * 0.3, top = Math.max(90, bannerH() + 60), bot = h - 60, cw = 150, glass = P.cont === "glass";
   // the cup or beaker, with the liquid coloured by temperature
   const heat = K.clamp((Tl - 20) / 25, -1, 1); c.fillStyle = heat >= 0 ? `rgba(${120 + 135 * heat},${130 - 40 * heat},${200 - 150 * heat},0.55)` : `rgba(${120 + 60 * heat},${170 - 20 * heat},255,0.55)`;
   c.beginPath(); c.moveTo(cx - cw / 2 + 8, top + 60); c.lineTo(cx + cw / 2 - 8, top + 60); c.lineTo(cx + cw / 2 - 18, bot); c.lineTo(cx - cw / 2 + 18, bot); c.fill();
@@ -291,7 +295,7 @@ function drawCup(c, w, h) {
   if (t < 3) T(c, `adding ${R.name.split(":")[0].toLowerCase().includes("dissolv") ? "the solid" : "the reagent"} at 3:00…`, cx, top - 40, "#ffd166", "center", "600 13px"); else T(c, R.eq, cx, top - 40, "#eef2f8", "center", "600 13px");
   const mm = Math.floor(t), ss = Math.round((t - mm) * 60) % 60; T(c, `${mm}:${String(ss).padStart(2, "0")}`, cx - cw / 2 - 30, top + 40, "#eef2f8", "right", "600 18px"); T(c, Tl.toFixed(1) + " °C", cx + 50, top - 6, "#ff8a70", "left", "600 16px");
   // working on the right
-  const x = w * 0.58; let y = 110; const line = (s, col = "#eef2f8", f = "13px") => { T(c, s, x, y, col, "left", f); y += 22; };
+  const x = w * 0.58; let y = Math.max(110, bannerH() + 24); const line = (s, col = "#eef2f8", f = "13px") => { T(c, s, x, y, col, "left", f); y += 22; };
   line("Working out", "#aab6cc", "600 13px");
   if (k < q.trace.length - 1) { line("Readings every 30 seconds…", "#aab6cc"); return; }
   line(`Start: ${q.before.toFixed(1)} °C;  ${R.dH < 0 ? "highest" : "lowest"}: ${q.peak[1].toFixed(1)} °C`);
@@ -313,7 +317,7 @@ function drawFuel(c, w, h) {
   if (P.screen) { c.fillStyle = "rgba(170,182,204,0.25)"; c.fillRect(cx - 95, canY - 20, 10, base - canY + 20); c.fillRect(cx + 85, canY - 20, 10, base - canY + 20); }
   T(c, `${A.name} (${A.f}) burner`, cx, base + 50, "#eef2f8", "center", "600 13px"); T(c, `can ${P.height} cm above the wick`, cx - 100, canY + 20, "#aab6cc", "right");
   // working, and where the energy went
-  const x = w * 0.55; let y = 100; const line = (s, col = "#eef2f8", fnt = "13px") => { T(c, s, x, y, col, "left", fnt); y += 22; };
+  const x = w * 0.55; let y = Math.max(100, bannerH() + 24); const line = (s, col = "#eef2f8", fnt = "13px") => { T(c, s, x, y, col, "left", fnt); y += 22; };
   line("Heating 100 g of water by 20 °C", "#aab6cc", "600 13px");
   if (frac < 1) { line("Burning…", "#aab6cc"); return; }
   line(`Q = 100 × 4.18 × 20 = ${f.Q} J = ${(f.Q / 1000).toFixed(2)} kJ`); line(`mass burned = ${f.mass.toFixed(2)} g`); line(`energy per gram = ${f.perG.toFixed(1)} kJ/g`);
@@ -321,8 +325,8 @@ function drawFuel(c, w, h) {
   y += 8; const bw = w - x - 30, pw = f.dHc / A.dHc; c.fillStyle = "#5ab0ff"; c.fillRect(x, y, bw * pw, 18); c.fillStyle = "#ff8a70"; c.fillRect(x + bw * pw, y, bw * (1 - pw), 18); y += 34; T(c, `${Math.round(100 * pw)}% into the water`, x, y, "#5ab0ff"); T(c, "the rest: air, can, clamp, soot, evaporation", x + bw, y, "#ff8a70", "right");
 }
 function drawDG(c, w, h) {
-  const D = DG[P.dg], g0 = dG(P.dg, P.T), x0 = 80, bw = 90, mid = h * 0.5, sc = (h * 0.35) / Math.max(Math.abs(D.dH), Math.abs(P.T * D.dS / 1000), Math.abs(g0), 1);
-  T(c, D.eq, x0, 40, "#eef2f8", "left", "600 15px"); T(c, `ΔH = ${D.dH > 0 ? "+" : ""}${D.dH} kJ/mol,  ΔS = ${D.dS > 0 ? "+" : ""}${D.dS} J/K/mol,  T = ${P.T} K`, x0, 64, "#aab6cc");
+  const D = DG[P.dg], g0 = dG(P.dg, P.T), x0 = 80, bw = 90, b0 = bannerH(), mid = b0 + 60 + (h - b0 - 60) * 0.5, sc = ((h - b0 - 60) * 0.38) / Math.max(Math.abs(D.dH), Math.abs(P.T * D.dS / 1000), Math.abs(g0), 1);
+  T(c, D.eq, x0, b0 + 28, "#eef2f8", "left", "600 15px"); T(c, `ΔH = ${D.dH > 0 ? "+" : ""}${D.dH} kJ/mol,  ΔS = ${D.dS > 0 ? "+" : ""}${D.dS} J/K/mol,  T = ${P.T} K`, x0, b0 + 50, "#aab6cc");
   c.strokeStyle = "#7d8aa5"; c.beginPath(); c.moveTo(x0 - 20, mid); c.lineTo(x0 + 4 * bw + 60, mid); c.stroke();
   const bar = (i, v, col, lab) => { const x = x0 + i * (bw + 30); c.fillStyle = col; c.fillRect(x, v >= 0 ? mid - v * sc : mid, bw, Math.abs(v) * sc); T(c, lab, x + bw / 2, v >= 0 ? mid + 18 : mid - 8, "#eef2f8", "center", "600 12px"); T(c, (v > 0 ? "+" : "") + v.toFixed(0), x + bw / 2, v >= 0 ? mid - v * sc - 6 : mid + Math.abs(v) * sc + 16, col, "center", "600 13px"); };
   bar(0, D.dH, "#ff8a70", "ΔH"); bar(1, -P.T * D.dS / 1000, "#6fb1ff", "−TΔS"); bar(2, g0, g0 <= 0 ? "#7fe3a0" : "#ff5d6c", "ΔG = ΔH − TΔS");

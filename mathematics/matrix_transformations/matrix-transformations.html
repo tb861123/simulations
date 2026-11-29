@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -900,6 +907,7 @@ function eig2(m) {
 const det3 = m => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
 const app3 = (m, p) => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
 const f2 = v => (Math.abs(v) < 5e-4 ? 0 : +v.toFixed(3));
+const br = v => (f2(v) < 0 ? `(−${-f2(v)})` : `${f2(v)}`);   // a negative number in brackets inside a calculation
 
 // ---------------- 2. Ready-made transformations ----------------
 const rad = d => d * Math.PI / 180;
@@ -967,7 +975,7 @@ const ui = K.app({
       { lvl: "beyond", tag: "beyond", text: "Eigenvectors: Mv = λv. Lines through the origin along real eigenvectors are invariant; λ = 1 gives a line of invariant points. Find λ from det(M − λI) = 0." },
     ],
     questions: [
-      { lvl: "std", marks: 3, q: () => { const m = matNow(); return `M = (${f2(m[0])} ${f2(m[1])}; ${f2(m[2])} ${f2(m[3])}). A shape of area 5 is transformed by M. Find the area of its image and say whether its orientation is reversed.`; }, ans: () => { const m = matNow(), d = det2(m); return `<ul><li>det M = ${f2(m[0])} × ${f2(m[3])} − ${f2(m[1])} × ${f2(m[2])} = ${f2(d)}</li><li>area = 5 × |det M| = ${f2(5 * Math.abs(d))}</li><li>${d < 0 ? "det < 0: orientation reversed" : d > 0 ? "det > 0: orientation kept" : "det = 0: squashed onto a line"}</li></ul>`; } },
+      { lvl: "std", marks: 3, q: () => { const m = matNow(); return `M = (${f2(m[0])} ${f2(m[1])}; ${f2(m[2])} ${f2(m[3])}). A shape of area 5 is transformed by M. Find the area of its image and say whether its orientation is reversed.`; }, ans: () => { const m = matNow(), d = det2(m); return `<ul><li>det M = ${br(m[0])} × ${br(m[3])} − ${br(m[1])} × ${br(m[2])} = ${f2(d)}</li><li>area = 5 × |det M| = ${f2(5 * Math.abs(d))}</li><li>${d < 0 ? "det < 0: orientation reversed" : d > 0 ? "det > 0: orientation kept" : "det = 0: squashed onto a line"}</li></ul>`; } },
       { lvl: "std", marks: 3, q: "Find the matrix for a reflection in the x-axis followed by a rotation of 90° anticlockwise, and describe it as a single transformation.", ans: "<ul><li>reflection X = (1 0; 0 −1), rotation R = (0 −1; 1 0)</li><li>RX = (0 1; 1 0)</li><li>a reflection in the line y = x</li></ul>" },
       { lvl: "std", marks: 4, q: "Find the invariant lines of M = (1 0; 0 2) of the form y = mx.", ans: "<ul><li>(x, mx) → (x, 2mx)</li><li>on the line if 2mx = m·x, so m = 0: y = 0 (the x-axis)</li><li>also x = 0 (the y-axis): (0, y) → (0, 2y)</li><li>y = 0 is a line of invariant points</li></ul>" },
       { lvl: "adv", marks: 3, q: "Find the determinant of the stretch (2 0 0; 0 1 0; 0 0 0.5) and describe the effect on a cube of volume 8 cm³.", ans: "<ul><li>det = 2 × 1 × 0.5 = 1</li><li>volume of image = 8 cm³</li><li>the shape changes (a cuboid 2× as long, half as high) but its volume does not</li></ul>" },

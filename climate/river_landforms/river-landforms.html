@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -988,7 +995,11 @@ const ui = K.app({
       { lvl: "std", marks: 4, q: "Explain how a waterfall forms and retreats to make a gorge.", ans: "<ul><li>band of hard (resistant) rock lies over softer rock</li><li>softer rock eroded faster by hydraulic action and abrasion: undercutting and a plunge pool</li><li>hard rock left as an overhang, which collapses</li><li>repeated collapse moves the waterfall upstream, leaving a steep-sided gorge</li></ul>" },
       { lvl: "std", marks: 2, q: () => { const s = site(P.x, R(), P.flow); return `At ${P.x.toFixed(0)} km the river is ${s.w.toFixed(1)} m wide and ${s.d.toFixed(2)} m deep, flowing at ${s.v.toFixed(2)} m/s. Calculate its discharge.`; }, ans: () => { const s = site(P.x, R(), P.flow); return `<ul><li>area = ${s.w.toFixed(1)} × ${s.d.toFixed(2)} = ${(s.w * s.d).toFixed(2)} m²</li><li>discharge = area × velocity = ${(s.w * s.d * s.v).toFixed(2)} m³/s</li></ul>`; } },
       { lvl: "std", marks: 3, q: "Describe how an oxbow lake forms.", ans: "<ul><li>erosion on the outside of bends (fastest flow) and deposition on the inside make the meander loop grow</li><li>the neck narrows until the river cuts through it, usually in a flood</li><li>deposition seals the old loop off: an oxbow lake, which later fills in</li></ul>" },
-      { lvl: "adv", marks: 3, q: () => { const s = site(P.x, R(), P.flow); return `A channel is ${s.w.toFixed(1)} m wide and ${s.d.toFixed(2)} m deep (rectangular). Calculate its hydraulic radius and explain what it shows.`; }, ans: () => { const s = site(P.x, R(), P.flow); return `<ul><li>area = ${s.A.toFixed(2)} m², wetted perimeter = ${s.Pw.toFixed(2)} m</li><li>R = ${s.Rh.toFixed(3)} m</li><li>a larger R means less of the water touches the bed and banks, so less energy is lost to friction: a more efficient channel</li></ul>`; } }
+      { lvl: "adv", marks: 3, q: () => { const s = site(P.x, R(), P.flow); return `A channel is ${s.w.toFixed(1)} m wide and ${s.d.toFixed(2)} m deep (rectangular). Calculate its hydraulic radius and explain what it shows.`; }, ans: () => { const s = site(P.x, R(), P.flow); return `<ul><li>area = ${s.A.toFixed(2)} m², wetted perimeter = ${s.Pw.toFixed(2)} m</li><li>R = ${s.Rh.toFixed(3)} m</li><li>a larger R means less of the water touches the bed and banks, so less energy is lost to friction: a more efficient channel</li></ul>`; } },
+      { lvl: "std", marks: 4, q: "Name and describe the four processes by which a river erodes its bed and banks.", ans: "<ul><li>hydraulic action: the force of the water forces air into cracks and breaks rock away</li><li>abrasion: stones carried by the river grind against the bed and banks</li><li>attrition: stones knock into each other, becoming smaller and rounder</li><li>solution: some rocks (e.g. limestone, chalk) dissolve in the water</li></ul>" },
+      { lvl: "std", marks: 3, q: "Explain how levees form.", ans: "<ul><li>when the river floods, water spreads out over the flood plain and slows down suddenly at the edge of the channel</li><li>it loses energy and drops its heaviest material first, close to the channel</li><li>repeated floods build up raised banks (levees) of coarse material; finer silt is spread further across the flood plain</li></ul>" },
+      { lvl: "std", marks: 2, q: "Use the Hjulström idea to explain why clay needs a faster flow than sand to be eroded, but stays suspended in very slow water.", ans: "<ul><li>clay particles stick together (cohesion) and lie in a smooth bed, so more energy is needed to lift them</li><li>once moving they are so small and light that even a very slow current keeps them in suspension</li></ul>" },
+      { lvl: "adv", marks: 3, q: "A student measured pebble size at 10 sites and found Spearman's r_s = −0.79. The critical value at p = 0.05 is 0.648. Interpret the result.", ans: "<ul><li>|−0.79| > 0.648, so the correlation is significant at the 5% level</li><li>it is a strong negative correlation: pebbles get smaller with distance downstream</li><li>there is less than a 5% probability the relationship arose by chance; it does not prove why (attrition, abrasion, selective deposition)</li></ul>" }
     ]
   },
   notes: `<h3>The models</h3>

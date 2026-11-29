@@ -175,7 +175,12 @@ const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillSty
 function tube(c, x, y, w, h, fill, label) { c.strokeStyle = "rgba(255,255,255,.6)"; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h - w / 2); c.arc(x + w / 2, y + h - w / 2, w / 2, Math.PI, 0, true); c.lineTo(x + w, y); c.stroke(); c.lineWidth = 1; c.fillStyle = fill; c.beginPath(); c.moveTo(x + 2, y + h * 0.35); c.lineTo(x + 2, y + h - w / 2); c.arc(x + w / 2, y + h - w / 2, w / 2 - 2, Math.PI, 0, true); c.lineTo(x + w - 2, y + h * 0.35); c.fill(); if (label) TX(c, label, x + w / 2, y + h + 18, "#aab6cc", "center", "11px"); }
 const curPH = () => ["NaOH", "NH3"].includes(P.sol) ? pHbase(P.sol, P.conc) : pHacid(P.sol, P.conc);
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); const adv = ui.level === "adv";
+  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
+  // while an investigation question is pinned over the top of the stage, shrink the picture into the space below it (towards the right, away from the question)
+  ui.belowQuestion(c, w, h, drawScene);
+}
+function drawScene(c, w, h) {
+  const adv = ui.level === "adv";
   if (P.view === "ph") {
     const p = curPH(); TX(c, `${({ HCl: "Hydrochloric acid", CH3COOH: "Ethanoic acid", NaOH: "Sodium hydroxide", NH3: "Ammonia" })[P.sol]}, ${P.conc.toPrecision(2)} mol/dm³`, 20, 28, "#eef2f8", "left", "600 15px");
     Object.entries(IND).forEach(([k, I], i) => tube(c, 40 + i * (w - 80) / 5, 60, 44, 170, I.col(p), I.name));

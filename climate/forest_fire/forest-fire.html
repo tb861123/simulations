@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -933,6 +940,24 @@ let land, tool = "ignite", speed = 2, hist = [], smoke = [], budget = 0, lastPt 
 const ui = K.app({
   title: "Wildfire", subject: "Geography", blurb: "Light a fire and watch it run. Wind, slope, drought and fuel decide whether it fizzles or takes the whole forest.",
   reset: () => newLand(),
+  revise: {
+    ideas: [
+      { lvl: "std", tag: "Fire triangle", text: "A fire needs fuel, heat and oxygen. Take away any one (clear the fuel with a firebreak, cool with water, smother it) and it goes out." },
+      { lvl: "std", tag: "Spread", text: "Wildfires spread faster with dry fuel, strong wind (which tilts the flames onto unburnt fuel and carries embers ahead: spot fires) and uphill slopes (flames pre-heat the fuel above)." },
+      { lvl: "std", tag: "Climate", text: "Hotter, drier summers and longer droughts dry out vegetation, so climate change lengthens fire seasons and makes large fires more likely (e.g. Australia 2019–20, California, Canada 2023)." },
+      { lvl: "std", tag: "Management", text: "Responses: firebreaks, controlled (prescribed) burning to reduce fuel, early warning, evacuation, land-use planning and building rules in fire-prone areas." },
+      { lvl: "adv", tag: "Tipping point", text: "Percolation threshold: below about 59% tree density fires stay small; above it the trees form one connected cluster and a single spark can burn the whole forest. Near the threshold small changes have huge effects." },
+      { lvl: "adv", tag: "Feedback", text: "The firefighter's paradox: putting out every fire lets fuel build up, so the fires that do escape are bigger. Fire is also a positive feedback in the climate: burning releases CO₂, which adds to warming and drying." },
+    ],
+    questions: [
+      { lvl: "std", marks: 3, q: "Explain why wildfires spread faster on a windy day.", ans: "<ul><li>wind supplies more oxygen</li><li>it bends the flames over the unburnt fuel ahead, pre-heating and drying it</li><li>it carries burning embers ahead of the front, starting spot fires (and across firebreaks)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain why fires spread faster uphill than downhill.", ans: "<ul><li>flames lean towards the slope above, so the fuel above is heated and dried before the fire reaches it</li><li>hot air and embers rise up the slope; going downhill the flames lean away from the fuel</li></ul>" },
+      { lvl: "std", marks: 3, q: "Suggest how climate change could increase the risk from wildfires.", ans: "<ul><li>higher temperatures and longer droughts dry out vegetation (more flammable fuel)</li><li>longer fire seasons; more lightning in some regions</li><li>more people living at the edge of forests (human factor) increases the exposure</li></ul>" },
+      { lvl: "std", marks: 4, q: "Evaluate the use of controlled burning to manage wildfire risk.", ans: "<ul><li>for: removes dead fuel in cooler, safer conditions; breaks up continuous fuel so big fires cannot spread; mimics natural fire cycles</li><li>against: can escape control; smoke harms health and air quality; needs the right weather window, so cannot always be done</li><li>judgement: effective as part of a wider plan (firebreaks, warnings, planning)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Use the Batch run 'The percolation threshold' to explain what is meant by a tipping point.", ans: "<ul><li>below about 55% density the burnt area stays tiny; above about 63% almost everything burns</li><li>between, a small change in density gives a huge change in outcome, and results vary a lot from run to run</li><li>a tipping point is a threshold beyond which a system changes rapidly to a different state</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Explain the 'firefighter's paradox'.", ans: "<ul><li>suppressing every small fire stops fuel being burnt off, so the forest grows dense and continuous (above the percolation threshold)</li><li>eventually a fire escapes on a hot, dry, windy day</li><li>and it burns a far larger area than the many small fires would have</li></ul>" },
+    ]
+  },
   missions: [
     { title: "The tipping point", q: "In this flat, windless forest fire spreads only to touching trees. Light fires at tree density 50%, 55%, 60%, 65%. Is the change in area burnt gradual or sudden?", hint: "There is a critical density close to 59%. Below it the forest is a set of separate clumps and every fire stays small. Above it the clumps join into one connected network and a single spark can cross the whole map. Scientists call this a percolation threshold: a tipping point.", setup: () => { S.pure.set(true, true); S.hills.set(0, true); S.wind.set(0, true); S.den.set(55, true); newLand(); } },
     { title: "Wind", q: "Light one fire in still air and look at its shape. Reset, set a strong wind and light another. What shape is the burn scar now, and what are the bright streaks ahead of the front?", hint: "Still air gives a roughly circular fire. Wind stretches it into a long ellipse with a fast 'head' downwind and slow 'flanks'. Embers carried by the wind start spot fires ahead of the front: this is how fires jump roads and rivers.", setup: () => { S.pure.set(false, true); S.hills.set(0, true); S.den.set(80, true); S.dry.set(55, true); S.wind.set(0, true); newLand(); } },

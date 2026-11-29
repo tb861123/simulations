@@ -24,6 +24,6 @@ History is a weaker fit for simulation than science: the model does not say who 
 | Does better technology make people richer? | food per head 0.96 at 0%, 1.02 at 0.1% a year, 1.33 at 0.5% (steady state 0.95, 1.01, 1.33) |
 | After the Black Death | 69 years to recover, SD 4 (average harvests: 68) |
 | Late marriage and famine | 2.5 famine years a century with no preventive check, none above 0.6 |
-| Relief and the death toll | 1.69 million deaths with no relief, 1.01 million as happened, 0.39 million at twice |
-| How certain is 'about a million'? | mean 1.10 million, SD 0.16 million |
-| Exports or no exports? | 1.03 million with exports, 0.77 million without |
+| Relief and the death toll | 1.80 million deaths with no relief, 1.17 million as happened, 0.45 million at twice (same runs without random harvests: 1.81, 1.15, 0.44) |
+| How certain is 'about a million'? | mean 1.16 million, SD 0.17 million (historians: about 1 million) |
+| Exports or no exports? | 1.16 million with exports, 0.89 million without |

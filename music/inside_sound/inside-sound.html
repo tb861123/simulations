@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -943,9 +950,14 @@ const ui = K.app({
       { lvl: "adv", tag: "A level", text: "Sound level L = 20 log₁₀(p/p₀) = 10 log₁₀(I/I₀), p₀ = 20 µPa, I₀ = 10⁻¹² W m⁻². Doubling intensity: +3 dB; doubling pressure: +6 dB." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "A dolphin's click has a frequency of 120 kHz. Can a person hear it? Explain.", ans: "<ul><li>no: human hearing is about 20 Hz to 20 kHz</li><li>120 kHz is above 20 kHz, so it is ultrasound</li></ul>" },
+      { lvl: "std", marks: 3, q: "A 740 Hz note passes from air (343 m/s) into water (1480 m/s). What happens to its frequency, its speed and its wavelength?", ans: "<ul><li>the frequency stays 740 Hz (it is set by the source)</li><li>the speed rises from 343 m/s to 1480 m/s</li><li>so the wavelength rises: λ = v ÷ f, from 0.46 m to 2.0 m</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain why sound cannot travel through space.", ans: "<ul><li>sound is passed on by particles vibrating and pushing their neighbours</li><li>space is (almost) a vacuum: there are no particles to carry the vibration</li></ul>" },
       { lvl: "std", marks: 2, q: () => `A note has frequency ${P.f} Hz. Calculate its wavelength in ${MEDIA[P.medium].name} (v = ${MEDIA[P.medium].v(P.T).toFixed(0)} m/s).`, ans: () => `<ul><li>λ = v ÷ f = ${MEDIA[P.medium].v(P.T).toFixed(0)} ÷ ${P.f}</li><li>= ${(MEDIA[P.medium].v(P.T) / P.f).toFixed(3)} m</li></ul>` },
       { lvl: "std", marks: 3, q: "Describe how the particles of air move as a sound wave passes, and explain what compressions and rarefactions are.", ans: "<ul><li>particles vibrate back and forth about fixed positions, parallel to the direction of the wave</li><li>compressions: regions where particles are close together (higher pressure)</li><li>rarefactions: regions where particles are spread out (lower pressure)</li></ul>" },
       { lvl: "std", marks: 2, q: "On an oscilloscope one cycle of a trace takes 4 squares and the time base is 0.5 ms per square. Calculate the frequency.", ans: "<ul><li>period = 4 × 0.5 ms = 2 ms = 0.002 s</li><li>f = 1 ÷ 0.002 = 500 Hz</li></ul>" },
+      { lvl: "adv", marks: 3, q: "The sound level near a speaker rises from 60 dB to 80 dB. By what factor have the intensity and the pressure amplitude increased?", ans: "<ul><li>L = 10 log₁₀(I ÷ I₀), so +20 dB means I is multiplied by 10² = 100</li><li>L = 20 log₁₀(p ÷ p₀), so p is multiplied by 10</li><li>(intensity ∝ pressure amplitude², and 10² = 100)</li></ul>" },
+      { lvl: "adv", marks: 2, q: "Compare the harmonics in a sawtooth wave with those in a square wave of the same frequency.", ans: "<ul><li>sawtooth: every harmonic (f, 2f, 3f …) with amplitude ∝ 1/n</li><li>square: only the odd harmonics (f, 3f, 5f …), also ∝ 1/n</li></ul>" },
       { lvl: "adv", marks: 3, q: "Explain why a flute and a clarinet playing the same note sound different, using the idea of harmonics.", ans: "<ul><li>both have the same fundamental frequency (pitch)</li><li>but different amounts of each harmonic (the clarinet is strong in odd harmonics)</li><li>and different attacks and decays, so the waveforms and timbres differ</li></ul>" }
     ]
   },

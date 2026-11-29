@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -1065,7 +1072,11 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 2, q: "Explain what is meant by a Type I error.", ans: "<ul><li>the null hypothesis is rejected / the result is accepted as significant</li><li>when the null hypothesis is actually true (a false positive: the effect was due to chance)</li></ul>" },
       { lvl: "std", marks: 3, q: "In a repeated measures study, 9 participants did better with music, 2 did worse and 1 scored the same. The critical value of S for N = 11 at p ≤ 0.05 (one-tailed) is 2. Is the result significant? Explain.", ans: "<ul><li>S = 2 (the less frequent sign); the tie is ignored so N = 11</li><li>S ≤ the critical value of 2</li><li>so the result is significant at p ≤ 0.05: reject the null hypothesis</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain what is meant by a Type II error, and give one reason it might happen.", ans: "<ul><li>the null hypothesis is retained / the result is called not significant when there really is an effect (a false negative)</li><li>more likely with a strict significance level (e.g. 0.01) or a small sample</li></ul>" },
+      { lvl: "std", marks: 2, q: "A researcher predicts that a revision app will IMPROVE test scores. Is this hypothesis directional or non-directional, and should the test be one- or two-tailed?", ans: "<ul><li>directional (it states which way the difference will go)</li><li>so a one-tailed test is used</li></ul>" },
       { lvl: "adv", marks: 3, q: "A psychologist compares the stress ratings (1 to 10) of two different groups of nurses. Identify the appropriate statistical test and justify your choice.", ans: "<ul><li>Mann-Whitney U</li><li>it tests for a difference with an unrelated (independent groups) design</li><li>ratings are ordinal data</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Twelve participants each learn one word list in silence and one with music, and the number of words recalled is recorded. Identify the appropriate test and justify your choice.", ans: "<ul><li>related t-test</li><li>a test of difference with a repeated measures (related) design</li><li>words recalled is interval data (assuming the scores are roughly normally distributed with similar variances: the parametric criteria)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "In a Mann-Whitney test with n₁ = 10 and n₂ = 10, U = 19. The critical value for p ≤ 0.05 (one-tailed) is 27. Is the result significant? Explain.", ans: "<ul><li>for Mann-Whitney the calculated value must be EQUAL TO OR LESS THAN the critical value</li><li>19 ≤ 27</li><li>so the result is significant at p ≤ 0.05: reject the null hypothesis (if the difference is in the predicted direction)</li></ul>" },
       { lvl: "adv", marks: 4, q: "Explain why a researcher might choose p ≤ 0.01 rather than p ≤ 0.05, and the risk of doing so.", ans: "<ul><li>0.01 makes a Type I error less likely</li><li>used when being wrong would be costly (e.g. a drug trial) or the finding is new/controversial</li><li>but it makes a Type II error more likely</li><li>a real effect may be missed, especially with a small sample</li></ul>" },
     ]
   },
@@ -1153,11 +1164,12 @@ function drawWorking(c, x0, y0, w) {
 }
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1222"; c.fillRect(0, 0, w, h);
-  if (!data) return; drawData(c, 12, 12, w * 0.47, h - 24); drawWorking(c, w * 0.5 + 10, 12, w * 0.5 - 20);
+  if (!data) return; const top = Math.max(12, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 4);   // start below an investigation's question box, if one is showing
+  drawData(c, 12, top, w * 0.47, h - top - 12); drawWorking(c, w * 0.5 + 10, top, w * 0.5 - 20);
 }
 // the null distribution: what the calculated value looks like when the null hypothesis is true; the critical region is shaded
 function nullChart() {
-  const R = res; chA.opts.title = "If the null hypothesis were true: distribution of the calculated value"; chA.opts.yLabel = "probability";
+  const R = res; chA.opts.title = "If H₀ is true (null distribution)"; chA.opts.yLabel = "probability";
   if (!R || R.calc == null) { chA.draw([], {}); return; }
   const k = R.k, crit = R.crit, crPts = [], okPts = []; let line = null, xl = "";
   const push = (x, p, inCrit) => (inCrit ? crPts : okPts).push([x, p]);
@@ -1171,8 +1183,8 @@ function nullChart() {
   else if (k === "pear") { const n = R.df + 2; for (let x = -0.99; x <= 0.99; x += 0.02) push(x, Math.exp(lgamma((n - 1) / 2) - lgamma((n - 2) / 2) - 0.5 * Math.log(Math.PI)) * Math.pow(1 - x * x, (n - 4) / 2), P.tails === 2 ? Math.abs(x) >= crit : x >= crit); xl = "r"; line = true; }
   else { for (let x = -5; x <= 5; x += 0.05) push(x, tDens(x, R.df), P.tails === 2 ? Math.abs(x) >= crit : x >= crit); xl = "t"; line = true; }
   chA.opts.xLabel = xl;
-  const ser = line ? [{ pts: okPts.concat(crPts).sort((a, b) => a[0] - b[0]), type: "area", color: K.cssVar("--s0"), label: "null distribution" }, { pts: crPts.filter(p => p[0] >= (P.tails === 2 || k === "chi" ? -Infinity : crit)), type: "area", color: K.cssVar("--s3"), label: "critical region" }]
-    : [{ pts: okPts, type: "bars", w: k === "spear" ? (R.n <= 12 ? 12 / (R.n * (R.n * R.n - 1)) : 0.05) : 1, color: K.cssVar("--s0"), label: "null distribution" }, { pts: crPts, type: "bars", w: k === "spear" ? (R.n <= 12 ? 12 / (R.n * (R.n * R.n - 1)) : 0.05) : 1, color: K.cssVar("--s3"), label: "critical region" }];
+  const ser = line ? [{ pts: okPts.concat(crPts).sort((a, b) => a[0] - b[0]), type: "area", color: K.cssVar("--s0"), label: "null" }, { pts: crPts.filter(p => p[0] >= (P.tails === 2 || k === "chi" ? -Infinity : crit)), type: "area", color: K.cssVar("--s3"), label: "critical region" }]
+    : [{ pts: okPts, type: "bars", w: k === "spear" ? (R.n <= 12 ? 12 / (R.n * (R.n * R.n - 1)) : 0.05) : 1, color: K.cssVar("--s0"), label: "null" }, { pts: crPts, type: "bars", w: k === "spear" ? (R.n <= 12 ? 12 / (R.n * (R.n * R.n - 1)) : 0.05) : 1, color: K.cssVar("--s3"), label: "critical region" }];
   if (line && P.tails === 2 && k !== "chi") { ser[1].pts = crPts.filter(p => p[0] > 0); ser.push({ pts: crPts.filter(p => p[0] < 0), type: "area", color: K.cssVar("--s3") }); }
   chA.draw(ser, { yMin: 0, vlines: [{ x: R.calc, color: K.cssVar("--s2"), label: "your calculated value" }] });
 }

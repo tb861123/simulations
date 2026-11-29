@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -948,7 +955,7 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 5, q: () => P.setup === "table" ? `A block A of mass ${P.m1} kg on a smooth table is connected by a light string over a smooth pulley to B of mass ${P.m2} kg hanging freely. Find the acceleration and the tension.` : "A block A of mass 2 kg on a smooth table is connected by a light string over a smooth pulley to B of mass 1 kg hanging freely. Find the acceleration and the tension.", ans: () => { const Q = P.setup === "table" ? Object.assign({}, P, { mu: 0 }) : Object.assign({}, DEF), s = table(Q); return `<ul><li>B: ${Q.m2}g − T = ${Q.m2}a</li><li>A: T = ${Q.m1}a</li><li>add: ${Q.m2}g = ${Q.m1 + Q.m2}a</li><li>a = ${s.a.toFixed(2)} m s⁻²</li><li>T = ${s.T.toFixed(2)} N</li></ul>`; } },
       { lvl: "std", marks: 3, q: "A person of mass 60 kg stands in a lift accelerating upwards at 1.5 m s⁻². Find the reaction from the floor.", ans: "<ul><li>R − 60g = 60 × 1.5</li><li>R = 588 + 90</li><li>= 678 N</li></ul>" },
-      { lvl: "adv", marks: 5, q: "A 5 kg block rests on a rough slope at 30°, μ = 0.3. Show that it slides, and find its acceleration.", ans: "<ul><li>R = 5g cos 30° = 42.4 N</li><li>max friction = 0.3 × 42.4 = 12.7 N</li><li>down the slope: 5g sin 30° = 24.5 N > 12.7 N, so it slides</li><li>5a = 24.5 − 12.7</li><li>a = 2.36 m s⁻²</li></ul>" },
+      { lvl: "adv", marks: 5, q: "A 5 kg block rests on a rough slope at 30°, μ = 0.3. Show that it slides, and find its acceleration.", ans: "<ul><li>R = 5g cos 30° = 42.4 N</li><li>max friction = 0.3 × 42.4 = 12.7 N</li><li>down the slope: 5g sin 30° = 24.5 N > 12.7 N, so it slides</li><li>5a = 24.50 − 12.73 = 11.77</li><li>a = 2.35 m s⁻² (keep 3 or 4 figures until the end)</li></ul>" },
       { lvl: "adv", marks: 4, q: "A uniform plank, 4 m long and mass 10 kg, rests on supports at 0.5 m and 3 m from its left end. A child of mass 20 kg stands on it. How far from the left end can the child go before the plank tips?", ans: "<ul><li>about to tip about the right support D: reaction at C = 0</li><li>moments about D: 10g × (3 − 2) = 20g × (x − 3)</li><li>10 = 20(x − 3)</li><li>x = 3.5 m</li></ul>" },
     ]
   },

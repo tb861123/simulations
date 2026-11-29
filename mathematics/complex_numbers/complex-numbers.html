@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -936,7 +943,7 @@ const ui = K.app({
       { lvl: "adv", tag: "CP1", text: "zⁿ = w = Re^(iφ) has n roots z = R^(1/n) e^(i(φ + 2πk)/n), k = 0, …, n − 1: a regular n-gon. The nth roots of unity 1, ω, ω², … sum to 0." },
     ],
     questions: [
-      { lvl: "std", marks: 4, q: () => `z = ${cstr(P.z)} and w = ${cstr(P.w)}. Find zw and z/w in the form a + bi.`, ans: () => `<ul><li>zw = ${cstr(mul(P.z, P.w))}</li><li>z/w = z w* / |w|² = ${cstr(mul(P.z, conj(P.w)))} ÷ ${f2(mod(P.w) ** 2)}</li><li>= ${cstr(div(P.z, P.w))}</li></ul>` },
+      { lvl: "std", marks: 4, q: () => `z = ${cstr(P.z)} and w = ${cstr(P.w)}. Find zw and z/w in the form a + bi.`, ans: () => `<ul><li>zw = ${cstr(mul(P.z, P.w))}</li><li>z/w = z w* / |w|² = (${cstr(mul(P.z, conj(P.w)))}) ÷ ${f2(mod(P.w) ** 2)}</li><li>= ${cstr(div(P.z, P.w))}</li></ul>` },
       { lvl: "std", marks: 3, q: () => `Find the modulus and argument of z = ${cstr(P.z)}, and write z in modulus–argument form.`, ans: () => `<ul><li>|z| = ${f2(mod(P.z))}</li><li>arg z = ${argStr(arg(P.z))} (${deg(arg(P.z)).toFixed(1)}°), checking the quadrant</li><li>z = ${f2(mod(P.z))}(cos ${argStr(arg(P.z))} + i sin ${argStr(arg(P.z))})</li></ul>` },
       { lvl: "std", marks: 3, q: "Sketch the locus |z − 3 + i| = |z + 1 − i| and find its Cartesian equation.", ans: "<ul><li>|z − (3 − i)| = |z − (−1 + i)|: perpendicular bisector of (3, −1) and (−1, 1)</li><li>midpoint (1, 0), gradient of the segment −1/2, so the bisector has gradient 2</li><li>y = 2x − 2</li></ul>" },
       { lvl: "adv", marks: 4, q: "Solve z³ = 8i, giving your answers in the form a + bi.", ans: "<ul><li>8i = 8e^(iπ/2)</li><li>z = 2e^(i(π/2 + 2πk)/3), k = 0, 1, 2</li><li>arguments π/6, 5π/6, −π/2</li><li>z = √3 + i, −√3 + i, −2i</li></ul>" },

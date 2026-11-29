@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -974,12 +981,17 @@ const ui = K.app({
       { lvl: "std", tag: "3.2.1", text: "Genotype: a person's genetic make-up. Phenotype: how the genes are expressed, which depends on the environment too. MZ twins have the same genotype but can have different phenotypes." },
       { lvl: "std", tag: "3.2.1", text: "Concordance rate: the percentage of twin pairs where, if one has a trait or disorder, the other has it too. Higher MZ than DZ concordance suggests a genetic influence; MZ concordance below 100% shows the environment matters." },
       { lvl: "std", tag: "3.1.4", text: "Diathesis–stress: genes give a vulnerability (diathesis); an environmental trigger (stress) is needed for the disorder to appear (e.g. OCD: Nestadt et al., 2010 found 68% MZ v 31% DZ concordance)." },
+      { lvl: "std", tag: "3.2.1", text: "Evolution and behaviour: behaviours that helped our ancestors survive and reproduce (e.g. attachment, fear of predators) were passed on by natural selection, so they are partly in our genes today." },
+      { lvl: "std", tag: "3.2.1", text: "Adoption studies separate genes from home: a stronger correlation with the biological parent suggests genes, with the adoptive parent suggests the environment. Selective placement (homes chosen to match the birth family) muddles the two." },
       { lvl: "adv", tag: "3.3.1", text: "Nature–nurture: heritability is the proportion of variation in a population due to genetic differences (0 to 1). It is not about individuals and changes if the environment changes. Twin studies: Falconer h² ≈ 2(r_MZ − r_DZ)." },
       { lvl: "adv", tag: "3.3.1", text: "Limitations: the equal environments assumption (MZ twins are treated more alike), selective placement in adoption, small samples, and genes–environment interaction. Schizophrenia: Gottesman (1991) MZ 48%, DZ 17%." },
     ],
     questions: [
       { lvl: "std", marks: 3, q: "Explain what a concordance rate of 48% for MZ twins and 17% for DZ twins suggests about schizophrenia.", ans: "<ul><li>MZ twins share 100% of genes, DZ about 50%, so higher MZ concordance suggests a genetic influence</li><li>but MZ concordance is not 100%</li><li>so environmental factors must also play a role (diathesis–stress)</li></ul>" },
       { lvl: "std", marks: 2, q: "Distinguish between genotype and phenotype.", ans: "<ul><li>genotype: the genetic make-up (the genes a person has)</li><li>phenotype: the characteristics expressed, resulting from the interaction of genotype with the environment</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain why a concordance rate of less than 100% for MZ twins shows that a disorder cannot be entirely genetic.", ans: "<ul><li>MZ twins share 100% of their genes</li><li>so if the disorder were entirely genetic, whenever one twin had it the other would too; the difference must come from the environment</li></ul>" },
+      { lvl: "adv", marks: 4, q: "Adopted children's aggression scores correlate 0.25 with their biological parents and 0.10 with their adoptive parents. What does this suggest, and why should it be interpreted with caution?", ans: "<ul><li>the stronger link with biological parents suggests genes play a bigger part than the family environment</li><li>(roughly, h² ≈ 2 × 0.25 = 0.5)</li><li>but selective placement may put children in homes like their birth family, confounding genes and environment</li><li>and the biological mother also provided the prenatal environment (the womb), which is not genetic</li></ul>" },
+      { lvl: "adv", marks: 2, q: "A twin study finds the heritability of intelligence is 0.5. A student says 'so half of my intelligence comes from my genes'. Explain why this is wrong.", ans: "<ul><li>heritability describes the proportion of VARIATION between people in a population that is due to genetic differences</li><li>it says nothing about how much of one individual's trait comes from genes (and it changes if the environment changes)</li></ul>" },
       { lvl: "adv", marks: 4, q: "MZ twins correlate 0.70 for aggression and DZ twins 0.45. Use Falconer's formula to estimate heritability and explain one reason why this might be an overestimate.", ans: "<ul><li>h² = 2(0.70 − 0.45) = 0.5</li><li>the equal environments assumption may be violated</li><li>MZ twins are often treated more similarly (dressed alike, same friends)</li><li>so part of their extra similarity is environmental but is counted as genetic</li></ul>" },
     ]
   },
@@ -1026,16 +1038,16 @@ function scatter(c, x0, y0, w, h, pts, title, col, r, thr) {
 }
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1222"; c.fillRect(0, 0, w, h); if (!S) return;
-  const pad = 10;
+  const pad = 10, top = Math.max(pad, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 4);   // start below an investigation's question box, if one is showing
   if (P.mode === "trait") {
-    const cw = (w - pad * 4) / 3, ch = (h - pad * 3 - 20) / 2;
-    scatter(c, pad, pad, cw, ch, S.mz, "MZ twins reared together", "#5ad1ff", S.rMZ);
-    scatter(c, pad * 2 + cw, pad, cw, ch, S.dz, "DZ twins reared together", "#ffb454", S.rDZ);
-    scatter(c, pad * 3 + 2 * cw, pad, cw, ch, S.ap, `MZ twins reared apart (${S.ap.length} pairs)`, "#b388ff", S.rAp);
-    scatter(c, pad, pad * 2 + ch, cw, ch, S.ad.bio, "adoptee v biological parent", "#7ee787", S.rBio);
-    scatter(c, pad * 2 + cw, pad * 2 + ch, cw, ch, S.ad.adp, "adoptee v adoptive parent", "#ff9aa9", S.rAdp);
+    const cw = (w - pad * 4) / 3, ch = (h - top - pad * 2 - 20) / 2;
+    scatter(c, pad, top, cw, ch, S.mz, "MZ twins reared together", "#5ad1ff", S.rMZ);
+    scatter(c, pad * 2 + cw, top, cw, ch, S.dz, "DZ twins reared together", "#ffb454", S.rDZ);
+    scatter(c, pad * 3 + 2 * cw, top, cw, ch, S.ap, `MZ twins reared apart (${S.ap.length} pairs)`, "#b388ff", S.rAp);
+    scatter(c, pad, top + pad + ch, cw, ch, S.ad.bio, "adoptee v biological parent", "#7ee787", S.rBio);
+    scatter(c, pad * 2 + cw, top + pad + ch, cw, ch, S.ad.adp, "adoptee v adoptive parent", "#ff9aa9", S.rAdp);
     // the box of estimates
-    const bx = pad * 3 + 2 * cw, by = pad * 2 + ch; c.fillStyle = "#101a2e"; c.fillRect(bx, by, cw, ch); c.strokeStyle = "#2a3a5c"; c.strokeRect(bx, by, cw, ch);
+    const bx = pad * 3 + 2 * cw, by = top + pad + ch; c.fillStyle = "#101a2e"; c.fillRect(bx, by, cw, ch); c.strokeStyle = "#2a3a5c"; c.strokeRect(bx, by, cw, ch);
     let y = by + 20; const ln = (s, col = "#c9d4ea", f = "12.5px") => { TX(c, s, bx + 10, y, col, "left", f); y += 19; };
     ln("What the studies suggest", "#fff", "600 13px");
     ln(`Falconer: h² = 2(r_MZ − r_DZ) = ${S.h2.toFixed(2)}`, "#ffd166", "600 12.5px"); ln(`shared env. c² = 2r_DZ − r_MZ = ${S.c2.toFixed(2)}`); ln(`unique env. e² = 1 − r_MZ = ${S.e2.toFixed(2)}`);
@@ -1043,30 +1055,30 @@ function draw() {
     y += 4; ln(`Truth: A = ${P.A.toFixed(2)}, C = ${P.C.toFixed(2)}, E = ${Math.max(0, 1 - P.A - P.C).toFixed(2)}`, "#7ee787", "600 12.5px");
     TX(c, "Each dot is one pair: twin 1 across, twin 2 up (or parent across, child up).", w / 2, h - 8, "#8fa0bf", "center", "12px");
   } else {
-    const cw = (w - pad * 3) / 2, ch = h - pad * 2 - 90;
-    scatter(c, pad, pad, cw, ch, S.mz, "MZ twins: liability to the disorder", "#5ad1ff", null, S.thr);
-    scatter(c, pad * 2 + cw, pad, cw, ch, S.dz, "DZ twins: liability to the disorder", "#ffb454", null, S.thr);
-    TX(c, `MZ concordance ${(100 * S.cMZ).toFixed(0)}%`, pad + cw / 2, pad + ch + 30, "#5ad1ff", "center", "700 20px"); TX(c, `DZ concordance ${(100 * S.cDZ).toFixed(0)}%`, pad * 2 + cw * 1.5, pad + ch + 30, "#ffb454", "center", "700 20px");
-    TX(c, "red dashed lines: the threshold. Yellow: one twin affected. Red: both affected. (20 000 pairs; most unaffected pairs not drawn)", w / 2, pad + ch + 58, "#8fa0bf", "center", "12px");
-    TX(c, `${(100 * S.prevNow).toFixed(1)}% of people affected`, w / 2, pad + ch + 78, "#fff", "center", "600 13px");
+    const cw = (w - pad * 3) / 2, ch = h - top - pad - 90;
+    scatter(c, pad, top, cw, ch, S.mz, "MZ twins: liability to the disorder", "#5ad1ff", null, S.thr);
+    scatter(c, pad * 2 + cw, top, cw, ch, S.dz, "DZ twins: liability to the disorder", "#ffb454", null, S.thr);
+    TX(c, `MZ concordance ${(100 * S.cMZ).toFixed(0)}%`, pad + cw / 2, top + ch + 30, "#5ad1ff", "center", "700 20px"); TX(c, `DZ concordance ${(100 * S.cDZ).toFixed(0)}%`, pad * 2 + cw * 1.5, top + ch + 30, "#ffb454", "center", "700 20px");
+    TX(c, "red dashed lines: the threshold. Yellow: one twin affected. Red: both affected. (20 000 pairs; most unaffected pairs not drawn)", w / 2, top + ch + 58, "#8fa0bf", "center", "12px");
+    TX(c, `${(100 * S.prevNow).toFixed(1)}% of people affected`, w / 2, top + ch + 78, "#fff", "center", "600 13px");
   }
 }
 function panels() {
   if (P.mode === "trait") {
     relabel(["r MZ together", "r DZ together", "Falconer h²", "True A"]); read.set("a", S.rMZ.toFixed(3)); read.set("b", S.rDZ.toFixed(3)); read.set("c", S.h2.toFixed(3)); read.set("d", P.A.toFixed(2));
-    chA.opts.title = "Twin and family correlations: observed v expected from the truth"; chA.opts.xLabel = "1 MZ together · 2 DZ together · 3 MZ apart · 4 bio parent · 5 adoptive parent"; chA.opts.yLabel = "correlation"; chA.opts.xFmt = chB.opts.xFmt = v => Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : "";
+    chA.opts.title = "Family correlations"; chA.opts.xLabel = "1 MZ together · 2 DZ together · 3 MZ apart · 4 bio parent · 5 adoptive parent"; chA.opts.yLabel = "correlation"; chA.opts.xFmt = chB.opts.xFmt = v => Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : "";
     const A = P.A, Cc = P.C, eea = Math.min(P.eea, Math.max(0, 1 - A - Cc)), exp = [A + Cc + eea, A / 2 + Cc, A, A / 2, Cc], obs = [S.rMZ, S.rDZ, S.rAp, S.rBio, S.rAdp];
-    chA.draw([{ pts: obs.map((v, i) => [i + 1 - 0.17, v]), type: "bars", w: 0.32, color: K.cssVar("--s0"), label: "observed" }, { pts: exp.map((v, i) => [i + 1 + 0.17, v]), type: "bars", w: 0.32, color: K.cssVar("--s1"), label: "model (with sel. placement ignored)" }], { yMin: Math.min(0, ...obs), yMax: 1 });
-    chB.opts.title = "Where the variation comes from: truth v twin-study estimate"; chB.opts.xLabel = "1 genes (A, h²) · 2 shared environment (C, c²) · 3 unique environment (E, e²)"; chB.opts.yLabel = "proportion of variance";
-    chB.draw([{ pts: [[0.83, P.A], [1.83, P.C], [2.83, Math.max(0, 1 - P.A - P.C)]], type: "bars", w: 0.32, color: K.cssVar("--s2"), label: "truth" }, { pts: [[1.17, S.h2], [2.17, S.c2], [3.17, S.e2]], type: "bars", w: 0.32, color: K.cssVar("--s3"), label: "Falconer estimate" }], { yMin: Math.min(0, S.c2, S.h2), yMax: 1 });
+    chA.draw([{ pts: obs.map((v, i) => [i + 1 - 0.17, v]), type: "bars", w: 0.32, color: K.cssVar("--s0"), label: "observed" }, { pts: exp.map((v, i) => [i + 1 + 0.17, v]), type: "bars", w: 0.32, color: K.cssVar("--s1"), label: "model (no sel. placement)" }], { yMin: Math.min(0, ...obs), yMax: 1 });
+    chB.opts.title = "Variance: truth v estimate"; chB.opts.xLabel = "1 genes (A, h²) · 2 shared environment (C, c²) · 3 unique environment (E, e²)"; chB.opts.yLabel = "proportion of variance";
+    chB.draw([{ pts: [[0.83, P.A], [1.83, P.C], [2.83, Math.max(0, 1 - P.A - P.C)]], type: "bars", w: 0.32, color: K.cssVar("--s2"), label: "truth" }, { pts: [[1.17, S.h2], [2.17, S.c2], [3.17, S.e2]], type: "bars", w: 0.32, color: K.cssVar("--s3"), label: "Falconer" }], { yMin: Math.min(0, S.c2, S.h2), yMax: 1 });
   } else {
     relabel(["MZ concordance", "DZ concordance", "People affected", "True A"]); read.set("a", (100 * S.cMZ).toFixed(1) + "%"); read.set("b", (100 * S.cDZ).toFixed(1) + "%"); read.set("c", (100 * S.prevNow).toFixed(2) + "%"); read.set("d", P.A.toFixed(2));
     // the distribution of liability with the threshold: genes alone v genes + environment
-    const h = K.histogram(S.mz.map(q => q[0]), 60, -4, 4); chA.opts.xFmt = chB.opts.xFmt = null; chA.opts.title = "Liability in the population (genes + environment)"; chA.opts.xLabel = "liability"; chA.opts.yLabel = "people";
+    const h = K.histogram(S.mz.map(q => q[0]), 60, -4, 4); chA.opts.xFmt = chB.opts.xFmt = null; chA.opts.title = "Liability (genes + environment)"; chA.opts.xLabel = "liability"; chA.opts.yLabel = "people";
     chA.draw([{ pts: h.pts.filter(p => p[0] <= S.thr), type: "bars", w: h.w, color: K.cssVar("--s0"), label: "unaffected" }, { pts: h.pts.filter(p => p[0] > S.thr), type: "bars", w: h.w, color: K.cssVar("--s3"), label: "affected" }], { vlines: [{ x: S.thr, label: "threshold" }] });
     // concordance curve: probandwise MZ and DZ concordance across heritabilities, at the current shared environment (20 000 pairs each)
     if (!S.curve) { const r = K.rng(11), cm = [], cd = []; for (let a = 0; a <= 1.0001; a += 0.1) { const Q = { A: a, C: Math.min(P.C, 1 - a), eea: 0 }, thr = zAbove(P.prev) - P.stress * Math.sqrt(Math.max(0, 1 - a)); cm.push([a, 100 * concordance(twinPairs(r, 20000, Q, "mz"), thr)]); cd.push([a, 100 * concordance(twinPairs(r, 20000, Q, "dz"), thr)]); } S.curve = { cm, cd }; }
-    chB.opts.title = `Concordance against heritability (C = ${P.C}, this prevalence and stress)`; chB.opts.xLabel = "heritability A"; chB.opts.yLabel = "concordance %";
+    chB.opts.title = `Concordance v heritability (C = ${P.C})`; chB.opts.xLabel = "heritability A"; chB.opts.yLabel = "concordance %";
     chB.draw([{ pts: S.curve.cm, color: K.cssVar("--s0"), label: "MZ" }, { pts: S.curve.cd, color: K.cssVar("--s1"), label: "DZ" }, { pts: [[P.A, 100 * S.cMZ], [P.A, 100 * S.cDZ]], type: "dots", r: 5, color: K.cssVar("--s2"), label: "your sample" }], { yMin: 0, yMax: 100 });
   }
 }

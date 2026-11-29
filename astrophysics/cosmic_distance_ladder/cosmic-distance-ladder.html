@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -953,6 +960,8 @@ function hostCepheids(dMpc, o, b, r) {
 // light curve: F(t) relative to peak, t in days from peak, stretch s (s > 1 fades more slowly and is brighter)
 const snFlux = (t, s) => t < 0 ? (t < -22 * s ? 0 : Math.exp(-0.5 * (t / (7 * s)) ** 2)) : 0.8 * Math.exp(-t / (11 * s)) + 0.2 * Math.exp(-t / (50 * s));
 const dm15 = s => -2.5 * Math.log10(snFlux(15, s));       // how many magnitudes it fades in 15 days after peak
+// the explanation text starts below an investigation's question box, so the box never hides it
+const textTop = () => { const b = parseFloat(getComputedStyle(ui.stage).getPropertyValue("--k-banner-h")) || 0; return Math.max(66, b + 24); };
 function drawSN(r) { const s = K.clamp(1 + 0.15 * r.gauss(), 0.6, 1.4); return { s, sm: s + 0.03 * r.gauss(), Mt: SN_M0 - ALPHA * (s - 1) + 0.12 * r.gauss(), ph: 0.03 * r.gauss(), seed: 1 + r.int(1e6), x: r(), y: r() }; }
 const snStd = (sn, m, corr) => corr ? m + ALPHA * (sn.sm - 1) : m;     // stretch correction: what it would peak at if s were 1
 const snSig = corr => corr ? 0.13 : 0.33;                 // scatter of peak M with and without the correction
@@ -1229,7 +1238,7 @@ function drawRadar(c, w, h) {
   TX(c, `day ${Math.floor(T.day % 584)} of Venus's 584-day cycle`, 14, h - 14, "#7d8aa5", "left", "11px");
   TX(c, blocked ? `${ORB[P.tgt].name} is behind the Sun: no echo possible` : `${ORB[P.tgt].name} is ${earthTo(P.tgt, T.day).toFixed(3)} AU away today (Kepler's laws)`, 14, 22, blocked ? "#ff8a9c" : "#eef2f8", "left", "600 12.5px");
   // the method, with the latest pulse's numbers
-  const q = L.pulses[L.pulses.length - 1], x0 = w * 0.6, tw = w * 0.38; let y = 66;
+  const q = L.pulses[L.pulses.length - 1], x0 = w * 0.6, tw = w * 0.38; let y = textTop();
   TX(c, "Measuring the astronomical unit", x0, y, "#5ad1ff", "left", "600 14px"); y += 24;
   const adv = ui.level === "adv";
   y = steps(c, x0, y, tw, [
@@ -1272,7 +1281,7 @@ function drawParallax(c, w, h) {
   TX(c, `field ${fmtAng(2 * half)} wide: the Moon is ${sci(1.8e6 / (2 * half), 2)} times wider`, vx, vy + S + 16, "#7d8aa5", "left", "11px");
   TX(c, "red haze: measurement uncertainty ± " + fmtAng(sig), vx, vy + S + 31, "#ff8a70", "left", "11px");
   // right: the sums
-  const x0 = vx + S + 18, tw = w - x0 - 12; let y = 66;
+  const x0 = vx + S + 18, tw = w - x0 - 12; let y = textTop();
   const pm = plog.length ? K.mean(plog.map(q => q.pm)) : NaN, spm = plog.length ? sig / Math.sqrt(plog.length) : sig;
   TX(c, "Parallax", x0, y, "#7ee787", "left", "600 14px"); y += 22;
   y = steps(c, x0, y, tw, [
@@ -1309,7 +1318,7 @@ function drawCepheid(c, w, h) {
     if (i === cSel) { c.strokeStyle = "#5ad1ff"; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 10, 0, 6.3); c.stroke(); } });
   TX(c, `${G[0]} · ${TEL[P.tel].name}`, 14, 22, "#eef2f8", "left", "600 12.5px");
   TX(c, `${H.nDet} of ${P.nCeph} Cepheids bright enough to measure · click one to choose it`, 14, h - 14, "#7d8aa5", "left", "11px");
-  const x0 = w * 0.54, tw = w * 0.44; let y = 66; const q = det[cSel];
+  const x0 = w * 0.54, tw = w * 0.44; let y = textTop(); const q = det[cSel];
   TX(c, "Cepheid variables: standard candles", x0, y, "#ffe66d", "left", "600 14px"); y += 22;
   if (!q) { steps(c, x0, y, tw, [["No Cepheids are bright enough to measure in this galaxy with this telescope. Try a bigger telescope, or a nearer galaxy.", "#ff8a9c"], ["This is where the Cepheid rung runs out (about 40 Mpc even with Hubble or JWST): supernovae are a million times brighter.", "#8fa0bf"]]); return; }
   const M = LV(q.logP, L.b), mu = q.m - M, dq = muToMpc(mu) * 1e6, dim = 10 ** (mu / 2.5);
@@ -1327,7 +1336,7 @@ function drawSupernova(c, w, h) {
   if (F > 0.002) { const rad = 4 + 22 * Math.sqrt(F), g0 = c.createRadialGradient(sx, sy, 0, sx, sy, rad); g0.addColorStop(0, "rgba(255,255,255,1)"); g0.addColorStop(0.3, `rgba(190,220,255,${0.9 * Math.sqrt(F)})`); g0.addColorStop(1, "rgba(150,190,255,0)"); c.fillStyle = g0; c.beginPath(); c.arc(sx, sy, rad, 0, 6.3); c.fill(); }
   TX(c, `Supernova ${snPick + 1} of ${L.flow.length} · day ${T.sn.toFixed(0)} from peak`, 14, 22, "#eef2f8", "left", "600 12.5px");
   TX(c, "A white dwarf in a binary gains mass and explodes at the same mass every time (about 1.4 Suns).", 14, h - 14, "#7d8aa5", "left", "11px");
-  const x0 = w * 0.54, tw = w * 0.44; let y = 66, dmS = dm15(q.sn.s);
+  const x0 = w * 0.54, tw = w * 0.44; let y = textTop(), dmS = dm15(q.sn.s);
   TX(c, "Type Ia supernovae: the brightest standard candles", x0, y, "#ffb454", "left", "600 14px"); y += 22;
   const mu = q.mS - L.M, dim = 10 ** (mu / 2.5);
   const items = [[`1. Follow its light curve (left chart). Peak apparent magnitude m = ${q.m.toFixed(2)}.`]];

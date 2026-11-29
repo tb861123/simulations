@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -1125,7 +1132,7 @@ const ui = K.app({
       xLabel: "flyby distance (planet radii; − in front, + behind)", yLabel: "speed gained (km/s)", xs: [-32, -16, -8, -4, -2, 2, 4, 8, 16, 32], reps: 3,
       run: (x, r) => { const f = flybyRun(13 / KMS, 10 / KMS, 120 * Math.PI / 180, Math.abs(x) * (1 + 0.02 * r.gauss()) * R_JUP, Math.sign(x), MU_JUP, R_JUP); return f.crashed ? null : kms(f.vout - f.vin); },
       theory: x => Math.abs(x) < 1 ? null : kms(flybyTheory(13 / KMS, 10 / KMS, 120 * Math.PI / 180, Math.abs(x) * R_JUP, Math.sign(x), MU_JUP).gain), theoryLabel: "slingshot formula",
-      note: "Behind the planet: speed gained (the planet slows down by an unmeasurably tiny amount). In front: speed lost, and the planet speeds up. But skim very close in front and the path is swung so far round that the probe can gain again. The theory line has a gap in the middle, where the probe would hit the planet." },
+      note: "Behind the planet: speed gained (the planet slows down by an unmeasurably tiny amount). In front: speed lost, and the planet speeds up. But skim very close in front and the path is swung so far round that the probe can gain again. The theory line has a gap in the middle, where the probe would hit the planet. Where the curve is steep (around 2–4 radii in front) the points sit a few per cent off the line: a ±2% aiming error there changes the gain a lot, and the formula treats the planet as moving in a straight line and the flyby as instantaneous." },
     { title: "In the planet's frame, nothing is gained", question: "Does the probe's speed relative to the planet change during a flyby?", how: "Speed relative to the planet far away after the flyby (worked out from the hyperbola the probe ends up on) ÷ the approach speed of 10 km/s, for flybys at different distances (behind the planet, approach angle 120°).",
       xLabel: "closest approach (planet radii)", yLabel: "relative speed after ÷ before", xs: [1.5, 3, 6, 12, 24, 48], reps: 3, yMin: 0.99, yMax: 1.01,
       run: (x, r) => { const rp = x * (1 + 0.02 * r.gauss()) * R_JUP, f = flybyRun(13 / KMS, 10 / KMS, 120 * Math.PI / 180, rp, 1, MU_JUP, R_JUP); return f.crashed ? null : f.vinfOut / (10 / KMS); },

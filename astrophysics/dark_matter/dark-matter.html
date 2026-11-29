@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -937,7 +944,7 @@ const ui = K.app({
   batch: [
     { title: "Which halo mass fits best?", question: "How does χ² change as the trial halo mass is varied around the true value?", how: "Milky Way model; 25 points with ±8 km/s errors (new noise each run); χ² for a trial halo of (ratio × true mass). Theory: about N + the misfit.", xLabel: "trial halo mass ÷ true", yLabel: "χ²", xs: [0.7, 0.8, 0.9, 0.95, 1, 1.05, 1.1, 1.2, 1.3], reps: 4, yMin: 0, run: (x, r) => { const g = GAL.mw, d = observe(g, r, 25, 8, 30); return chi2(d, Object.assign({}, g, { halo: Object.assign({}, g.halo, { M: g.halo.M * x }) })); }, note: "A valley with its lowest point at the true mass, where χ² ≈ 25 (the number of points). Its width shows how precisely the data pin the halo down." },
     { title: "How well can we weigh the halo?", question: "If many astronomers each measured 25 points and fitted the halo mass, how much would their answers vary?", how: "Milky Way; 25 points, ±8 km/s; best halo mass by least squares. True value 1.2 × 10¹² M☉.", yLabel: "fitted halo mass (× 10¹² M☉)", reps: 200, bins: 20, theory: 1.2, theoryLabel: "true", run: (x, r) => fitHalo(observe(GAL.mw, r, 25, 8, 30), GAL.mw, false).M / 1e12, note: "The fits cluster around the true value with a spread of a few percent: rotation curves weigh the halo well (inside the region they cover)." },
-    { title: "More data points", question: "How does the precision of the fitted halo mass improve with more measured points?", how: "Milky Way; ±8 km/s; 5 to 80 points along 30 kpc; 15 fits each; error = |fitted − true| ÷ true.", xLabel: "number of points", yLabel: "error in the halo mass (%)", xs: [5, 10, 20, 40, 80], reps: 15, yMin: 0, theory: n => 4.6 * Math.sqrt(25 / n) * Math.sqrt(2 / Math.PI), theoryLabel: "∝ 1 ÷ √N", run: (x, r) => Math.abs(fitHalo(observe(GAL.mw, r, x, 8, 30), GAL.mw, false).M / GAL.mw.halo.M - 1) * 100, note: "Four times as many points roughly halve the error." },
+    { title: "More data points", question: "How does the precision of the fitted halo mass improve with more measured points?", how: "Milky Way; ±8 km/s; 5 to 80 points along 30 kpc; 15 fits each; error = |fitted − true| ÷ true.", xLabel: "number of points", yLabel: "error in the halo mass (%)", xs: [5, 10, 20, 40, 80], reps: 15, yMin: 0, theory: n => 2.9 * Math.sqrt(20 / n), theoryLabel: "∝ 1 ÷ √N (through 20 points)", run: (x, r) => Math.abs(fitHalo(observe(GAL.mw, r, x, 8, 30), GAL.mw, false).M / GAL.mw.halo.M - 1) * 100, note: "Four times as many points roughly halve the error. The line is 1 ÷ √N scaled to pass through the 20-point result; with only 5 points the fit is less sure of the halo's shape as well as its size, so points at the far left can stray from it." },
     { title: "Visible mass against total mass", question: "For each galaxy, what fraction of the mass inside the last data point is visible?", how: "1 Milky Way, 2 Andromeda, 3 NGC 3198, 4 DDO 154. Visible = stars + gas + black hole; total from v²r/G with ±3% measurement error.", xLabel: "galaxy (1 Milky Way, 2 M31, 3 NGC 3198, 4 DDO 154)", yLabel: "visible ÷ total (%)", xs: [1, 2, 3, 4], reps: 5, yMin: 0, yMax: 100, run: (x, r) => { const g = GAL[["mw", "m31", "n3198", "ddo"][x - 1]]; return visMassInside(g.rmax, g) / (massInside(g.rmax, g) * (1 + 0.06 * r.gauss())) * 100; }, note: "Big spirals are about a quarter to a third visible inside their discs; the dwarf galaxy is almost all dark." }
   ],
   revise: {
@@ -950,8 +957,10 @@ const ui = K.app({
       { lvl: "adv", tag: "beyond spec", text: "Dark matter makes up about 85% of the matter in the universe (5.3 times ordinary matter); other evidence: gravitational lensing, galaxy clusters, the CMB." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "Planets further from the Sun orbit more slowly. Explain why stars far out in a galaxy should also orbit more slowly, if the galaxy contained only the matter we can see.", ans: "<ul><li>most of the visible mass is near the centre, so far out the mass inside the orbit hardly increases</li><li>the gravitational pull is weaker further out, so a slower speed is enough to keep a star in orbit</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Use v = √(GM/r) to show that a flat rotation curve means the mass inside radius r is proportional to r. A galaxy's curve stays at 200 km/s from 10 kpc to 30 kpc: by what factor does the mass inside the orbit grow?", ans: "<ul><li>M = v²r ÷ G</li><li>v is constant, so M ∝ r</li><li>r grows 3 times, so the mass inside grows 3 times (mostly dark matter)</li></ul>" },
       { lvl: "std", marks: 3, q: "Explain how the rotation curves of galaxies provide evidence for dark matter.", ans: "<ul><li>stars far from the centre orbit as fast as those closer in</li><li>the visible mass is not enough to provide the gravity needed at those speeds (they should be slower)</li><li>so there must be extra unseen mass: dark matter</li></ul>" },
-      { lvl: "adv", marks: 3, q: () => { const r0 = Gx.rmax, v = vModel(r0, Gx); return `A star ${r0} kpc from the centre of ${Gx.name} orbits at ${v.toFixed(0)} km/s. Calculate the mass inside its orbit (G = 4.30 × 10⁻⁶ kpc (km/s)² M☉⁻¹).`; }, ans: () => { const r0 = Gx.rmax, v = vModel(r0, Gx); return `<ul><li>M = v²r ÷ G</li><li>= ${v.toFixed(0)}² × ${r0} ÷ 4.30 × 10⁻⁶</li><li>= ${(v * v * r0 / G).toExponential(2)} M☉</li></ul>`; } },
+      { lvl: "adv", marks: 3, q: () => { const r0 = Gx.rmax, v = vModel(r0, Gx); return `A star ${r0} kpc from the centre of the galaxy (${Gx.name}) orbits at ${v.toFixed(0)} km/s. Calculate the mass inside its orbit (G = 4.30 × 10⁻⁶ kpc (km/s)² M☉⁻¹).`; }, ans: () => { const r0 = Gx.rmax, v = vModel(r0, Gx); return `<ul><li>M = v²r ÷ G</li><li>= ${v.toFixed(0)}² × ${r0} ÷ 4.30 × 10⁻⁶</li><li>= ${(() => { const M = Math.round(v) ** 2 * r0 / G, e = Math.floor(Math.log10(M)); return (M / 10 ** e).toFixed(2) + " × 10" + String(e).split("").map(d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]).join(""); })()} M☉</li></ul>`; } },
       { lvl: "adv", marks: 2, q: "The Hα line (656.3 nm) is observed at 656.74 nm on one side of a galaxy. Find the speed.", ans: "<ul><li>Δλ = 0.44 nm; v = c Δλ/λ</li><li>= 3 × 10⁸ × 0.44 ÷ 656.3 = 2.0 × 10⁵ m/s = 200 km/s (moving away)</li></ul>" }
     ]
   },
@@ -1016,7 +1025,7 @@ function draw() {
   const sy = ey + 50, sh = h * 0.42; c.fillStyle = "#111a30"; c.fillRect(ex, sy, ew, sh);
   for (let i = -40; i <= 40; i++) { const R = Gx.rmax * i / 40, v = Math.sign(R) * vModel(Math.abs(R) + 0.01, Gx), dl = 656.3 * v / 3e5, y = sy + sh / 2 - dl / 1.0 * sh / 2; c.fillStyle = "#ff5d6c"; c.fillRect(ex + ew / 2 + R * es - 2, y - 1.5, 4.5, 3); }
   c.strokeStyle = "rgba(255,255,255,0.25)"; c.beginPath(); c.moveTo(ex, sy + sh / 2); c.lineTo(ex + ew, sy + sh / 2); c.stroke();
-  TX(c, "slit spectrum: Hα (656.3 nm) shifted by Δλ = λv/c (±1 nm shown)", ex, sy + sh + 16, "#aab6cc", "left", "11px");
+  TX(c, "slit spectrum: Hα (656.3 nm),", ex, sy + sh + 16, "#aab6cc", "left", "11px"); TX(c, "shifted by Δλ = λv/c (±1 nm shown)", ex, sy + sh + 30, "#aab6cc", "left", "11px");
 }
 
 // ---------------- Charts ----------------

@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -911,9 +918,11 @@ class Box {
     }
     // proteins in the membrane: carriers grab a particle that bumps into them
     if (o.proc === "active" || o.proc === "facil") for (const c of this.carr) {
-      if (c.p) { c.busy -= dt; if (c.busy <= 0) { c.p.held = false; c.p.x = c.dir > 0 ? this.mem + 0.02 : this.mem - 0.02; c.p.y = c.y; if (c.dir > 0) this.crossed++; else this.crossed--; c.p = null; } continue; }
+      if (c.p) { c.busy -= dt; if (c.busy <= 0) { c.p.held = false; const out = 0.05 + 0.08 * r(); c.p.x = c.dir > 0 ? this.mem + out : this.mem - out;   /* released a little way into the far side, out of the carrier's reach, so it is not carried straight back */ c.p.y = c.y; if (c.dir > 0) this.crossed++; else this.crossed--; c.p = null; } continue; }
       if (o.proc === "active" && r() > o.resp * dt * 6) continue;                                      // no ATP from respiration, no pumping
-      for (const p of this.P) { if (p.held || p.kind !== "s") continue; const left = p.x < this.mem; if (o.proc === "active" && !left) continue; if (Math.abs(p.x - this.mem) < 0.03 && Math.abs(p.y - c.y) < 0.04) { c.p = p; p.held = true; c.dir = left ? 1 : -1; c.busy = o.proc === "active" ? 0.6 : 0.4; break; } }
+      // every particle touching the carrier, from either side, has the same chance of being picked (so the net flow follows the gradient)
+      const near = []; for (const p of this.P) { if (p.held || p.kind !== "s") continue; if (o.proc === "active" && p.x >= this.mem) continue; if (Math.abs(p.x - this.mem) < 0.03 && Math.abs(p.y - c.y) < 0.04) near.push(p); }
+      if (near.length) { const p = near[Math.floor(r() * near.length)], left = p.x < this.mem; c.p = p; p.held = true; c.dir = left ? 1 : -1; c.busy = o.proc === "active" ? 0.6 : 0.4; }
     }
     if (o.proc === "osmo") { const wL = this.P.filter(p => p.kind === "w" && p.x < this.mem).length, wR = this.P.filter(p => p.kind === "w" && p.x >= this.mem).length; const target = K.clamp(wL / (wL + wR), 0.2, 0.8); this.mem += (target - this.mem) * 0.015; }   // each side's volume follows the water it holds
     this.t += dt;
@@ -953,7 +962,7 @@ const ui = K.app({
     { title: "Temperature and diffusion", question: "How does temperature change the rate of diffusion across the membrane?", how: "240 particles on the left, 20 on the right; particles crossing (net) in 20 seconds of model time; 0 to 60 °C.", xLabel: "temperature (°C)", yLabel: "net particles crossed", xs: [0, 10, 20, 30, 40, 50, 60], reps: 8, yMin: 0, run: (x, r) => { const b = new Box({ proc: "diff", T: x, nL: 240 }, r); for (let k = 0; k < 400; k++) b.step(0.05); return b.crossed; }, note: "Warmer particles move faster, so more reach the membrane each second. Particle speed goes as the square root of the absolute temperature, so from 0 °C to 60 °C diffusion is only about 10–20% faster here: the trend is small compared with the chance scatter, so look at the means. (In living cells, high temperatures also damage the membrane.)" },
     { title: "Membrane thickness", question: "How does the thickness of the membrane change the rate of diffusion?", how: "240 particles on the left, 20 on the right; relative thickness 0.5 to 4; net particles crossed in 20 seconds.", xLabel: "relative thickness", yLabel: "net particles crossed", xs: [0.5, 1, 1.5, 2, 3, 4], reps: 6, yMin: 0, run: (x, r) => { const b = new Box({ proc: "diff", thick: x, nL: 240 }, r); for (let k = 0; k < 400; k++) b.step(0.05); return b.crossed; }, note: "Thicker membranes slow diffusion (Fick's law: rate ∝ 1 ÷ thickness). The fall is gentler than that here because, as fewer cross, the gradient stays steep for longer." },
     { title: "Active transport and respiration", question: "How does the rate of active transport depend on respiration (the ATP supply)?", how: "80 particles on the left, 60 on the right (against the gradient); net carried across in 8 s; respiration from 0 (cyanide) to full.", xLabel: "respiration rate (relative)", yLabel: "particles carried to the right", xs: [0, 0.1, 0.25, 0.5, 0.75, 1], reps: 4, yMin: 0, run: (x, r) => { const b = new Box({ proc: "active", nL: 80, nR: 60, resp: x }, r); for (let k = 0; k < 160; k++) b.step(0.05); return b.crossed; }, note: "No respiration, no transport against the gradient. As respiration rises the carriers work faster, until each carrier is working flat out." },
-    { lvl: "adv", title: "Facilitated diffusion saturates", question: "How does the rate of facilitated diffusion depend on the concentration on the high side?", how: "Carrier proteins only (8 of them); 10 to 300 particles on the left, 10 on the right; net crossed in 8 s.", xLabel: "particles on the left", yLabel: "net particles crossed", xs: [10, 40, 80, 120, 180, 240, 300], reps: 3, yMin: 0, run: (x, r) => { const b = new Box({ proc: "facil", nL: x, nR: 10 }, r); for (let k = 0; k < 160; k++) b.step(0.05); return b.crossed; }, note: "The rate levels off once the carriers are all busy: the number of carrier proteins limits facilitated diffusion." }
+    { lvl: "adv", title: "Facilitated diffusion saturates", question: "How does the rate of facilitated diffusion depend on the concentration on the high side?", how: "Carrier proteins only (4 of them, each taking 0.4 s per trip); 10 to 600 particles on the left, 10 on the right; net crossed in 8 s. The dashed line is the most the carriers could ever carry: 4 × 8 s ÷ 0.4 s = 80.", xLabel: "particles on the left", yLabel: "net particles crossed", xs: [10, 40, 80, 150, 250, 400, 600], reps: 3, yMin: 0, theory: () => 80, theoryLabel: "every carrier always busy", run: (x, r) => { const b = new Box({ proc: "facil", nL: x, nR: 10, carriers: 4 }, r); for (let k = 0; k < 160; k++) b.step(0.05); return b.crossed; }, note: "The rate levels off below the dashed ceiling once the carriers are nearly always busy: the number of carrier proteins limits facilitated diffusion. It never quite reaches the ceiling, because a carrier sometimes carries a particle back from the low side." }
   ],
   revise: {
     ideas: [

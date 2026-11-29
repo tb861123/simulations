@@ -277,7 +277,7 @@ function restart() { timeInput.max = P.loop; reset(); ui.setPlaying(true); }
 
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => draw());
-const chAD = K.chart(ui.dock, { title: "Age against distance", xLabel: "distance from hotspot (km)", yLabel: "age (Myr)" });
+const chAD = K.chart(ui.dock, { title: "Age v. distance", xLabel: "distance from hotspot (km)", yLabel: "age (Myr)" });
 const chHA = K.chart(ui.dock, { title: "Summit height", xLabel: "volcano age (Myr)", yLabel: "summit height (m)" });
 const VCOL = ["#88CCEE", "#44AA99", "#CC79A7", "#A58BFF", "#9BD770"], VSHAPE = ["circle", "square", "triangle", "diamond"];
 const C_REAL = "#9aa0a6", C_PLUME = "rgba(240,130,40,0.85)", C_MAGMA = "#FF9F1C", C_MELT = "#FFD666", C_REEF = "#E3CF9A";
@@ -418,7 +418,7 @@ function drawMap(ctx, w, h) {
   for (const v of S.vols) {
     if (v.Hpeak < 0.05) continue; const px = X(volcX(v)); if (px < -40 || px > w + 40) continue;
     const zv = zVolc(v), z = zTop(v), col = vCol(v.id), sel = v.id === selId; let rad;
-    if (zv > 0) { rad = Math.max(2.5, seaHalf(v) * sx); ctx.fillStyle = col; ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(px, yc, rad, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
+    if (zv > 0) { rad = Math.max(2.5, seaHalf(v) * sx); ctx.fillStyle = col; ctx.globalAlpha = 0.55; ctx.beginPath(); ctx.arc(px, yc, rad, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
     else if (v.reef > 0.02 && z > -0.02) { rad = Math.max(4, flatHalf(v) * sx); ctx.strokeStyle = C_REEF; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(px, yc, rad, 0, Math.PI * 2); ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(px, yc, rad + 3, 0, Math.PI * 2); ctx.stroke(); }
     else { rad = Math.max(4, 0.3 * vWidth(v) * sx); ctx.strokeStyle = col; ctx.globalAlpha = 0.7; ctx.setLineDash([3, 3]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, yc, rad, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
     if (sel) { ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.arc(px, yc, rad + 7, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); }
@@ -452,8 +452,8 @@ function drawCharts() {
   let dMax = 1100, aMax = 11; for (const p of pts) { dMax = Math.max(dMax, p[0]); aMax = Math.max(aMax, p[1]); }
   const sel = pts.filter(p => p[2] === selId);
   chAD.draw([
-    { pts: [[0, 0], [dMax, dMax / (P.v * 10)]], color: "#ffffff", dash: [7, 5], label: "theory (" + fmt(P.v, 1) + " cm/yr)" },
-    { pts: [[0, 0], [dMax, dMax / HAWAII_FIT]], color: C_REAL, dash: [2, 4], label: "Hawaiʻi fit (" + fmt(HAWAII_FIT / 10, 1) + ")" },
+    { pts: [[0, 0], [dMax, dMax / (P.v * 10)]], color: "#ffffff", dash: [7, 5], label: "theory " + fmt(P.v, 1) + " cm/yr" },
+    { pts: [[0, 0], [dMax, dMax / HAWAII_FIT]], color: C_REAL, dash: [2, 4], label: "fit " + fmt(HAWAII_FIT / 10, 1) },
     { pts: HAWAII.map(r => [r.d, r.a]), type: "dots", r: 3.5, color: C_REAL, label: "Hawaiʻi" },
     { pts: pts.map(p => [p[0], p[1]]), type: "dots", r: 4.5, color: VCOL[0], label: "model" },
     { pts: sel.map(p => [p[0], p[1]]), type: "dots", r: 7, color: "#ffffff" }

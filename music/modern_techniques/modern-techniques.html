@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -940,8 +947,13 @@ const ui = K.app({
       { lvl: "adv", tag: "A660", text: "Other 20th-century techniques: whole-tone and modal scales (Debussy), polytonality and polyrhythm (Stravinsky), aleatoric (chance) music (Cage), tone clusters, extended techniques." }
     ],
     questions: [
-      { lvl: "adv", marks: 2, q: () => `The prime form of a row begins ${row.slice(0, 4).map(x => NAMES[x]).join(" ")}. Give the first four notes of its inversion starting on the same note.`, ans: () => `<ul><li>reverse the direction of each interval</li><li>${forms(row, "I", 0).slice(0, 4).map(x => NAMES[x]).join(" ")}</li></ul>` },
+      { lvl: "std", marks: 2, q: "What is an ostinato? Name a style that uses ostinati a great deal.", ans: "<ul><li>a short musical pattern (rhythm or melody) repeated many times</li><li>e.g. minimalism (also riffs in rock and pop, ground basses in Baroque music)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Describe additive melody in minimalist music.", ans: "<ul><li>a short cell is repeated, with one note added each time, so it grows gradually</li><li>(subtractive melody takes notes away again)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Give two features of minimalist music.", ans: "<ul><li>short repeated cells (ostinati) with very gradual change, e.g. phasing or additive process</li><li>a steady pulse, layering, and mostly consonant, slowly changing harmony</li></ul>" },
       { lvl: "std", marks: 3, q: "Describe how Steve Reich uses phasing in 'Piano Phase'.", ans: "<ul><li>two pianists play the same repeating 12-note pattern in unison</li><li>one speeds up very slightly until it is one note ahead, then holds the new position</li><li>the process repeats, creating new combined patterns, until they are back in unison</li></ul>" },
+      { lvl: "adv", marks: 2, q: "How many different forms of a twelve-note row are there, and how are they produced?", ans: "<ul><li>48</li><li>the prime, retrograde, inversion and retrograde inversion, each transposed to start on any of the 12 notes (4 × 12)</li></ul>" },
+      { lvl: "adv", marks: 2, q: "What is aleatoric music? Name a composer known for it.", ans: "<ul><li>music in which some elements are left to chance or to the performer's choice</li><li>e.g. John Cage (Music of Changes, 4′33″), or Lutosławski</li></ul>" },
+      { lvl: "adv", marks: 2, q: () => `The prime form of a row begins ${row.slice(0, 4).map(x => NAMES[x]).join(" ")}. Give the first four notes of its inversion starting on the same note.`, ans: () => `<ul><li>reverse the direction of each interval</li><li>${forms(row, "I", 0).slice(0, 4).map(x => NAMES[x]).join(" ")}</li></ul>` },
       { lvl: "adv", marks: 3, q: "Explain why serial music sounds atonal.", ans: "<ul><li>all twelve pitch classes are used equally, in turn</li><li>so no note is emphasised as a tonic</li><li>there are no functional chord progressions or cadences to establish a key</li></ul>" }
     ]
   },

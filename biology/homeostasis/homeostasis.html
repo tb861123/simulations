@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -978,7 +985,11 @@ const ui = K.app({
       { lvl: "std", marks: 3, q: "On a hot day a person makes a small volume of dark urine. Explain why.", ans: "<ul><li>water lost in sweat makes the blood more concentrated</li><li>the pituitary releases more ADH</li><li>the collecting ducts reabsorb more water, so little, concentrated urine is made</li></ul>" },
       { lvl: "std", marks: 2, q: () => `Blood glucose rose from 5.0 to ${(GS.G > 5.5 ? GS.G : 8).toFixed(1)} mmol/L after a meal. Calculate the percentage increase.`, ans: () => { const g = GS.G > 5.5 ? GS.G : 8; return `<ul><li>increase = ${(g - 5).toFixed(1)} mmol/L</li><li>% increase = ${(g - 5).toFixed(1)} ÷ 5.0 × 100 = ${((g - 5) / 5 * 100).toFixed(0)}%</li></ul>`; } },
       { lvl: "std", marks: 2, q: "Explain why glucose is found in the urine of a person with untreated diabetes.", ans: "<ul><li>blood glucose is so high that more is filtered than the tubule carriers can reabsorb</li><li>the extra glucose stays in the filtrate and passes into the urine</li></ul>" },
-      { lvl: "adv", marks: 3, q: "Explain the difference between negative and positive feedback, with an example of each.", ans: "<ul><li>negative feedback reverses a change, returning the value to the set point (e.g. blood glucose, temperature)</li><li>positive feedback increases the change further</li><li>e.g. oxytocin and contractions in childbirth, or blood clotting</li></ul>" }
+      { lvl: "adv", marks: 3, q: "Explain the difference between negative and positive feedback, with an example of each.", ans: "<ul><li>negative feedback reverses a change, returning the value to the set point (e.g. blood glucose, temperature)</li><li>positive feedback increases the change further</li><li>e.g. oxytocin and contractions in childbirth, or blood clotting</li></ul>" },
+      { lvl: "adv", marks: 4, q: "Describe how a rise in blood glucose causes beta cells to release insulin.", ans: "<ul><li>glucose enters the beta cell (GLUT2) and is respired, making more ATP</li><li>ATP closes K⁺ channels, so the membrane depolarises</li><li>voltage-gated Ca²⁺ channels open and Ca²⁺ diffuses in</li><li>vesicles of insulin are released by exocytosis</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Compare the causes and treatments of type 1 and type 2 diabetes.", ans: "<ul><li>type 1: beta cells destroyed (autoimmune), so no insulin; treated with insulin injections</li><li>type 2: target cells respond less to insulin (often linked to obesity) / less insulin released</li><li>treated with diet, exercise and drugs (e.g. metformin), insulin later if needed</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Explain how ADH increases the reabsorption of water in the collecting duct.", ans: "<ul><li>ADH binds to receptors on collecting duct cells</li><li>vesicles containing aquaporins fuse with the membrane</li><li>more water moves out of the duct by osmosis into the medulla, which has a low water potential</li></ul>" },
+      { lvl: "adv", marks: 2, q: "A lizard basks in the sun in the morning. Explain why, and why a mammal does not need to.", ans: "<ul><li>the lizard is an ectotherm: it relies on external heat to raise its body temperature for enzyme activity</li><li>a mammal is an endotherm: it releases heat by respiration and controls its temperature physiologically</li></ul>" }
     ]
   },
   notes: `<h3>The models (simple, typical adult values)</h3>

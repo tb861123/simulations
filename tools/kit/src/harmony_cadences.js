@@ -133,8 +133,13 @@ const ui = K.app({
       { lvl: "adv", tag: "A660 harmony", text: "Chromatic chords: secondary dominants (V/V), the Neapolitan 6th (♭II in first inversion), diminished 7ths, augmented 6ths: colour and tension in Romantic harmony." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "Name the cadence V–vi and describe its effect.", ans: "<ul><li>an interrupted cadence</li><li>the music seems about to finish on I but moves to vi instead: a surprise that delays the ending</li></ul>" },
+      { lvl: "std", marks: 3, q: "Name the notes of chords I, IV and V in G major.", ans: "<ul><li>I: G B D</li><li>IV: C E G</li><li>V: D F♯ A</li></ul>" },
+      { lvl: "std", marks: 2, q: "What is the difference between a perfect and an imperfect cadence?", ans: "<ul><li>perfect: V to I, sounds finished</li><li>imperfect: ends on V (e.g. I–V or IV–V), sounds unfinished, like a question</li></ul>" },
       { lvl: "std", marks: 2, q: () => `Name the cadence at the end of this progression: ${P.prog.join(" – ")}.`, ans: () => { const c = cadence(P.prog, P.key); return c ? `<ul><li>${c[0]}</li><li>${c[1]}</li></ul>` : "<ul><li>not one of the four standard cadences</li></ul>"; } },
       { lvl: "std", marks: 3, q: () => `Name the notes of chords I, IV and V in ${KNAME(P.key)}.`, ans: () => { const [t, , mode] = KEYS[P.key], nm = mode === "major" ? ["I", "IV", "V"] : ["i", "iv", "V"]; return "<ul>" + nm.map(n => `<li>${n}: ${chordTones(P.key, n).map(q => noteName(spellAs(60 + q.pc, q.letter))).join(" ")}</li>`).join("") + "</ul>"; } },
+      { lvl: "adv", marks: 3, q: "In C major the dominant 7th is G B D F. How does it normally resolve to chord I?", ans: "<ul><li>the leading note B rises a semitone to C</li><li>the 7th, F, falls a step to E</li><li>the bass G moves to C (D usually falls to C)</li></ul>" },
+      { lvl: "adv", marks: 2, q: "What is a cadential 6–4?", ans: "<ul><li>chord Ic (the tonic chord with its 5th in the bass) on a strong beat just before V</li><li>over the dominant bass, the 6th and 4th fall by step to the 5th and 3rd of chord V</li></ul>" },
       { lvl: "adv", marks: 2, q: "Explain why consecutive fifths are avoided in four-part harmony.", ans: "<ul><li>two parts a fifth (or octave) apart moving in parallel sound like one part, thickening it</li><li>so the parts lose their independence</li></ul>" }
     ]
   },
@@ -170,7 +175,10 @@ const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const VCOL = ["#5ad1ff", "#7ee787", "#ffb454", "#ff7b9c"];   // bass, tenor, alto, soprano
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
+  const off = Math.max(0, ui.bannerH() - 20), c = cv.ctx, w = cv.w, h = cv.h - off, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, cv.h);
+  c.save(); c.translate(0, off); try { drawStave(c, w, h, adv); } finally { c.restore(); }   // the stave starts below an investigation's question
+}
+function drawStave(c, w, h, adv) {
   const sp = Math.min(11, (h - 150) / 22), st = grandStave(c, 30, w - 30, 70, sp, P.key);
   TX(c, `${KNAME(P.key)}: ${P.prog.length ? P.prog.join(" – ") : "(add chords with the buttons)"}`, 30, 34, "#eef2f8", "left", "600 15px");
   if (!V) { TX(c, "No four-part voicing found for this chord in this key.", 30, h - 30, "#ff6b81", "left", "12px"); return; }

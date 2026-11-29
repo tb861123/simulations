@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -1040,7 +1047,7 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 2, q: "A correct exposure is 1/250 s at f/8. Give the shutter speed for the same exposure at f/5.6, and say one way the photograph would look different.", ans: "<ul><li>f/5.6 is one stop wider, so the time is halved: 1/500 s</li><li>shallower depth of field (more background blur), or moving things more frozen</li></ul>" },
       { lvl: "std", marks: 3, q: "Explain why a photographer at a football match at night would raise the ISO.", ans: "<ul><li>little light, and fast-moving players need a short shutter time to freeze them</li><li>the widest aperture may still not let in enough light</li><li>a higher ISO amplifies the signal so the picture is bright enough (at the cost of more noise)</li></ul>" },
-      { lvl: "std", marks: 3, q: () => `The camera is set to ${"f/" + Np()}, ${fmtT(Tp())} and ISO ${ISOp()}. How many stops brighter would the image be at f/${Np() >= 2.8 ? STOPS_N[Math.max(0, P.Ni - 6)] : Np()}, ${fmtT(Tp())}, ISO ${ISOp() * 2}? Explain.`, ans: "<ul><li>each step of three on the f-number scale here is one stop; two stops wider = 4 × the light (if the f-number has halved)</li><li>doubling the ISO adds one more stop</li><li>so about 3 stops (8 × brighter), unless the aperture was already at its widest</li></ul>" },
+      { lvl: "std", marks: 3, q: () => { const j = Math.max(0, P.Ni - 6); return `The camera is set to f/${Np()}, ${fmtT(Tp())} and ISO ${ISOp()}. How many stops brighter would the image be at f/${STOPS_N[j]}, ${fmtT(Tp())}, ISO ${ISOp() * 2}? Explain.`; }, ans: () => { const j = Math.max(0, P.Ni - 6), N0 = Np(), N1 = STOPS_N[j], a = Math.round(2 * Math.log2(N0 / N1) * 3) / 3, tot = a + 1, fm = v => (Math.abs(v - Math.round(v)) < 0.01 ? String(Math.round(v)) : v.toFixed(1)); return `<ul><li>light ∝ 1/N², so f/${N0} → f/${N1} lets in (${N0} ÷ ${N1})² ≈ ${(N0 / N1) ** 2 < 1.05 ? "1" : ((N0 / N1) ** 2).toFixed(1)} × the light: ${fm(a)} stop${fm(a) === "1" ? "" : "s"} (each full stop multiplies N by √2)</li><li>the shutter time is unchanged; doubling the ISO adds one more stop</li><li>so ${fm(tot)} stop${fm(tot) === "1" ? "" : "s"} brighter in all (${Math.pow(2, tot).toFixed(tot % 1 ? 1 : 0)} times the light)</li></ul>`; } },
       { lvl: "adv", marks: 4, q: "An 85 mm lens is focused at 3 m at f/2. Using c = f²/(N(s − f)) × |d − s|/d, find the blur circle for a building 40 m away, and say whether it will look sharp (limit 0.03 mm).", ans: "<ul><li>f² = 7225 mm²; N(s − f) = 2 × 2915 = 5830 mm</li><li>|d − s|/d = 37/40 = 0.925</li><li>c = 7225/5830 × 0.925 ≈ 1.15 mm</li><li>far bigger than 0.03 mm, so very blurred (about 38 times the limit)</li></ul>" },
       { lvl: "adv", marks: 3, q: "Explain why two photographs that look equally bright, taken at ISO 100 and ISO 6400, differ in noise.", ans: "<ul><li>the ISO 6400 shot collected 64 times fewer photons (shorter time or smaller aperture)</li><li>photon arrival is random: noise ∝ √n, so SNR ∝ √n</li><li>√64 = 8, so the ISO 6400 image has about 8 times lower SNR; amplification raises signal and noise together</li></ul>" }
     ]

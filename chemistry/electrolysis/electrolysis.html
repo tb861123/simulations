@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -904,7 +911,7 @@ const CELLS = {
     cat: { ion: "Na⁺", prod: "sodium", z: 1, M: 23, kind: "float", col: "#e6e8ee", eq: "Na⁺ + e⁻ → Na", see: "silvery molten sodium floats to the top" },
     an: { ion: "Cl⁻", prod: "chlorine", z: 2, M: 71, kind: "gas", col: "rgba(170,220,90,.7)", eq: "2Cl⁻ → Cl₂ + 2e⁻", see: "pale green chlorine gas" },
     why: "With no water present, sodium itself is formed. This is how sodium is manufactured (the Downs cell)." },
-  brine: { name: "Concentrated sodium chloride solution (brine)", formula: "NaCl(aq)", liquid: [205, 225, 240],
+  brine: { name: "Brine (concentrated NaCl solution)", formula: "NaCl(aq)", liquid: [205, 225, 240],
     ions: [["Na⁺", 1, "#d9d2f0", 16], ["Cl⁻", -1, "#9bd67a", 16], ["H⁺", 1, "#ff9d8a", 8], ["OH⁻", -1, "#8ac6ff", 8]],
     cat: { ion: "H⁺", prod: "hydrogen", z: 2, M: 2, kind: "gas", col: "rgba(235,240,255,.8)", eq: "2H⁺ + 2e⁻ → H₂", see: "colourless gas that burns with a squeaky pop" },
     an: { ion: "Cl⁻", prod: "chlorine", z: 2, M: 71, kind: "gas", col: "rgba(170,220,90,.7)", eq: "2Cl⁻ → Cl₂ + 2e⁻", see: "pale green gas that bleaches damp litmus paper", dissolves: 14 },
@@ -980,7 +987,7 @@ const ui = K.app({
     ],
     questions: [
       { lvl: "std", marks: 2, q: "Explain why solid lead(II) bromide does not conduct electricity but molten lead(II) bromide does.", ans: "<ul><li>In the solid the ions are held in fixed positions in the lattice and cannot move</li><li>When molten the ions are free to move and carry the charge</li></ul>" },
-      { lvl: "std", marks: 3, q: () => `Name the product at each electrode when ${cell.name.toLowerCase()} is electrolysed${copper ? " using copper electrodes" : cell.molten ? "" : " using graphite electrodes"}, and write the half-equation for the cathode.`, ans: () => `<ul><li>Cathode: ${cell.cat.prod}</li><li>Anode: ${anodeProd().prod}</li><li>${cell.cat.eq}</li></ul>` },
+      { lvl: "std", marks: 3, q: () => `Name the product at each electrode when ${cell.name[0].toLowerCase() + cell.name.slice(1)} is electrolysed${copper ? " using copper electrodes" : cell.molten ? "" : " using graphite electrodes"}, and write the half-equation for the cathode.`, ans: () => `<ul><li>Cathode: ${cell.cat.prod}</li><li>Anode: ${anodeProd().prod}</li><li>${cell.cat.eq}</li></ul>` },
       { lvl: "std", marks: 3, q: "Explain why hydrogen, not sodium, is produced at the cathode when sodium chloride solution is electrolysed.", ans: "<ul><li>The solution contains H⁺ ions from the water as well as Na⁺ ions</li><li>Sodium is more reactive than hydrogen</li><li>so hydrogen ions are discharged (gain electrons) in preference to sodium ions</li></ul>" },
       { lvl: "std", marks: 3, q: "Describe what you would see when copper(II) sulfate solution is electrolysed using graphite electrodes.", ans: "<ul><li>A pink-brown solid (copper) forms on the cathode</li><li>Bubbles of colourless gas (oxygen) at the anode</li><li>The blue colour of the solution fades</li></ul>" },
       { lvl: "std", marks: 4, q: () => `A current of ${I.toFixed(1)} A is passed through copper(II) sulfate solution for 20 minutes. Calculate the mass of copper deposited. (1 faraday = 96 500 C; Aᵣ of Cu = 63.5)`, ans: () => { const q = I * 1200, n = q / FARADAY; return `<ul><li>charge = ${I.toFixed(1)} × 20 × 60 = ${q.toFixed(0)} C</li><li>moles of electrons = ${q.toFixed(0)} ÷ 96 500 = ${n.toFixed(4)}</li><li>Cu²⁺ + 2e⁻ → Cu, so moles of copper = ${(n / 2).toFixed(4)}</li><li>mass = ${(n / 2).toFixed(4)} × 63.5 = ${(n / 2 * 63.5).toFixed(2)} g</li></ul>`; } },

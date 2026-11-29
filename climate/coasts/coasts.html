@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -954,7 +961,12 @@ const ui = K.app({
     questions: [
       { lvl: "std", marks: 4, q: "Explain how a stack forms from a headland.", ans: "<ul><li>waves erode cracks in the headland by hydraulic action and abrasion</li><li>cracks widen into a cave</li><li>caves on either side meet, forming an arch</li><li>the arch roof is weakened and collapses, leaving a stack</li></ul>" },
       { lvl: "std", marks: 3, q: "Explain how longshore drift moves sand along a beach.", ans: "<ul><li>prevailing wind makes waves approach at an angle</li><li>swash carries sand up the beach at that angle</li><li>backwash pulls it straight back down (gravity), so it zig-zags along the coast</li></ul>" },
-      { lvl: "adv", marks: 2, q: () => `Calculate the power per metre of a wave ${Hs(P.U, P.F).toFixed(2)} m high with a period of ${Tp(P.U, P.F).toFixed(1)} s.`, ans: () => `<ul><li>P = ρg²H²T/(64π)</li><li>= ${(power(Hs(P.U, P.F), Tp(P.U, P.F)) / 1000).toFixed(1)} kW per metre</li></ul>` }
+      { lvl: "adv", marks: 2, q: () => `Calculate the power per metre of a wave ${Hs(P.U, P.F).toFixed(2)} m high with a period of ${Tp(P.U, P.F).toFixed(1)} s.`, ans: () => `<ul><li>P = ρg²H²T/(64π)</li><li>= ${(power(Hs(P.U, P.F), Tp(P.U, P.F)) / 1000).toFixed(1)} kW per metre</li></ul>` },
+      { lvl: "std", marks: 4, q: "Compare constructive and destructive waves.", ans: "<ul><li>constructive: long and low (gentle), widely spaced, about 6–8 a minute</li><li>strong swash, weak backwash: they build beaches</li><li>destructive: high and steep, frequent (10–14 a minute), formed by strong winds over a long fetch</li><li>weak swash, strong backwash: they remove material and erode the coast</li></ul>" },
+      { lvl: "std", marks: 3, q: "Explain why headlands and bays form on a discordant coastline.", ans: "<ul><li>bands of hard and soft rock meet the coast at right angles</li><li>soft rock (e.g. clay) is eroded faster, forming bays; hard rock (e.g. chalk, limestone) is left sticking out as headlands</li><li>waves then refract onto the headlands, while sheltered bays collect beaches</li></ul>" },
+      { lvl: "std", marks: 4, q: "Groynes were built at Mappleton on the Holderness coast. Evaluate their effect.", ans: "<ul><li>they trap sand moved by longshore drift, building a wider beach that protects Mappleton's cliffs and road</li><li>but less sediment reaches the coast to the south (downdrift)</li><li>so cliffs south of the groynes eroded faster (terminal groyne syndrome)</li><li>a judgement: they succeed locally but move the problem elsewhere</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain how a spit forms.", ans: "<ul><li>longshore drift carries sand along the coast</li><li>where the coastline changes direction (e.g. at a river mouth), the sand is deposited in the calmer, deeper water and builds out from the land</li><li>(waves from another direction may curve its end into a hook; salt marsh forms behind it)</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Explain why sediment cells are used as the basis for shoreline management plans.", ans: "<ul><li>a sediment cell is a length of coast that is largely self-contained for sediment movement</li><li>defences in one place (e.g. groynes, sea walls) change the sediment supply further along the same cell</li><li>so decisions (hold the line, managed realignment, no active intervention) must be planned for the whole cell</li></ul>" }
     ]
   },
   notes: `<h3>The models</h3>

@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -947,8 +954,13 @@ const ui = K.app({
       { lvl: "adv", tag: "A level Music", text: "Equal temperament splits the octave into 12 equal semitones (ratio 2^(1/12)) so every key sounds the same; just intonation uses simple ratios (3:2, 5:4) that sound purer in one key." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "How many semitones are there in a major 3rd, a perfect 4th and a perfect 5th?", ans: "<ul><li>major 3rd: 4</li><li>perfect 4th: 5</li><li>perfect 5th: 7</li></ul>" },
+      { lvl: "std", marks: 2, q: "Name the interval from C up to A♭, and explain the name.", ans: "<ul><li>a minor 6th</li><li>6th: six letter names (C D E F G A); minor: 8 semitones, one fewer than the major 6th (C to A)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Which intervals are usually described as dissonant?", ans: "<ul><li>seconds and sevenths</li><li>and the tritone (augmented 4th or diminished 5th)</li></ul>" },
       { lvl: "std", marks: 2, q: "A4 has a frequency of 440 Hz. What is the frequency of A3 and of A5?", ans: "<ul><li>A3: 220 Hz (an octave lower halves the frequency)</li><li>A5: 880 Hz</li></ul>" },
       { lvl: "std", marks: 2, q: () => `Name the interval from ${spellRoot(P.root).name} up to ${spellUpper(P.root, P.k).name}. How many semitones is it?`, ans: () => `<ul><li>${IV[P.k][1]}</li><li>${P.k} semitone${P.k === 1 ? "" : "s"}</li></ul>` },
+      { lvl: "adv", marks: 3, q: "In equal temperament, calculate the frequency a perfect 5th above A4 = 440 Hz. How does it compare with a just (3:2) fifth?", ans: "<ul><li>440 × 2^(7/12) = 659.3 Hz</li><li>just: 440 × 3/2 = 660 Hz</li><li>the equal-tempered fifth is 0.7 Hz (about 2 cents) flat</li></ul>" },
+      { lvl: "adv", marks: 2, q: "Notes of 440 Hz and 444 Hz are played together. Describe what is heard.", ans: "<ul><li>one note of about 442 Hz</li><li>whose loudness rises and falls 4 times a second: beats at |f₁ − f₂| = 4 Hz</li></ul>" },
       { lvl: "adv", marks: 3, q: "A violinist tunes the A string against a 440 Hz tuning fork and hears 3 beats per second. Tightening the string makes the beats faster. What was the string's frequency, and what should the player do?", ans: "<ul><li>the string is 440 ± 3 Hz</li><li>tightening raises the frequency and the beats got faster, so it was already sharp: 443 Hz</li><li>loosen the string until the beats stop</li></ul>" }
     ]
   },

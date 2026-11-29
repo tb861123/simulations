@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -964,10 +971,13 @@ const ui = K.app({
       { lvl: "adv", tag: "9CH0 5", text: "Percentage uncertainty = uncertainty ÷ measured value × 100; for a difference of two readings, add the uncertainties of both." }
     ],
     questions: [
+      { lvl: "std", marks: 3, q: "The theoretical yield of a product is 5.0 g, but a student obtains 3.8 g. Calculate the percentage yield and give two reasons why it is below 100%.", ans: "<ul><li>3.8 ÷ 5.0 × 100 = 76%</li><li>the reaction may be reversible / not go to completion; side reactions make other products</li><li>product is lost when it is separated (filtering, transferring, evaporating)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Calculate the concentration of a solution made by dissolving 0.10 mol of sodium hydroxide in water to make 250 cm³ of solution.", ans: "<ul><li>250 cm³ = 0.250 dm³</li><li>0.10 ÷ 0.250 = 0.40 mol/dm³</li></ul>" },
       { lvl: "std", marks: 3, q: () => { const R = REACT[P.react], x = reacting(R, P.mA, P.mB); return `For ${R.eq}, ${P.mA} g of ${R.A[0]} reacts with ${P.mB} g of ${R.B[0]}. Which is the limiting reactant, and what mass of ${R.C[0]} forms?`; }, ans: () => { const R = REACT[P.react], x = reacting(R, P.mA, P.mB); return `<ul><li>moles ${R.A[0]} = ${P.mA} ÷ ${R.A[1]} = ${x.nA.toFixed(3)}; moles ${R.B[0]} = ${P.mB} ÷ ${R.B[1]} = ${x.nB.toFixed(3)}</li><li>ratio ${R.A[2]} : ${R.B[2]}, so ${x.lim === "A" ? R.A[0] : R.B[0]} is limiting</li><li>mass of ${R.C[0]} = ${(x.ext * R.C[2]).toFixed(3)} × ${R.C[1]} = ${x.mC.toFixed(2)} g</li></ul>`; } },
       { lvl: "std", marks: 3, q: "0.24 g of magnesium forms 0.40 g of magnesium oxide. Work out the empirical formula.", ans: "<ul><li>mass of O = 0.40 − 0.24 = 0.16 g</li><li>moles: Mg 0.24 ÷ 24 = 0.010, O 0.16 ÷ 16 = 0.010</li><li>ratio 1 : 1, so MgO</li></ul>" },
       { lvl: "std", marks: 3, q: "2.50 g of hydrated copper sulfate gives 1.60 g of anhydrous CuSO₄ (Mr 159.5). Find x in CuSO₄·xH₂O.", ans: "<ul><li>water = 0.90 g = 0.050 mol</li><li>CuSO₄ = 1.60 ÷ 159.5 = 0.0100 mol</li><li>x = 0.050 ÷ 0.0100 = 5</li></ul>" },
-      { lvl: "adv", marks: 3, q: "Calculate the volume of 0.0025 mol of hydrogen at 25 °C and 100 kPa (R = 8.31).", ans: "<ul><li>V = nRT/p = 0.0025 × 8.31 × 298 ÷ 100 000</li><li>= 6.19 × 10⁻⁵ m³</li><li>= 61.9 cm³</li></ul>" }
+      { lvl: "adv", marks: 3, q: "Calculate the volume of 0.0025 mol of hydrogen at 25 °C and 100 kPa (R = 8.31).", ans: "<ul><li>V = nRT/p = 0.0025 × 8.31 × 298 ÷ 100 000</li><li>= 6.19 × 10⁻⁵ m³</li><li>= 61.9 cm³</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Ethanol can be made by fermentation (C₆H₁₂O₆ → 2C₂H₅OH + 2CO₂) or by hydration of ethene (C₂H₄ + H₂O → C₂H₅OH). Calculate the atom economy of fermentation and explain why it is lower. (Mr: glucose 180, ethanol 46)", ans: "<ul><li>atom economy = 2 × 46 ÷ 180 × 100</li><li>= 51.1%</li><li>carbon dioxide is a by-product; hydration makes only ethanol, so its atom economy is 100%</li></ul>" },
     ]
   },
   notes: `<h3>The model</h3>
@@ -1022,7 +1032,12 @@ const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function balance(c, x, y, mass, txt) { c.fillStyle = "#2a3550"; c.fillRect(x - 90, y, 180, 40); c.fillStyle = "#0d1a10"; c.fillRect(x - 60, y + 8, 120, 24); TX(c, mass, x, y + 27, "#7ee787", "center", "600 16px"); c.fillStyle = "#8fa0bf"; c.fillRect(x - 70, y - 6, 140, 6); if (txt) TX(c, txt, x, y + 58, "#aab6cc", "center", "12px"); }
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); const adv = ui.level === "adv";
+  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
+  // while an investigation question is pinned over the top of the stage, shrink the picture into the space below it
+  ui.belowQuestion(c, w, h, drawScene);
+}
+function drawScene(c, w, h) {
+  const adv = ui.level === "adv";
   if (P.view === "mole") {
     const [nm, f, Mr] = SUBST[P.sub], m = P.moles * Mr, cx = w * 0.3;
     balance(c, cx, h * 0.62, m.toFixed(2) + " g", `${P.moles} mol of ${nm} (${f})`);
@@ -1058,7 +1073,7 @@ function draw() {
     const fx = w * 0.15, fy = h * 0.55; c.fillStyle = "rgba(160,200,255,.3)"; c.fillRect(fx - 40, fy - 20, 80, 60); for (let i = 0; i < 12 * (1 - k); i++) { c.fillStyle = "rgba(255,255,255,.7)"; c.beginPath(); c.arc(fx - 30 + (i * 13) % 60, fy + 30 - ((T0 * 60 + i * 9) % 50), 2.5, 0, 6.3); c.fill(); }
     const sx = w * 0.32, sy = fy - 30, sw = w * 0.4; c.strokeStyle = "rgba(255,255,255,.6)"; c.strokeRect(sx, sy, sw, 30); c.fillStyle = "#3a4a6b"; c.fillRect(sx + sw * Math.min(1, V * k / 100), sy + 2, 8, 26); for (let v = 0; v <= 100; v += 10) TX(c, String(v), sx + sw * v / 100, sy - 6, "#aab6cc", "center", "10px");
     let y = fy + 70; const L = (s, col = "#cfd8ea") => { TX(c, s, 20, y, col, "left", "13px"); y += 24; };
-    const nMg = P.gmass / 24.3, nH = Math.min(nMg, 0.05 * P.acidC / 2); L(`moles Mg = ${P.gmass} ÷ 24.3 = ${nMg.toExponential(2)}; moles HCl = ${(0.05 * P.acidC).toExponential(2)} → ${nMg < 0.05 * P.acidC / 2 ? "acid in excess" : "acid is limiting"}`); L(`expected H₂ = ${nH.toExponential(2)} mol × ${(Vm(P.T) * 1000).toFixed(0)} cm³ = ${(nH * Vm(P.T) * 1000).toFixed(1)} cm³`, "#ffd166"); L(`measured: ${(V * k).toFixed(1)} cm³${adv ? ` → molar volume ${(V / 1000 / nMg).toFixed(2)} dm³ mol⁻¹ (RT/p = ${Vm(P.T).toFixed(2)})` : ""}`, "#7ee787");
+    const nMg = P.gmass / 24.3, nH = Math.min(nMg, 0.05 * P.acidC / 2); L(`moles Mg = ${P.gmass} ÷ 24.3 = ${nMg.toExponential(2)}; moles HCl = ${(0.05 * P.acidC).toExponential(2)} → ${nMg < 0.05 * P.acidC / 2 ? "acid in excess" : "acid is limiting"}`); L(`expected H₂ = ${nH.toExponential(2)} mol × ${(Vm(P.T) * 1000).toFixed(0)} cm³ = ${(nH * Vm(P.T) * 1000).toFixed(1)} cm³`, "#ffd166"); L(`measured: ${(V * k).toFixed(1)} cm³${adv ? (k >= 1 ? ` → molar volume ${(V / 1000 / nMg).toFixed(2)} dm³ mol⁻¹ (RT/p = ${Vm(P.T).toFixed(2)})` : " (still collecting…)") : ""}`, "#7ee787");
   }
 }
 

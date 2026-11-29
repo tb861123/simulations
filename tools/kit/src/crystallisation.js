@@ -141,7 +141,9 @@ const ui = K.app({
       { lvl: "std", marks: 3, q: () => `A solution contains ${P.conc} g of ${SALTS[P.salt].name} in 100 g of water. Using the solubility table (${SALTS[P.salt].sol.join(", ")} g at 0–100 °C in 20 °C steps), find the mass of crystals formed on cooling to 20 °C.`, ans: () => { const s = solub(P.salt, 20), m = Math.max(0, P.conc - s); return `<ul><li>solubility at 20 °C = ${s.toFixed(1)} g per 100 g water</li><li>mass crystallising = ${P.conc} − ${s.toFixed(1)}</li><li>= ${m.toFixed(1)} g${m === 0 ? " (none: it is not saturated at 20 °C)" : ""}</li></ul>`; } },
       { lvl: "std", marks: 2, q: "Why is sodium chloride usually crystallised by evaporation rather than by cooling?", ans: "<ul><li>its solubility hardly changes with temperature</li><li>so cooling makes very few crystals; removing the water forces it out</li></ul>" },
       { lvl: "std", marks: 2, q: "Describe how to obtain dry crystals of copper(II) sulfate from its solution.", ans: "<ul><li>heat to evaporate some water until crystals start to form (saturated), then leave to cool</li><li>filter off the crystals and dry them between filter papers or in a warm oven</li></ul>" },
-      { lvl: "adv", marks: 3, q: "In a recrystallisation, why is the minimum volume of hot solvent used, and why are the crystals washed with cold solvent?", ans: "<ul><li>minimum hot solvent: so the solution is saturated and as much as possible crystallises on cooling (higher yield)</li><li>cold solvent: to wash away soluble impurities without dissolving much product</li></ul>" }
+      { lvl: "std", marks: 2, q: "The solubility of potassium nitrate is 110 g per 100 g of water at 60 °C and 32 g per 100 g of water at 20 °C. A saturated solution in 100 g of water is cooled from 60 °C to 20 °C. What mass of crystals forms?", ans: "<ul><li>110 − 32</li><li>= 78 g</li></ul>" },
+      { lvl: "adv", marks: 3, q: "In a recrystallisation, why is the minimum volume of hot solvent used, and why are the crystals washed with cold solvent?", ans: "<ul><li>minimum hot solvent: so the solution is saturated and as much as possible crystallises on cooling (higher yield)</li><li>cold solvent: to wash away soluble impurities without dissolving much product</li></ul>" },
+      { lvl: "adv", marks: 3, q: "A student recrystallises 5.0 g of impure benzoic acid and recovers 3.8 g of pure, dry crystals. Calculate the percentage recovery and give two reasons why it is less than 100%.", ans: "<ul><li>3.8 ÷ 5.0 × 100 = 76%</li><li>some product stays dissolved in the cold solvent (it is still soluble at low temperature)</li><li>the impurities have been removed; some is lost on the filter paper, in transfers or in washing</li></ul>" },
     ]
   },
   notes: `<h3>The model</h3>
@@ -221,7 +223,7 @@ function charts() {
     chA.draw([{ pts: hist.map(q => [q[0] / 3600, q[1]]), color: "#ff8a70", label: "temperature" }], { yMin: 600, yMax: 1260, xMin: 0, hlines: [{ y: TM, color: "#ffd166", label: "freezing point 1100 °C" }, { y: TG, color: "#7d8aa5", label: "glass 650 °C" }] });
   } else {
     const sc = [], cc = []; for (let T = 0; T <= 100; T += 2) sc.push([T, solub(P.salt, T)]);
-    chA.opts.title = "Solubility curve and the solution"; chA.opts.xLabel = "temperature (°C)"; chA.opts.yLabel = "g per 100 g water"; chA.opts.xFmt = null;
+    chA.opts.title = "Solubility"; chA.opts.xLabel = "temperature (°C)"; chA.opts.yLabel = "g per 100 g water"; chA.opts.xFmt = null;
     chA.draw([{ pts: sc, color: "#6fb1ff", label: "solubility (saturated)" }, { pts: hist.map(q => [q[1], q[3]]), color: "#ffd166", label: "dissolved in this solution" }], { xMin: 0, xMax: 100, yMin: 0 });
   }
   // crystal size histogram

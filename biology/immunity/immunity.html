@@ -740,7 +740,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     if ((o.missions || []).length || (o.batch || []).length) { const wr = $("div", "k-wsrow", "<span>Worksheets:</span>"); panes.missions.append(wr); btn(wr, "📄 Every investigation", () => ui.worksheet(ui.allPicks(), true), "small").title = "One printable sheet per investigation and batch experiment, then teacher notes"; btn(wr, "📄 Without teacher notes", () => ui.worksheet(ui.allPicks(), false), "small"); }
     const mcards = (o.missions || []).map(m => {
       const c = $("div", "k-mcard", `<h4><em></em>${m.title}${m.lvl === "adv" ? ' <span class="k-tag adv">A level</span>' : ""}</h4><p>${m.q}</p>`);
-      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
+      btn(c, "Set it up ▸", () => { c.classList.add("done"); c.querySelector("em").textContent = "✓"; ui.hideTip && ui.hideTip(); m.setup && m.setup(); ui.mission(m); ui.setPlaying(true); show("controls"); }, "small primary");
       btn(c, "📄 Worksheet", () => ui.worksheet([{ kind: "m", item: m }], true), "small").title = "A printable worksheet for this investigation";
       panes.missions.append(c); return [m, c];
     });
@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -799,6 +800,12 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     // floating hint and heads-up text over the stage
     let tipEl = null, tipT = 0;
     ui.tip = (text, ms = 6000) => { if (!tipEl) { tipEl = $("div", "k-tip"); stage.append(tipEl); stage.addEventListener("pointerdown", () => { tipEl.style.opacity = 0; }); /* the hint gets out of the way as soon as you start working on the picture */ } tipEl.innerHTML = text; tipEl.style.opacity = 1; clearTimeout(tipT); tipT = setTimeout(() => tipEl.style.opacity = 0, ms); };
+    // ui.belowQuestion(ctx, w, h, draw): call draw(ctx, w, h) shrunk (towards the bottom right) into the part of the stage below a
+    // pinned investigation question, so a picture laid out at fixed positions is not hidden by it. Without a question it draws as normal.
+    // ui.unshrink(x, y) turns a pointer position on the stage back into the drawing's own coordinates (for clickable pictures).
+    let bq = { k: 1, ox: 0, oy: 0 };
+    ui.belowQuestion = (c, w, h, draw) => { const b0 = Math.min(h * 0.35, parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0), k = (h - b0) / h; bq = { k, ox: w * (1 - k), oy: b0 }; c.save(); if (b0 > 0) { c.translate(bq.ox, bq.oy); c.scale(k, k); } try { draw(c, w, h); } finally { c.restore(); } };
+    ui.unshrink = (x, y) => ({ x: (x - bq.ox) / bq.k, y: (y - bq.oy) / bq.k });
     ui.hideTip = () => { if (tipEl) { clearTimeout(tipT); tipEl.style.opacity = 0; } };
     let hudEl = null; ui.hud = html => { if (!hudEl) { hudEl = $("div", "k-hud"); stage.append(hudEl); } if (hudEl._h !== html) { hudEl.innerHTML = html; hudEl._h = html; if (banner) placeHud(); } hudEl.style.display = html ? "" : "none"; };
     // animation loop: step(dt) only while playing, draw() every frame
@@ -957,7 +964,12 @@ const ui = K.app({
       { lvl: "std", marks: 3, q: "Explain why a person who has had measles does not usually catch it again.", ans: "<ul><li>memory cells remain from the first infection</li><li>on a second infection antibodies are produced faster and in larger amounts</li><li>the virus is destroyed before symptoms develop</li></ul>" },
       { lvl: "std", marks: 2, q: "Explain why antibiotics should not be used to treat a cold.", ans: "<ul><li>colds are caused by viruses</li><li>antibiotics do not kill viruses (and overuse leads to resistant bacteria)</li></ul>" },
       { lvl: "adv", marks: 4, q: "Describe the events from the entry of a bacterium to the production of antibodies in a primary immune response.", ans: "<ul><li>phagocytes engulf the bacterium and present its antigens</li><li>T helper cells with the matching receptor are activated and release cytokines</li><li>the matching B cells are selected and divide (clonal expansion)</li><li>they become plasma cells that secrete antibodies; memory cells also form</li></ul>" },
-      { lvl: "adv", marks: 3, q: () => { const r = res; return r && r.peaks.length > 1 ? `On screen the first antibody peak is ${r.peaks[0][1].toFixed(1)} and the second ${r.peaks[1][1].toFixed(1)} (arbitrary units). Calculate how many times bigger the secondary response is and explain the difference.` : "Explain why the secondary immune response is faster and larger than the primary response."; }, ans: () => { const r = res; return `<ul>${r && r.peaks.length > 1 ? `<li>${r.peaks[1][1].toFixed(1)} ÷ ${r.peaks[0][1].toFixed(1)} = ${(r.peaks[1][1] / r.peaks[0][1]).toFixed(1)} times</li>` : ""}<li>many memory cells specific to the antigen already exist</li><li>they are activated quickly and divide into many plasma cells</li></ul>`; } }
+      { lvl: "adv", marks: 3, q: () => { const r = res; return r && r.peaks.length > 1 ? `On screen the first antibody peak is ${r.peaks[0][1].toFixed(1)} and the second ${r.peaks[1][1].toFixed(1)} (arbitrary units). Calculate how many times bigger the secondary response is and explain the difference.` : "Explain why the secondary immune response is faster and larger than the primary response."; }, ans: () => { const r = res; return `<ul>${r && r.peaks.length > 1 ? `<li>${r.peaks[1][1].toFixed(1)} ÷ ${r.peaks[0][1].toFixed(1)} = ${(r.peaks[1][1] / r.peaks[0][1]).toFixed(1)} times</li>` : ""}<li>many memory cells specific to the antigen already exist</li><li>they are activated quickly and divide into many plasma cells</li></ul>`; } },
+      { lvl: "std", marks: 3, q: "Describe how phagocytes and lymphocytes each help to destroy pathogens.", ans: "<ul><li>phagocytes engulf (ingest) pathogens and digest them</li><li>lymphocytes produce antibodies</li><li>antibodies are specific: each fits the antigens on one kind of pathogen</li></ul>" },
+      { lvl: "std", marks: 2, q: "Explain why a vaccine against one disease does not protect against a different disease.", ans: "<ul><li>antibodies and memory cells are specific to one antigen</li><li>a different pathogen has different antigens, so it is not recognised</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Compare the roles of T helper cells, T killer cells and B cells in the specific immune response.", ans: "<ul><li>T helper cells release cytokines that activate B cells and T killer cells</li><li>T killer cells destroy the body's own cells that are infected (e.g. by viruses)</li><li>B cells divide into plasma cells that secrete antibodies, and into memory cells</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Describe how antibodies help to destroy pathogens.", ans: "<ul><li>agglutinins clump pathogens together so phagocytes can engulf several at once</li><li>opsonins mark pathogens so phagocytes recognise them</li><li>antitoxins bind to and neutralise toxins</li></ul>" },
+      { lvl: "adv", marks: 2, q: "Suggest why a new flu vaccine is needed every year, but one measles vaccination gives lifelong protection.", ans: "<ul><li>the flu virus mutates quickly, so its antigens change (antigenic variability) and old memory cells no longer recognise it</li><li>the measles virus's antigens stay the same</li></ul>" }
     ]
   },
   notes: `<h3>The model</h3>
