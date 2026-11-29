@@ -103,8 +103,13 @@ const ui = K.app({
       { lvl: "adv", tag: "A660 texture", text: "Heterophony: simultaneous variants of one melody (common in folk and non-Western music). Contrapuntal devices: imitation, canon, fugue, inversion, augmentation." }
     ],
     questions: [
+      { lvl: "std", marks: 2, q: "What is the difference between binary and ternary form?", ans: "<ul><li>binary: two sections, AB (often each repeated)</li><li>ternary: three sections, ABA: the first section returns after a contrast</li></ul>" },
+      { lvl: "std", marks: 2, q: "Describe rondo form.", ans: "<ul><li>ABACA (and so on)</li><li>a main theme (the refrain) keeps returning between contrasting episodes</li></ul>" },
+      { lvl: "std", marks: 2, q: "Give the chord pattern of a 12-bar blues.", ans: "<ul><li>I I I I | IV IV I I | V IV I I</li><li>(the last bar is often V, the turnaround, to lead back to the start)</li></ul>" },
+      { lvl: "std", marks: 2, q: "What is a canon?", ans: "<ul><li>strict imitation: one part copies another exactly, starting a little later</li><li>e.g. a round such as 'London's Burning', or Pachelbel's Canon</li></ul>" },
       { lvl: "std", marks: 2, q: () => `Describe the structure of this piece: ${piece ? piece.meta.map(s => s.L).join(" ") : ""}.`, ans: () => `<ul><li>${FORMS[P.form].name}</li><li>${piece ? piece.meta.map(s => s.lab).join("; ") : ""}</li></ul>` },
       { lvl: "std", marks: 2, q: "What is the difference between a homophonic and a polyphonic texture?", ans: "<ul><li>homophonic: parts move together in chords with the melody</li><li>polyphonic: two or more independent melodies at once</li></ul>" },
+      { lvl: "adv", marks: 3, q: "Describe what happens in the development section of a sonata-form movement.", ans: "<ul><li>themes from the exposition are broken into fragments, sequenced and combined</li><li>the music modulates through several keys, often remote ones, building tension</li><li>it usually ends on a dominant pedal, preparing the return of the tonic in the recapitulation</li></ul>" },
       { lvl: "adv", marks: 4, q: "Describe the key relationships in sonata form and explain why the recapitulation is in the tonic.", ans: "<ul><li>first subject in the tonic, second subject in a contrasting key (dominant, or relative major in minor keys)</li><li>development moves through other keys</li><li>recapitulation: both subjects in the tonic</li><li>this resolves the tension of the key contrast and ends the movement in the home key</li></ul>" }
     ]
   },

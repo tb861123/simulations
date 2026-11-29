@@ -788,6 +788,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     setInterval(() => { hsList.length && syncSpeed(); placeHud(); }, 250);
     // the heads-up box (top right) moves down below an investigation's question (top left) when the two would overlap
     // the stage also carries --k-banner-h (the question's height plus a gap, 0px when there is none) so that HTML panels over the stage can start below it
+    ui.bannerH = () => parseFloat(stage.style.getPropertyValue("--k-banner-h")) || 0;   // the same in pixels, for canvas drawing
     function placeHud() {
       const bh = banner ? Math.ceil(banner.getBoundingClientRect().bottom - stage.getBoundingClientRect().top) + "px" : "0px";
       if (stage.style.getPropertyValue("--k-banner-h") !== bh) stage.style.setProperty("--k-banner-h", bh);
@@ -951,7 +952,8 @@ class Ireland {
     // before 1845 the potato ground grows with the people (subdivision of plots, reclaimed bog and hillside): dependence on one crop rises
     if (yr < 1845) this.P = Math.max(this.P, 1.04 * this.N - G); else if (after) this.P = Math.max(0, Math.min(this.P, 1.04 * this.N - G - 0.6));
     let hp = 1; if (BLIGHT[yr] != null) hp = 1 - (1 - BLIGHT[yr]) * o.blight;
-    if (o.noise && this.r) hp = clamp(hp * Math.exp(o.noise * this.r.gauss()), 0, 1.3);
+    // random harvests only in the Famine years, so a batch run varies the blight and not the population it starts from in 1845
+    if (fam && o.noise && this.r) hp = clamp(hp * Math.exp(o.noise * this.r.gauss() - o.noise * o.noise / 2), 0, 1.3);
     const potato = this.P * hp, kept = G + (after ? 0.6 : 0), stopped = !o.exports && fam ? X : 0;
     let y = (potato + kept + stopped) / this.N, relief = 0;
     if (fam && y < 1) { const share = clamp((RELIEF[yr] || 0) * o.relief * (1 + (o.reliefJitter && this.r ? o.reliefJitter * this.r.gauss() : 0)), 0, 1); relief = (1 - y) * share; y += relief; }
@@ -988,7 +990,7 @@ const ui = K.app({
   },
   missions: [
     { title: "The Malthusian trap", q: "Technology improves slowly (0.1% a year) for six centuries. Watch the population and food per head. Does better farming make people better off?", hint: "Population grows to match the extra food, so food per head stays near the equilibrium (about 0.95 on this scale). Six centuries of progress gave England more people, not richer people: the Malthusian trap.", setup() { set({ view: "malthus" }); } },
-    { title: "The Black Death", q: "Press 'Plague' to kill 40% of the people. What happens to food per head (and so wages) in the years after? How long do the gains last?", hint: "With fewer people on the same land, each worker produces more, so food per head and real wages jump (this happened after 1348: the Statute of Labourers tried to hold wages down). As the population recovers over about a century, wages fall back. Historians link the higher wages to the end of serfdom and the Peasants' Revolt (1381).", setup() { set({ view: "malthus" }); M.plague(); ui.tip("Plague! 40% of the people have died."); } },
+    { title: "The Black Death", q: "Press 'Plague' to kill 40% of the people. What happens to food per head (and so wages) in the years after? How long do the gains last?", hint: "With fewer people on the same land, each worker produces more, so food per head and real wages jump (this happened after 1348: the Statute of Labourers tried to hold wages down). As the population recovers (about 70 years in the model), wages fall back. Historians link the higher wages to the end of serfdom and the Peasants' Revolt (1381).", setup() { set({ view: "malthus" }); M.plague(); ui.tip("Plague! 40% of the people have died."); } },
     { title: "Positive or preventive check?", q: "Set the preventive check to zero (everyone marries young), then to its maximum (late marriage, as in north-west Europe). Count the famine years. Which society lives better?", hint: "With no preventive check, births only balance deaths when people are close to starving, so bad harvests often cause famine (the positive check). Late marriage holds births down, so the equilibrium is well above famine level. Historians (Wrigley and Schofield) argue this 'European marriage pattern' kept England out of the worst famines after 1600.", setup() { set({ view: "malthus", p: 0 }); } },
     { title: "Escape from the trap", q: "Turn on the Industrial Revolution (1760). Does population growth swallow the gains this time? What has to happen to the birth rate?", hint: "Technology now grows at 1.5% a year, faster than population can follow, so food per head rises. As people get richer, fertility falls (the demographic transition), so the gains are kept. Malthus wrote in 1798, just as this escape began.", setup() { set({ view: "malthus", modern: true, speed: 20 }); } },
     { title: "Ireland: the population before 1845", q: "Run Ireland from 1781. How fast did the population grow, and what made that possible? Compare the model with the census dots.", hint: "From about 4 million to over 8 million in 60 years. The potato gave more food per acre than any grain, so plots could be split between sons and people married young. By 1841 about a third of the people depended almost entirely on the potato: a population exposed to the failure of one crop.", setup() { set({ view: "ireland" }); } },
@@ -1146,7 +1148,7 @@ ui.run(dt => {
   }
 }, () => {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
-  if (P.view === "malthus") drawMalthus(c, w, h); else drawIreland(c, w, h);
+  if (P.view === "malthus") drawMalthus(c, w, h); else { const off = Math.max(0, ui.bannerH() - 8); c.save(); c.translate(0, off); drawIreland(c, w, h - off); c.restore(); }   // start below an investigation's question
   if (frame++ % 4) return;
   if (P.view === "malthus") {
     chA.draw([{ pts: M.log.map(q => [q[0], q[1]]), color: "#5ab0ff", label: "population" }], { yMin: 0, vlines: M.plagueYears.filter(y => y >= (M.log[0] || [0])[0]).map(y => ({ x: y, color: "#ff5d6c", label: "plague" })) });
