@@ -229,7 +229,35 @@ function restart() { shop = new Shop(Object.assign({}, P), rnd); log = []; walke
 function set(o) { Object.assign(P, { lam: 1.2, svc: 2, cv: 1, c: 3, layout: "sep", jockey: false, rush: false, balk: 0 }, o); for (const k of ["lam", "svc", "cv", "c", "balk"]) ctl[k].set(P[k]); ctl.layout.set(P.layout); ctl.jockey.set(P.jockey); ctl.rush.set(P.rush); speed = o.speed || 1; ctl.speed.set(speed); restart(); }
 
 // ---------------- Drawing ----------------
+/* ---- Sharp text on the stage (K.labels) ----
+   Words written on the stage canvas with fillText are only a picture of text: they go soft when the page is zoomed
+   or shown on a projector, and they can end up under the heads-up box or the question. sharpText(cv) sends this one
+   canvas's fillText to K.labels instead, which shows the same words as real web text over the canvas, in the same
+   place, colour, font and alignment. Rotated words and words filled with a gradient stay painted on the canvas.
+   The labels are put in batches: the first word of a frame starts a batch and it is finished as soon as that frame's
+   drawing is done, so words no longer drawn fade away. Labels are only a picture: nothing the model calculates reads them. */
+function sharpText(cv) {
+  const lab = K.labels(cv), c = cv.ctx, paint = c.fillText;
+  const BASE = { top: "top", hanging: "top", middle: "middle", alphabetic: "alphabetic", ideographic: "bottom", bottom: "bottom" };
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  // dark words (on a pale panel) get a soft pale halo instead of the labels' usual dark one
+  const dark = col => { const v = col[0] === "#" ? [1, 3, 5].map(i => parseInt(col.slice(i, i + 2), 16)) : (col.match(/[\d.]+/g) || [255, 255, 255]).map(Number); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] < 110; };
+  let open = false;
+  c.fillText = function (s, x, y, maxW) {
+    const m = this.getTransform(), col = this.fillStyle;
+    if (m.b || m.c || typeof col !== "string") return paint.call(this, s, x, y, maxW);
+    if (!open) { open = true; lab.begin(); queueMicrotask(() => { open = false; lab.end(); }); }
+    const px = (m.a * x + m.e) / cv.dpr, py = (m.d * y + m.f) / cv.dpr;
+    if (px < -80 || py < -40 || px > cv.w + 80 || py > cv.h + 40) return;   // off the canvas: nothing to show
+    const k = m.a / cv.dpr, a = this.globalAlpha, font = Math.abs(k - 1) < 1e-6 ? this.font : this.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px");
+    const el = lab.put(px, py, esc(s), { font, color: a < 0.999 ? `color-mix(in srgb, ${col} ${Math.round(a * 100)}%, transparent)` : col, align: this.textAlign, base: BASE[this.textBaseline] || "alphabetic" });
+    const ts = dark(col) ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._ts !== ts) { el.style.textShadow = ts; el._ts = ts; }
+    if (!el._pre) { el.style.whiteSpace = "pre"; el._pre = true; }   // keep runs of spaces, as fillText did
+  };
+  return lab;
+}
 const cv = ui.canvas(() => { });
+sharpText(cv);   // the words drawn on the stage become sharp web-text labels (see sharpText above)
 const chA = K.chart(ui.dock, { title: "People waiting", xLabel: "shop time (minutes)", yLabel: "people in queues", yMin: 0 });
 const chB = K.chart(ui.dock, { title: "Waiting times", xLabel: "wait (minutes)", yLabel: "customers", yMin: 0 });
 const waitCol = w => w < 2 ? "#7fe3a0" : w < 5 ? "#ffd166" : w < 10 ? "#ffb347" : "#ff5d6c";

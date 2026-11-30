@@ -171,11 +171,45 @@ function takeSample(animate) {
   if (animate) anim = { s, t: 0, balls: s.map((x, i) => ({ x, delay: i * Math.min(0.06, 0.9 / n) })), v: STATS[stat].f(s), done: false }; else record(s);
 }
 // ---- Drawing ----
+/* ---- Sharp text on the stage (K.labels) ----
+   Words written on the stage canvas with fillText are only a picture of text: they go soft when the page is zoomed
+   or shown on a projector, and they can end up under the heads-up box or the question. sharpText(cv) sends this one
+   canvas's fillText to K.labels instead, which shows the same words as real web text over the canvas, in the same
+   place, colour, font and alignment. Rotated words and words filled with a gradient stay painted on the canvas.
+   The labels are put in batches: the first word of a frame starts a batch and it is finished as soon as that frame's
+   drawing is done, so words no longer drawn fade away. Labels are only a picture: nothing the model calculates reads them. */
+function sharpText(cv) {
+  const lab = K.labels(cv), c = cv.ctx, paint = c.fillText;
+  const BASE = { top: "top", hanging: "top", middle: "middle", alphabetic: "alphabetic", ideographic: "bottom", bottom: "bottom" };
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  // dark words (on a pale panel) get a soft pale halo instead of the labels' usual dark one
+  const dark = col => { const v = col[0] === "#" ? [1, 3, 5].map(i => parseInt(col.slice(i, i + 2), 16)) : (col.match(/[\d.]+/g) || [255, 255, 255]).map(Number); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] < 110; };
+  let open = false;
+  c.fillText = function (s, x, y, maxW) {
+    const m = this.getTransform(), col = this.fillStyle;
+    if (m.b || m.c || typeof col !== "string") return paint.call(this, s, x, y, maxW);
+    if (!open) { open = true; lab.begin(); queueMicrotask(() => { open = false; lab.end(); }); }
+    const px = (m.a * x + m.e) / cv.dpr, py = (m.d * y + m.f) / cv.dpr;
+    if (px < -80 || py < -40 || px > cv.w + 80 || py > cv.h + 40) return;   // off the canvas: nothing to show
+    const k = m.a / cv.dpr, a = this.globalAlpha, font = Math.abs(k - 1) < 1e-6 ? this.font : this.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px");
+    const el = lab.put(px, py, esc(s), { font, color: a < 0.999 ? `color-mix(in srgb, ${col} ${Math.round(a * 100)}%, transparent)` : col, align: this.textAlign, base: BASE[this.textBaseline] || "alphabetic" });
+    const ts = dark(col) ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._ts !== ts) { el.style.textShadow = ts; el._ts = ts; }
+    if (!el._pre) { el.style.whiteSpace = "pre"; el._pre = true; }   // keep runs of spaces, as fillText did
+  };
+  return lab;
+}
 const cv = ui.canvas(); let G = {};
+sharpText(cv);   // the words drawn on the stage become sharp web-text labels (see sharpText above)
 function layout() { const w = cv.w, h = cv.h; G = { x0: 64, x1: w - 28, p0: 34, p1: h * 0.34, t0: h * 0.42, t1: h * 0.5, s0: h * 0.59, s1: h - 30 }; G.X = v => G.x0 + v / XMAX * (G.x1 - G.x0); }
 function range() { if (!zoom || vals.length < 20) return [0, XMAX]; const m = K.mean(vals), s = K.sd(vals) || 0.1; return [m - 4.5 * s, m + 4.5 * s]; }
+// Values on screen glide to new targets instead of jumping (K.ease.follow, timed on the wall clock so they also glide
+// while paused): glideFrame() once per drawing, then glide("name", target). Picture only: the model and every number
+// shown use the exact values.
+const glided = {}; let glideT = performance.now(), glideDt = 0;
+function glideFrame() { const now = performance.now(); glideDt = Math.min(0.1, (now - glideT) / 1000); glideT = now; }
+function glide(key, target, time = 0.35) { const v = glided[key]; return glided[key] = v == null || !isFinite(v) || !isFinite(target) ? target : K.ease.follow(v, target, glideDt, time); }
 function draw(dt) {
-  layout(); const c = cv.ctx, w = cv.w, h = cv.h, { x0, x1, p0, p1, t0, t1, s0, s1, X } = G;
+  glideFrame(); layout(); const c = cv.ctx, w = cv.w, h = cv.h, { x0, x1, p0, p1, t0, t1, s0, s1, X } = G;
   const bg = c.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#0c1428"); bg.addColorStop(1, "#070b16"); c.fillStyle = bg; c.fillRect(0, 0, w, h);
   c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left";
   // --- 1. the population
@@ -198,10 +232,11 @@ function draw(dt) {
     if (allDown) { if (!anim.tDown) anim.tDown = anim.t; const k = Math.min(1, (anim.t - anim.tDown - 0.25) / 0.5); sv = anim.v; markerY = t1 + 8 + Math.max(0, k) * (s1 - t1 - 20); if (k >= 1 && !anim.done) { anim.done = true; record(anim.s); anim = null; } } else sv = null;
   } else for (const v of shown) { LOOK.ball(c, X(v), t1 - rb - 2, rb, "#b5f5c0"); }
   // --- 3. the sampling distribution
-  const [r0, r1] = range(), RX = v => x0 + (v - r0) / (r1 - r0) * (x1 - x0), nb = 100, bwid = (r1 - r0) / nb, counts = new Uint32Array(nb);
+  const rg = range(), r0 = glide("r0", rg[0]), r1 = glide("r1", rg[1]), RX = v => x0 + (v - r0) / (r1 - r0) * (x1 - x0), nb = 100, bwid = (r1 - r0) / nb, counts = new Uint32Array(nb);
   for (const v of vals) { const i = Math.floor((v - r0) / bwid); if (i >= 0 && i < nb) counts[i]++; }
   let cm = 4; for (const q of counts) if (q > cm) cm = q;
   const se = pop.sigma / Math.sqrt(n), peak = vals.length * bwid / (se * Math.sqrt(2 * Math.PI)); if (showCurve && stat === "mean" && peak > cm) cm = peak;
+  cm = glide("cm", cm, 0.5);   // the height scale eases up as the tallest bar grows
   c.font = "600 12px Segoe UI,sans-serif"; c.fillStyle = "#5ad1ff"; c.textAlign = "left"; c.fillText(`③ THE ${STATS[stat].name.toUpperCase()} OF EVERY SAMPLE SO FAR  (${vals.length.toLocaleString()} samples)`, x0, s0 - 10);
   const sbw = (x1 - x0) / nb; for (let i = 0; i < nb; i++) if (counts[i]) { const bh = counts[i] / cm * (s1 - s0 - 6); const gr = c.createLinearGradient(0, s1 - bh, 0, s1); gr.addColorStop(0, "#7fdcff"); gr.addColorStop(1, "#1672a8"); c.fillStyle = gr; c.fillRect(x0 + i * sbw + .5, s1 - bh, sbw - 1, bh); }
   c.strokeStyle = "#3a4a6e"; c.beginPath(); c.moveTo(x0, s1 + .5); c.lineTo(x1, s1 + .5); c.stroke();

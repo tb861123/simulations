@@ -229,7 +229,35 @@ function land(b) { if (b.v >= lo() - 1e-9 && b.v <= hi() + 1e-9) counts[binOf(b.
 function drop(k, instant) { for (let i = 0; i < k; i++) { const b = newBall(); if (instant || balls.length > 300) land(b); else balls.push(b); } }
 
 // ---------------- 5. Animation and drawing ----------------
+/* ---- Sharp text on the stage (K.labels) ----
+   Words written on the stage canvas with fillText are only a picture of text: they go soft when the page is zoomed
+   or shown on a projector, and they can end up under the heads-up box or the question. sharpText(cv) sends this one
+   canvas's fillText to K.labels instead, which shows the same words as real web text over the canvas, in the same
+   place, colour, font and alignment. Rotated words and words filled with a gradient stay painted on the canvas.
+   The labels are put in batches: the first word of a frame starts a batch and it is finished as soon as that frame's
+   drawing is done, so words no longer drawn fade away. Labels are only a picture: nothing the model calculates reads them. */
+function sharpText(cv) {
+  const lab = K.labels(cv), c = cv.ctx, paint = c.fillText;
+  const BASE = { top: "top", hanging: "top", middle: "middle", alphabetic: "alphabetic", ideographic: "bottom", bottom: "bottom" };
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  // dark words (on a pale panel) get a soft pale halo instead of the labels' usual dark one
+  const dark = col => { const v = col[0] === "#" ? [1, 3, 5].map(i => parseInt(col.slice(i, i + 2), 16)) : (col.match(/[\d.]+/g) || [255, 255, 255]).map(Number); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] < 110; };
+  let open = false;
+  c.fillText = function (s, x, y, maxW) {
+    const m = this.getTransform(), col = this.fillStyle;
+    if (m.b || m.c || typeof col !== "string") return paint.call(this, s, x, y, maxW);
+    if (!open) { open = true; lab.begin(); queueMicrotask(() => { open = false; lab.end(); }); }
+    const px = (m.a * x + m.e) / cv.dpr, py = (m.d * y + m.f) / cv.dpr;
+    if (px < -80 || py < -40 || px > cv.w + 80 || py > cv.h + 40) return;   // off the canvas: nothing to show
+    const k = m.a / cv.dpr, a = this.globalAlpha, font = Math.abs(k - 1) < 1e-6 ? this.font : this.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px");
+    const el = lab.put(px, py, esc(s), { font, color: a < 0.999 ? `color-mix(in srgb, ${col} ${Math.round(a * 100)}%, transparent)` : col, align: this.textAlign, base: BASE[this.textBaseline] || "alphabetic" });
+    const ts = dark(col) ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._ts !== ts) { el.style.textShadow = ts; el._ts = ts; }
+    if (!el._pre) { el.style.whiteSpace = "pre"; el._pre = true; }   // keep runs of spaces, as fillText did
+  };
+  return lab;
+}
 const cv = ui.canvas();
+sharpText(cv);   // the words drawn on the stage become sharp web-text labels (see sharpText above)
 const chA = K.chart(ui.dock, { title: "Probability distribution (bars) and your balls (dots)", yLabel: "probability", yMin: 0 });
 const chB = K.chart(ui.dock, { title: "Cumulative probability P(X ≤ x)", yLabel: "P(X ≤ x)", yMin: 0, yMax: 1 });
 const RATE = [1, 3, 10, 30, 100, 300, 1000, 3000];
@@ -241,8 +269,14 @@ function tick(dt) {
   balls = balls.filter(b => { if (b.t >= 1) { land(b); return false; } return true; });
 }
 const TX = (c, s, x, y, col = "#c9d4ea", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,system-ui,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Values on screen glide to new targets instead of jumping (K.ease.follow, timed on the wall clock so they also glide
+// while paused): glideFrame() once per drawing, then glide("name", target). Picture only: the model and every number
+// shown use the exact values.
+const glided = {}; let glideT = performance.now(), glideDt = 0;
+function glideFrame() { const now = performance.now(); glideDt = Math.min(0.1, (now - glideT) / 1000); glideT = now; }
+function glide(key, target, time = 0.35) { const v = glided[key]; return glided[key] = v == null || !isFinite(v) || !isFinite(target) ? target : K.ease.follow(v, target, glideDt, time); }
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1222"; c.fillRect(0, 0, w, h);
+  glideFrame(); const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1222"; c.fillRect(0, 0, w, h);
   const x0 = 60, x1 = w - 40, nb = nBins(), bw = (x1 - x0) / nb, boardTop = 30, boardBot = Math.min(h * 0.46, 30 + (P.dist === "binom" ? Math.max(6, P.n) * 14 : 200)), hb = h - 34, ht = boardBot + 40;
   const BX = i => x0 + (i + 0.5) * bw;                    // centre of bin i
   const VX = v => isDisc() ? BX(v - lo()) : x0 + (v - lo()) / (hi() - lo()) * (x1 - x0);
@@ -268,6 +302,7 @@ function draw() {
   // --- the bins (histogram of the balls) and the exact distribution
   const tot = Math.max(1, dropped), pr = i => P.dist === "binom" ? binP(P.n, P.p, i + lo()) : P.dist === "pois" ? poiP(P.lam, i + lo()) : (Phi((lo() + (i + 1) * (hi() - lo()) / NBN - P.mu) / P.sigma) - Phi((lo() + i * (hi() - lo()) / NBN - P.mu) / P.sigma));
   let pm = 0.02; for (let i = 0; i < nb; i++) pm = Math.max(pm, pr(i), dropped ? counts[i] / tot : 0);
+  pm = glide("pm", pm, 0.5);   // the height scale eases to fit a new distribution or a taller bar
   const Y = q => hb - q / pm * (hb - ht);
   c.strokeStyle = "#3a4a6e"; c.beginPath(); c.moveTo(x0, hb + .5); c.lineTo(x1, hb + .5); c.stroke();
   for (let i = 0; i < nb; i++) {
