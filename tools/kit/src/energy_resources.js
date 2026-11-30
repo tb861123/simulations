@@ -222,9 +222,50 @@ function tick(dt) {
 }
 
 // ---------------- Drawing ----------------
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(() => { });
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; sharp.text(c, s, x, y); };
 function drawStations(c, w, h) {
   const R = RES[P.res], st = R.stages, n = st.length, x0 = 30, bw = (w - 60) / (n + 1), y0 = 110, bh = 54;
   TX(c, `${R.n}: overall efficiency ${(effOf(P.res) * 100).toFixed(0)}%`, 14, 28, "#eef2f8", "left", "600 16px");
@@ -258,17 +299,20 @@ function drawStations(c, w, h) {
 }
 function drawBritain(c, w, h) {
   const q = run.rec[hour], D = q.D, day = Math.floor(hour / 24), hh = hour % 24;
+  // Smoother motion: the model moves in whole hours. The bars, demand line and gauges are drawn part of the way from
+  // the last hour to this one (a = how far the clock has got towards the next hour); every number printed is this hour's.
+  const qp = run.rec[Math.max(0, hour - 1)], a = hour >= run.rec.length - 1 ? 1 : Math.min(1, acc), mixv = (u, v) => u + (v - u) * a, Dd = mixv(qp.D, D);
   TX(c, `${SEASONS[P.season].n} · day ${day + 1}, ${String(hh).padStart(2, "0")}:00 · demand ${D.toFixed(1)} GW${P.calm ? " · calm spell" : ""}`, 14, 28, "#eef2f8", "left", "600 15px");
   // supply stack for this hour against the demand line
   const x0 = 40, x1 = w * 0.55, y1 = h - 50, y0 = 70, maxG = 60, Y = v => y1 - (y1 - y0) * v / maxG; let cum = 0;
-  for (const [k, n, col] of GSRC) { const v = Math.max(0, q.g[k]); if (v <= 0.01) continue; c.fillStyle = col; c.fillRect(x0 + 40, Y(cum + v), x1 - x0 - 80, Y(cum) - Y(cum + v)); if (v > 1.5) TX(c, `${n} ${v.toFixed(1)}`, (x0 + x1) / 2, (Y(cum) + Y(cum + v)) / 2 + 4, "#0b1020", "center", "600 11.5px"); cum += v; }
-  c.strokeStyle = "#fff"; c.lineWidth = 2; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(x0 + 20, Y(D)); c.lineTo(x1 - 20, Y(D)); c.stroke(); c.setLineDash([]); c.lineWidth = 1; TX(c, "demand", x1 - 16, Y(D) + 4, "#fff", "left", "11px");
-  if (q.uns > 0.01) { c.fillStyle = "rgba(255,80,80,.35)"; c.fillRect(x0 + 40, Y(D), x1 - x0 - 80, Y(cum) - Y(D)); TX(c, `BLACKOUT: ${q.uns.toFixed(1)} GW short`, (x0 + x1) / 2, Y(D) - 8, "#ff6b6b", "center", "600 14px"); }
+  for (const [k, n, col] of GSRC) { const v = Math.max(0, q.g[k]), vd = Math.max(0, mixv(qp.g[k], q.g[k])); if (vd <= 0.01) continue; c.fillStyle = col; c.fillRect(x0 + 40, Y(cum + vd), x1 - x0 - 80, Y(cum) - Y(cum + vd)); if (v > 1.5 && vd > 1.2) TX(c, `${n} ${v.toFixed(1)}`, (x0 + x1) / 2, (Y(cum) + Y(cum + vd)) / 2 + 4, "#0b1020", "center", "600 11.5px"); cum += vd; }
+  c.strokeStyle = "#fff"; c.lineWidth = 2; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(x0 + 20, Y(Dd)); c.lineTo(x1 - 20, Y(Dd)); c.stroke(); c.setLineDash([]); c.lineWidth = 1; TX(c, "demand", x1 - 16, Y(Dd) + 4, "#fff", "left", "11px");
+  if (q.uns > 0.01) { c.fillStyle = "rgba(255,80,80,.35)"; c.fillRect(x0 + 40, Y(Dd), x1 - x0 - 80, Y(cum) - Y(Dd)); TX(c, `BLACKOUT: ${q.uns.toFixed(1)} GW short`, (x0 + x1) / 2, Y(Dd) - 8, "#ff6b6b", "center", "600 14px"); }
   if (q.curt > 0.05) TX(c, `${q.curt.toFixed(1)} GW of wind switched off (curtailed)`, (x0 + x1) / 2, y0 - 6, "#ffd166", "center", "12px");
   for (let k = 0; k <= maxG; k += 10) TX(c, k + " GW", x0 + 34, Y(k) + 4, "#8fa0bf", "right", "10.5px");
   // storage gauges and the week's score
   const gx = w * 0.6, gw = 40, gh = 160, gy = 90;
-  [["batteries", q.sB, P.batt, "#e83181"], ["pumped storage", q.sP, P.pump, "#5e7ce2"]].forEach(([n, s, cap, col], i) => { const x = gx + i * 90; c.strokeStyle = "#cfd8ea"; c.strokeRect(x, gy, gw, gh); const f = cap ? s / cap : 0; c.fillStyle = col; c.fillRect(x + 1, gy + gh * (1 - f), gw - 2, gh * f); TX(c, n, x + gw / 2, gy + gh + 16, "#cfd8ea", "center", "11px"); TX(c, `${s.toFixed(0)} / ${cap} GWh`, x + gw / 2, gy + gh + 30, "#8fa0bf", "center", "10.5px"); });
+  [["batteries", q.sB, P.batt, "#e83181", qp.sB], ["pumped storage", q.sP, P.pump, "#5e7ce2", qp.sP]].forEach(([n, s, cap, col, sp], i) => { const x = gx + i * 90; c.strokeStyle = "#cfd8ea"; c.strokeRect(x, gy, gw, gh); const f = cap ? mixv(sp, s) / cap : 0; c.fillStyle = col; c.fillRect(x + 1, gy + gh * (1 - f), gw - 2, gh * f); TX(c, n, x + gw / 2, gy + gh + 16, "#cfd8ea", "center", "11px"); TX(c, `${s.toFixed(0)} / ${cap} GWh`, x + gw / 2, gy + gh + 30, "#8fa0bf", "center", "10.5px"); });
   const rs = run.rec.slice(0, hour + 1), co2 = rs.reduce((a, r) => a + 1000 * (CO2F.gas * r.g.gas + CO2F.coal * r.g.coal + CO2F.bio * r.g.bio + CO2F.imp * r.g.imp), 0), used = rs.reduce((a, r) => a + r.D - r.uns, 0), bo = rs.filter(r => r.uns > 0.01).length;
   const sx = w * 0.6, sy = gy + gh + 70;
   TX(c, `so far: ${(co2 / Math.max(1e-9, used)).toFixed(0)} g CO₂ per kWh`, sx, sy, "#ffd166", "left", "600 14px");
