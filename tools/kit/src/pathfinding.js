@@ -17,6 +17,64 @@
    finds the cheapest path if h never overestimates.
    GREEDY best-first uses h alone: fast, but its path can be poor.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 // ---------------- 1. The grid map ----------------
 const GW = 32, GH = 18, MUD = 5;     // mud cells cost 5 to enter; ordinary cells cost 1
 const idx = (x, y) => y * GW + x;
@@ -139,10 +197,11 @@ function draw() {
     G = layoutG(); const { cs, x0, y0, qx } = G, pathSet = new Set(st && st.path ? st.path : []);
     for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { const i = idx(x, y), X = x0 + x * cs, Y = y0 + y * cs; let col = cells[i] === 1 ? "#4b5568" : cells[i] === 2 ? "#5a4325" : "#121b30";
       if (st && cells[i] !== 1) { if (st.done[i]) col = cells[i] === 2 ? "#6b5a3a" : "#1f3d6b"; else if (st.open.includes(i)) col = "#2f7fb5"; }
-      if (pathSet.has(i)) col = "#ffb454"; c.fillStyle = col; c.fillRect(X + 1, Y + 1, cs - 2, cs - 2);
+      if (pathSet.has(i)) col = "#ffb454"; if (cells[i] === 1) LOOK.card(c, X + 1, Y, cs - 2, cs - 2, { r: 3, fill: "#5b6680", blur: 3, dy: 2, alpha: 0.6, gloss: false });   /* walls stand up as raised blocks */
+      else { c.fillStyle = col; LOOK.rr(c, X + 1, Y + 1, cs - 2, cs - 2, Math.min(3, cs / 6)); c.fill(); }
       if (st && cs >= 16 && st.g[i] < Infinity && cells[i] !== 1) { // g (Dijkstra), f = g + h (A*, written g+h only if the cell is wide enough) or h (greedy); skipped if it would spill out of the cell
         const lab = String(P.alg === "astar" ? (cs >= 40 ? `${st.g[i]}+${manh(i, T)}` : st.g[i] + manh(i, T)) : P.alg === "greedy" ? manh(i, T) : st.g[i]); c.font = "9.5px Segoe UI,system-ui,sans-serif"; if (c.measureText(lab).width <= cs - 4) TX(c, lab, X + cs / 2, Y + cs / 2 + 4, "#dfe8f7", "center", "9.5px"); } }
-    for (const [i, col, lab] of [[S, "#3ddc84", "S"], [T, "#ff6b81", "G"]]) { const X = x0 + (i % GW) * cs, Y = y0 + ((i / GW) | 0) * cs; c.fillStyle = col; c.fillRect(X + 1, Y + 1, cs - 2, cs - 2); TX(c, lab, X + cs / 2, Y + cs / 2 + 4, "#000", "center", "600 12px"); }
+    for (const [i, col, lab] of [[S, "#3ddc84", "S"], [T, "#ff6b81", "G"]]) { const X = x0 + (i % GW) * cs, Y = y0 + ((i / GW) | 0) * cs; LOOK.disc(c, X + cs / 2, Y + cs / 2, cs / 2 - 1, col); TX(c, lab, X + cs / 2, Y + cs / 2 + 4, "#000", "center", "600 12px"); }
     if (st && st.u != null && !st.finished) { const X = x0 + (st.u % GW) * cs, Y = y0 + ((st.u / GW) | 0) * cs; c.strokeStyle = "#fff"; c.lineWidth = 2; c.strokeRect(X + 1, Y + 1, cs - 2, cs - 2); c.lineWidth = 1; }
     // the priority queue (open list), best first
     // status, then the priority queue (open list), best first, in the column right of the grid
@@ -155,7 +214,7 @@ function draw() {
   } else {
     const sx = (w - 320) / 720, sy = (h - 40) / 400, X = k => 20 + GN[k][0] * sx * 1.05, Y = k => 20 + GN[k][1] * sy, pathE = new Set(); if (gSt && gSt.path) for (let i = 1; i < gSt.path.length; i++) pathE.add([gSt.path[i - 1], gSt.path[i]].sort().join(""));
     for (const [a, b, wt] of GE) { const on = pathE.has([a, b].sort().join("")); c.strokeStyle = on ? "#ffb454" : "#5d6e93"; c.lineWidth = on ? 4 : 2; c.beginPath(); c.moveTo(X(a), Y(a)); c.lineTo(X(b), Y(b)); c.stroke(); c.lineWidth = 1; c.fillStyle = "#0b1222"; c.beginPath(); c.arc((X(a) + X(b)) / 2, (Y(a) + Y(b)) / 2, 11, 0, 6.3); c.fill(); TX(c, wt, (X(a) + X(b)) / 2, (Y(a) + Y(b)) / 2 + 4, "#ffe66d", "center", "600 12px"); }
-    for (const k in GN) { const vis = gSt && gSt.vis[k], cur = gSt && gSt.u === k; c.fillStyle = cur ? "#ffb454" : vis ? "#1f3d6b" : "#121b30"; c.beginPath(); c.arc(X(k), Y(k), 20, 0, 6.3); c.fill(); c.strokeStyle = k === P.start ? "#3ddc84" : k === P.goal ? "#ff6b81" : "#8fa0bf"; c.lineWidth = 2.5; c.stroke(); c.lineWidth = 1; TX(c, k, X(k), Y(k) + 5, "#fff", "center", "600 15px"); const d = gSt ? gSt.dist[k] : (k === P.start ? 0 : Infinity); TX(c, d === Infinity ? "∞" : d, X(k), Y(k) - 26, "#7ee787", "center", "600 12px"); }
+    for (const k in GN) { const vis = gSt && gSt.vis[k], cur = gSt && gSt.u === k; LOOK.disc(c, X(k), Y(k), 20, cur ? "#ffb454" : vis ? "#1f3d6b" : "#1a2540", { stroke: k === P.start ? "#3ddc84" : k === P.goal ? "#ff6b81" : "#8fa0bf", lw: 2.5 }); TX(c, k, X(k), Y(k) + 5, "#fff", "center", "600 15px"); const d = gSt ? gSt.dist[k] : (k === P.start ? 0 : Infinity); TX(c, d === Infinity ? "∞" : d, X(k), Y(k) - 26, "#7ee787", "center", "600 12px"); }
     // the distance table
     const tx = w - 280; TX(c, "node  distance  previous  visited", tx, 84, "#8fa0bf", "left", "12px Consolas,monospace,");
     Object.keys(GN).forEach((k, i) => { const d = gSt ? gSt.dist[k] : (k === P.start ? 0 : Infinity), pv = gSt && gSt.prev[k] || "–", vi = gSt && gSt.vis[k]; TX(c, `${k}     ${String(d === Infinity ? "∞" : d).padEnd(9)} ${pv.padEnd(9)} ${vi ? "✓ (" + (gSt.order.indexOf(k) + 1) + ")" : ""}`, tx, 108 + i * 22, gSt && gSt.upd && gSt.upd.includes(k) ? "#ffd166" : "#c9d4ea", "left", "13px Consolas,monospace,"); });
