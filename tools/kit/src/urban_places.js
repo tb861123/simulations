@@ -141,14 +141,39 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const ramp = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return `hsl(${240 - 240 * t},70%,${30 + 30 * t}%)`; };
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// Each block gets a small picture of what stands on it, seen from above and lit from the top left:
+// office towers in the CBD, terraces in the inner city, houses with gardens in the suburbs, trees on the
+// fringe. The picture is drawn in light and shade only, over the block's colour, so the colour still shows
+// the chosen map layer. The whole city is re-painted to a hidden canvas only when something changes.
+function blockArt(use, s, filled) {
+  return K.fx.sprite(["up-blk", use, filled ? 1 : 0, Math.round(s * 4)].join("|"), s, s, g => {
+    const lit = "rgba(255,255,255,0.28)", dark = "rgba(0,0,0,0.32)";
+    if (!filled && use !== "rural") { g.fillStyle = "rgba(0,0,0,0.25)"; g.fillRect(0, 0, s, s); return; }   // an empty plot
+    if (use === "cbd") { g.fillStyle = dark; g.fillRect(s * 0.62, s * 0.12, s * 0.26, s * 0.8); g.fillStyle = lit; g.fillRect(s * 0.12, s * 0.12, s * 0.5, s * 0.14);
+      g.fillStyle = "rgba(255,240,180,0.35)"; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) g.fillRect(s * (0.18 + a * 0.14), s * (0.34 + b * 0.18), s * 0.07, s * 0.08); }
+    else if (use === "inner") { for (let k = 0; k < 2; k++) { const y = s * (0.12 + k * 0.44); g.fillStyle = lit; g.fillRect(s * 0.08, y, s * 0.84, s * 0.16); g.fillStyle = dark; g.fillRect(s * 0.08, y + s * 0.16, s * 0.84, s * 0.16); } }
+    else if (use === "suburb") { g.fillStyle = "rgba(60,120,60,0.35)"; g.fillRect(0, s * 0.62, s, s * 0.38); g.fillStyle = lit; g.beginPath(); g.moveTo(s * 0.2, s * 0.5); g.lineTo(s * 0.5, s * 0.2); g.lineTo(s * 0.5, s * 0.5); g.fill(); g.fillStyle = dark; g.beginPath(); g.moveTo(s * 0.5, s * 0.2); g.lineTo(s * 0.8, s * 0.5); g.lineTo(s * 0.5, s * 0.5); g.fill(); }
+    else { const tg = g.createRadialGradient(s * 0.4, s * 0.38, 1, s * 0.5, s * 0.5, s * 0.42); tg.addColorStop(0, lit); tg.addColorStop(1, dark); g.fillStyle = tg; g.beginPath(); g.arc(s * 0.5, s * 0.5, s * 0.38, 0, 6.3); g.fill(); }
+  });
+}
+const cityArt = { key: "" };
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); if (!city) return;
   const s = Math.min((h - 40) / G, (w * 0.62) / G), x0 = 20, y0 = 20, T = P.layer === "temp" ? temps(city, P.extraGreen) : null, regenSet = new Set(city.regenArea);
+  // the city picture is cached: re-made only when the round, the layer or the settings change
+  const key = [w, h, cv.dpr, city.t, city.moves, P.layer, P.extraGreen, city.cells.length, city.displaced].join();
+  if (cityArt.key !== key) { cityArt.key = key; const dpr = cv.dpr || 1; if (!cityArt.el) cityArt.el = document.createElement("canvas"); const o = cityArt.el; o.width = Math.ceil((G * s + 8) * dpr); o.height = Math.ceil((G * s + 8) * dpr);
+    const cc = o.getContext("2d"); cc.setTransform(dpr, 0, 0, dpr, 0, 0); cc.fillStyle = "#151c2c"; cc.fillRect(0, 0, G * s + 8, G * s + 8);   // the streets between the blocks
   city.cells.forEach((cl, i) => { let col;
     if (P.layer === "use") col = LUC[cl.use]; else if (P.layer === "value") col = ramp(Math.log(value(cl)), Math.log(80), Math.log(1300)); else if (P.layer === "temp") col = ramp(T[i], 16, 21);
     else if (P.layer === "depr") col = ramp(depr(cl), 10, 80); else if (P.layer === "income") col = cl.h ? ramp(cl.h.inc, 0, 1) : "#1a2238"; else col = cl.h ? (cl.h.g ? "#ffb454" : "#5ad1ff") : (cl.use === "cbd" ? "#3a3560" : "#1a2238");
-    c.fillStyle = col; c.fillRect(x0 + cl.x * s, y0 + cl.y * s, s - 0.6, s - 0.6);
-    if (P.layer === "group" && cl.h && !cl.h.orig) { c.fillStyle = "rgba(255,255,255,.6)"; c.fillRect(x0 + cl.x * s + s * 0.35, y0 + cl.y * s + s * 0.35, s * 0.3, s * 0.3); } });
+    const bx = cl.x * s, by = cl.y * s, filled = !!cl.h || cl.use === "cbd";
+    if (filled) { cc.fillStyle = "rgba(0,0,0,0.45)"; cc.fillRect(bx + s * 0.18, by + s * 0.18, s - 0.8, s - 0.8); }   // each block casts a short shadow down and to the right
+    cc.fillStyle = col; cc.fillRect(bx, by, s - 0.8, s - 0.8); cc.drawImage(blockArt(cl.use, s - 0.8, filled), bx, by, s - 0.8, s - 0.8);
+    if (P.layer === "group" && cl.h && !cl.h.orig) { cc.fillStyle = "rgba(255,255,255,.75)"; cc.fillRect(bx + s * 0.35, by + s * 0.35, s * 0.3, s * 0.3); } }); }
+  c.fillStyle = "rgba(0,0,0,0.4)"; c.fillRect(x0 + 6, y0 + 8, G * s, G * s);
+  c.drawImage(cityArt.el, x0, y0, G * s + 8, G * s + 8);
   if (P.regen) { c.strokeStyle = "#ffd166"; c.setLineDash([5, 4]); c.lineWidth = 2; const xs = city.regenArea.map(i => i % G), ys = city.regenArea.map(i => Math.floor(i / G)); c.strokeRect(x0 + Math.min(...xs) * s, y0 + Math.min(...ys) * s, (Math.max(...xs) - Math.min(...xs) + 1) * s, (Math.max(...ys) - Math.min(...ys) + 1) * s); c.setLineDash([]); c.lineWidth = 1; }
   let tx = x0 + G * s + 24, ty = 40; const tw = w - tx - 16;
   const legends = { use: [["#8a7cff", "CBD: shops and offices"], ["#d98b5f", "inner city: dense housing, old industry"], ["#7fbf7f", "suburbs"], ["#2f5d3a", "rural–urban fringe"]], group: [["#5ad1ff", "group A"], ["#ffb454", "group B"], ["#1a2238", "empty block"], ["#ffffff", "white dot: newcomer"]],
@@ -157,6 +182,7 @@ function draw() {
   for (const [col, t] of legends[P.layer]) { c.fillStyle = col; c.fillRect(tx, ty - 10, 14, 12); TX(c, t, tx + 22, ty, "#cfd8ea", "left", "12px"); ty += 20; }
   ty += 10; if (P.regen) { TX(c, "Dashed box: the regeneration area (inner east)", tx, ty, "#ffd166", "left", "12px"); ty += 20; }
   TX(c, `Round ${city.t} · ${city.moves} households moved last round`, tx, ty, "#8fa0bf", "left", "11.5px");
+  K.fx.vignette(c, w, h, 0.25);
   ui.hud("");
 }
 // ---------------- Charts ----------------

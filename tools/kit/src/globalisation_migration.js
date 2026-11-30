@@ -142,23 +142,38 @@ let geo = null;
 const LAND = [[[-168, 66], [-140, 70], [-95, 72], [-60, 60], [-52, 47], [-80, 25], [-97, 18], [-83, 9], [-105, 22], [-125, 40], [-130, 55], [-168, 66]], [[-80, 9], [-50, 0], [-35, -8], [-40, -22], [-58, -38], [-70, -54], [-75, -20], [-81, -4], [-80, 9]],
   [[-10, 36], [-9, 44], [-4, 48], [5, 54], [10, 58], [25, 70], [40, 67], [60, 70], [100, 77], [140, 72], [180, 68], [160, 60], [140, 50], [122, 40], [120, 23], [105, 10], [100, 14], [90, 22], [78, 8], [72, 20], [57, 25], [50, 30], [35, 30], [26, 40], [10, 44], [-10, 36]],
   [[-17, 21], [-5, 36], [10, 37], [32, 31], [43, 12], [51, 11], [40, -15], [32, -28], [20, -35], [12, -6], [9, 4], [-8, 5], [-17, 15], [-17, 21]], [[114, -22], [130, -12], [143, -11], [153, -27], [146, -39], [131, -32], [115, -34], [114, -22]], [[-8, 50], [2, 51], [-3, 59], [-8, 55], [-8, 50]]];
+// Look only: the ocean, a faint latitude/longitude grid and the continents (with a soft shadow, glowing
+// coastlines and a lit north-west edge) are painted ONCE per size with K.fx.sprite and copied each frame.
+function worldArt(w, h, X, Y) {
+  return K.fx.sprite("gm-world|" + w + "|" + h, w, h, g => {
+    const oc = g.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.75); oc.addColorStop(0, "#0e2244"); oc.addColorStop(1, "#050b1a"); g.fillStyle = oc; g.fillRect(0, 0, w, h);
+    g.strokeStyle = "rgba(120,160,220,0.07)"; for (let lo = -150; lo <= 180; lo += 30) { g.beginPath(); g.moveTo(X(lo), Y(75)); g.lineTo(X(lo), Y(-60)); g.stroke(); } for (let la = -60; la <= 75; la += 15) { g.beginPath(); g.moveTo(X(-170), Y(la)); g.lineTo(X(170), Y(la)); g.stroke(); }
+    const path = (dx, dy) => { g.beginPath(); for (const poly of LAND) { poly.forEach(([lo, la], k) => k ? g.lineTo(X(lo) + dx, Y(la) + dy) : g.moveTo(X(lo) + dx, Y(la) + dy)); g.closePath(); } };
+    for (let k = 1; k <= 3; k++) { g.fillStyle = "rgba(0,0,0,0.18)"; path(k * 2, k * 2.5); g.fill(); }
+    g.lineJoin = "round"; g.strokeStyle = "rgba(90,160,255,0.12)"; g.lineWidth = 8; path(0, 0); g.stroke();
+    const lg = g.createLinearGradient(0, 0, 0, h); lg.addColorStop(0, "#22345a"); lg.addColorStop(1, "#18263f"); g.fillStyle = lg; path(0, 0); g.fill();
+    g.save(); path(0, 0); g.clip(); g.strokeStyle = "rgba(0,0,0,0.3)"; g.lineWidth = 6; path(-3, -3); g.stroke(); g.restore();
+    g.strokeStyle = "rgba(150,190,255,0.35)"; g.lineWidth = 1; path(0, 0); g.stroke();
+  });
+}
 function draw(dt) {
   const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#081226"; c.fillRect(0, 0, w, h); if (!W) return;
   const X = lon => 20 + (lon + 170) / 340 * (w - 40), Y = lat => 30 + (75 - lat) / 135 * (h - 60); geo = { X, Y };
-  c.fillStyle = "#16233f"; for (const poly of LAND) { c.beginPath(); poly.forEach(([lo, la], k) => k ? c.lineTo(X(lo), Y(la)) : c.moveTo(X(lo), Y(la))); c.closePath(); c.fill(); }
+  c.drawImage(worldArt(w, h, X, Y), 0, 0, w, h);
   const sel = IX(P.sel), pos = i => [X(C[i][2]), Y(C[i][1])];
   // arcs and moving dots for each flow above a threshold; brighter when it touches the selected country
   const kinds = [["goods", W.T, "255,180,84", 60], ["people", W.M, "90,209,255", 2], ["money", W.Rm, "126,231,135", 300]];
   for (const [k, Mx, col, thr] of kinds) { if (!P.show[k]) continue; for (let i = 0; i < NC; i++) for (let j = 0; j < NC; j++) { const v = Mx[i][j]; if (!(v > thr)) continue; const on = i === sel || j === sel, [x1, y1] = pos(k === "money" ? j : i), [x2, y2] = pos(k === "money" ? i : j), mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - Math.hypot(x2 - x1, y2 - y1) * 0.18, wdt = Math.min(5, 0.6 + Math.log10(v / thr) * 1.6);
     c.strokeStyle = `rgba(${col},${on ? 0.65 : 0.16})`; c.lineWidth = wdt; c.beginPath(); c.moveTo(x1, y1); c.quadraticCurveTo(mx, my, x2, y2); c.stroke(); c.lineWidth = 1;
-    const nDots = Math.min(5, 1 + Math.floor(Math.log10(v / thr) * 2)), t0 = performance.now() / 4000; for (let d = 0; d < nDots; d++) { const t = (t0 + d / nDots + (i * 7 + j * 3) / 50) % 1, px = (1 - t) ** 2 * x1 + 2 * (1 - t) * t * mx + t * t * x2, py = (1 - t) ** 2 * y1 + 2 * (1 - t) * t * my + t * t * y2; c.fillStyle = `rgba(${col},${on ? 1 : 0.5})`; c.beginPath(); c.arc(px, py, on ? 3 : 2, 0, 6.3); c.fill(); } } }
+    const nDots = Math.min(5, 1 + Math.floor(Math.log10(v / thr) * 2)), t0 = performance.now() / 4000; for (let d = 0; d < nDots; d++) { const t = (t0 + d / nDots + (i * 7 + j * 3) / 50) % 1, px = (1 - t) ** 2 * x1 + 2 * (1 - t) * t * mx + t * t * x2, py = (1 - t) ** 2 * y1 + 2 * (1 - t) * t * my + t * t * y2; K.fx.stamp(c, K.fx.glow(`rgb(${col})`, on ? 2.4 : 1.6), px, py, on ? 1 : 0.5); } } }
   // countries: circle area ∝ GDP, colour by income
-  for (let i = 0; i < NC; i++) { const [x, y] = pos(i), r = 4 + Math.sqrt(W.gdp[i]) / 18, inc = Math.min(1, Math.log(W.pc[i] / 1) / Math.log(80)); c.fillStyle = `hsl(${30 + 170 * inc},55%,${45 + 10 * inc}%)`; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); if (i === sel) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1; } }
+  for (let i = 0; i < NC; i++) { const [x, y] = pos(i), r = 4 + Math.sqrt(W.gdp[i]) / 18, inc = Math.min(1, Math.log(W.pc[i] / 1) / Math.log(80)); K.fx.stamp(c, K.fx.ball(`hsl(${Math.round(30 + 170 * inc)},55%,${Math.round(45 + 10 * inc)}%)`, r), x, y); if (i === sel) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.arc(x, y, r + 1, 0, 6.3); c.stroke(); c.lineWidth = 1; } }
   // labels: above each circle, or below it if that would overlap a label already placed (Europe and South Asia are crowded)
   const boxes = []; for (const i of C.map((q, k) => k).sort((a, b) => (a === sel ? -1 : b === sel ? 1 : 0))) { const [x, y] = pos(i), r = 4 + Math.sqrt(W.gdp[i]) / 18; c.font = (i === sel ? "600 12px" : "11px") + " Segoe UI,sans-serif"; const tw = c.measureText(C[i][0]).width;
     let ly = y - r - 4; const hit = yy => boxes.some(b => Math.abs(b[0] - x) < (b[1] + tw) / 2 + 2 && Math.abs(b[2] - yy) < 12);
     if (hit(ly)) { ly = y + r + 12; if (hit(ly)) { for (const dy of [-14, 14, -28, 28]) if (!hit(ly + dy)) { ly += dy; break; } } }
     boxes.push([x, tw, ly]); TX(c, C[i][0], x, ly, i === sel ? "#fff" : "#cfd8ea", "center", i === sel ? "600 12px" : "11px"); }
+  K.fx.vignette(c, w, h, 0.3);
   TX(c, `${P.year}`, 24, 34, "#eef2f8", "left", "600 22px"); TX(c, `world trade ${W.tradeShare.toFixed(0)}% of GDP · migrants ${(W.mig / 1000).toFixed(2)} million a year · tariff ${(W.tariff * 100).toFixed(0)}% · distance penalty β ${W.beta.toFixed(2)}`, 24, 54, "#aab6cc", "left", "12px");
   TX(c, "circle size: GDP · colour: income per head (orange poor → teal rich)", 24, 72, "#8fa0bf", "left", "10.5px");
   ui.hud("");
