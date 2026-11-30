@@ -1396,7 +1396,29 @@ function endReplay(quiet) { if (!replay) return; replay = null; bBack.style.disp
 
 // ---------------- WebGL: sky, ground or water, and the creatures ----------------
 const view = K.gl.create(ui.stage, { dprMax: 1.5 });
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
 const cv = ui.canvas(() => { });
+stageLabels(cv);   // sharp text labels over the stage (K.labels)
 const gl = view.gl, ok = view.ok;
 let quad, groundT, prBg, prTri, prDot, tri, dots;
 const CAM_VS = `uniform vec2 uCanvas, uCam; uniform float uPPM; vec4 toClip(vec2 w) { vec2 px = (w - uCam) * uPPM; return vec4(px.x / uCanvas.x * 2.0, px.y / uCanvas.y * 2.0, 0.0, 1.0); }`;
@@ -1439,7 +1461,7 @@ const hsl = (h, s, l) => { const f = n => { const k = (n + h * 12) % 12, a = s *
 
 // ---------------- Drawing ----------------
 function leader() { let best = null, bf = -Infinity; for (const b of race) { if (b.broken()) continue; const f = O.mode === "jump" ? b.cy() : b.fitness(); if (f > bf) { bf = f; best = b; } } return best || race[0]; }
-function draw() {
+function draw() { labFrame(cv);   // a new frame of stage labels
   const c = cv.ctx, w = cv.w, h = cv.h, d = view.dpr, L = leader(), ppm = 150 * cam.zoom * (O.mode === "swim" ? 1.4 : 1);
   if (L && !L.broken()) { const tx = L.cx() + (O.mode === "walk" ? 1.2 : 0), ty = O.mode === "swim" ? L.cy() : Math.max(L.cy(), groundAt(ground, L.cx()) + 0.5) + 0.3; cam.x += (tx - cam.x) * 0.08; cam.y += (ty - cam.y) * 0.08; }
   c.clearRect(0, 0, w, h);
@@ -1463,9 +1485,9 @@ function draw() {
   // distance labels every 5 m, and the start line
   const X = x => w / 2 + (x - cam.x) * ppm, Y = y => h / 2 - (y - cam.y) * ppm;
   c.font = "600 12px Segoe UI,system-ui,sans-serif"; c.textAlign = "center";
-  if (O.mode !== "swim") for (let m = Math.ceil((cam.x - w / 2 / ppm) / 5) * 5; m < cam.x + w / 2 / ppm; m += 5) { c.fillStyle = "rgba(255,255,255,.85)"; c.fillText(m + " m", X(m), Y(groundAt(ground, m)) + 22); }
-  else for (let m = Math.ceil((cam.x - w / 2 / ppm) / 2) * 2; m < cam.x + w / 2 / ppm; m += 2) { c.fillStyle = "rgba(220,240,255,.55)"; c.fillText(m + " m", X(m), h - 12); }
-  if (O.mode === "jump" && L) { c.strokeStyle = "rgba(255,220,120,.8)"; c.setLineDash([6, 5]); const yb = Y(groundAt(ground, L.cx()) + L.best); c.beginPath(); c.moveTo(0, yb); c.lineTo(w, yb); c.stroke(); c.setLineDash([]); c.fillStyle = "rgba(255,220,120,.95)"; c.textAlign = "left"; c.fillText("leader's best jump " + L.best.toFixed(2) + " m", 12, yb - 6); }
+  if (O.mode !== "swim") for (let m = Math.ceil((cam.x - w / 2 / ppm) / 5) * 5; m < cam.x + w / 2 / ppm; m += 5) { c.fillStyle = "rgba(255,255,255,.85)"; putText(c, m + " m", X(m), Y(groundAt(ground, m)) + 22); }
+  else for (let m = Math.ceil((cam.x - w / 2 / ppm) / 2) * 2; m < cam.x + w / 2 / ppm; m += 2) { c.fillStyle = "rgba(220,240,255,.55)"; putText(c, m + " m", X(m), h - 12); }
+  if (O.mode === "jump" && L) { c.strokeStyle = "rgba(255,220,120,.8)"; c.setLineDash([6, 5]); const yb = Y(groundAt(ground, L.cx()) + L.best); c.beginPath(); c.moveTo(0, yb); c.lineTo(w, yb); c.stroke(); c.setLineDash([]); c.fillStyle = "rgba(255,220,120,.95)"; c.textAlign = "left"; putText(c, "leader's best jump " + L.best.toFixed(2) + " m", 12, yb - 6); }
   if (!ok) { c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); }
 }
 const chF = K.chart(ui.dock, { title: "Fitness over the generations", xLabel: "generation", yLabel: "m", yMin: 0 });
@@ -1476,7 +1498,7 @@ function drawChart() {
 }
 function drawGallery() {
   const W2 = gal.clientWidth, H2 = gal.clientHeight; if (W2 < 40) return; const dpr = Math.min(2, devicePixelRatio || 1); galC.width = W2 * dpr; galC.height = H2 * dpr; const c = galC.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  c.clearRect(0, 0, W2, H2); c.fillStyle = K.cssVar("--text"); c.font = "600 12px Segoe UI,system-ui,sans-serif"; c.textAlign = "left"; c.fillText("Gallery of ancestors (click to watch one again)", 8, 14);
+  c.clearRect(0, 0, W2, H2); c.fillStyle = K.cssVar("--text"); c.font = "600 12px Segoe UI,system-ui,sans-serif"; c.textAlign = "left"; putText(c, "Gallery of ancestors (click to watch one again)", 8, 14);
   const hs = ev.history, n = Math.min(8, hs.length), pick = []; for (let k = 0; k < n; k++) pick.push(hs[Math.round(k * (hs.length - 1) / Math.max(1, n - 1))]);
   const cw = (W2 - 8) / 4, ch = (H2 - 24) / 2; galCells = [];
   pick.forEach((q, k) => {
@@ -1486,7 +1508,7 @@ function drawGallery() {
     const P = p => [x0 + cw / 2 + (p.x - (mnx + mxx) / 2) * s, y0 + (ch - 14) / 2 + 2 - (p.y - (mny + mxy) / 2) * s], [hr, hg, hb] = hsl(gnm.hue || 0, 0.65, 0.55);
     c.lineWidth = 2; for (const e of gnm.edges) { const a = P(gnm.nodes[e.a]), b = P(gnm.nodes[e.b]); c.strokeStyle = e.m ? "#e0503a" : "#d8d0bc"; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke(); }
     for (const p of gnm.nodes) { const a = P(p); c.fillStyle = `rgb(${hr * 255 | 0},${hg * 255 | 0},${hb * 255 | 0})`; c.beginPath(); c.arc(a[0], a[1], 3.5, 0, TAU); c.fill(); }
-    c.fillStyle = K.cssVar("--muted"); c.font = "11px Segoe UI,system-ui,sans-serif"; c.textAlign = "center"; c.fillText(`gen ${q.gen} · ${q.best.toFixed(2)} m`, x0 + cw / 2, y0 + ch - 5);
+    c.fillStyle = K.cssVar("--muted"); c.font = "11px Segoe UI,system-ui,sans-serif"; c.textAlign = "center"; putText(c, `gen ${q.gen} · ${q.best.toFixed(2)} m`, x0 + cw / 2, y0 + ch - 5);
   });
 }
 new ResizeObserver(() => drawGallery()).observe(gal);

@@ -1334,9 +1334,31 @@ function set(o) {
 ui.onLevel = () => set({ mode: P.mode });
 
 // ---------------- Drawing ----------------
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
 const cv = ui.canvas(() => { });
+stageLabels(cv);   // sharp text labels over the stage (K.labels)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; putText(c, s, x, y); };
 /* ---- Artwork helpers (look only: nothing here changes the model) ----
    Shading with gradients is slow if it is redone every frame, so each picture (a molecule, a cell,
    a background) is painted ONCE into a small hidden canvas (a "sprite") and then stamped with
@@ -1442,7 +1464,7 @@ function drawBox(c, w, h) {
     for (const k of b.carr) { c.drawImage(sh, mx + 3 - (cw + 16) / 2, Y(k.y) + 4 - (chh + 16) / 2, cw + 16, chh + 16); ART.put(c, spr, mx, Y(k.y), cw + 6, 0, chh + 6); }
     const s = ART.get("sol", 12, dpr, x => paintBall(x, 4.5, "#ffd166"));
     for (const k of b.carr) if (k.p) ART.put(c, s, mx, Y(k.y), 12);
-    if (b.o.proc === "active") { c.font = "600 9px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillStyle = "#ffe1d6"; for (const k of b.carr) c.fillText("ATP", mx - cw / 2 - 14, Y(k.y) + 3); }
+    if (b.o.proc === "active") { c.font = "600 9px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillStyle = "#ffe1d6"; for (const k of b.carr) putText(c, "ATP", mx - cw / 2 - 14, Y(k.y) + 3); }
   }
   // particles: sugar or solute = shaded yellow balls; water = little blue H₂O molecules, each turned its own way
   const sol = ART.get("sol", 12, dpr, x => paintBall(x, 4.5, "#ffd166")), wat = ART.get("h2o", 10, dpr, paintWater), ssh = ART.get("sh", 14, dpr, paintShadow);
@@ -1532,7 +1554,8 @@ function drawPotato(c, w, h) {
   T(c, `cell in ${P.conc} mol/dm³: ${d > 0.05 ? "turgid (water in)" : d < -0.05 ? (shrink > 0.2 ? "plasmolysed (water out)" : "flaccid (water out)") : "no net change"}`, cx, cy + 62, "#eef2f8", "center", "600 12px");
   if (ui.level === "adv") T(c, `ψ cell ${PSI_TISSUE} MPa · ψ solution ${psiSucrose(P.conc).toFixed(2)} MPa`, cx, cy - 52, "#ffd166", "center", "12px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ box: drawBox, agar: drawAgar, potato: drawPotato })[P.mode](c, w, h); }
+function draw() { labFrame(cv);   // a new frame of stage labels
+  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ box: drawBox, agar: drawAgar, potato: drawPotato })[P.mode](c, w, h); }
 
 // ---------------- The loop ----------------
 let frame = 0;
