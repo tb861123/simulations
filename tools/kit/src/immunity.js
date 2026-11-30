@@ -122,21 +122,83 @@ function restart() { const S = SCENES[P.scene]; res = avg({ T: S.T, g: S.g || 1,
 const stateAt = d => res.out[Math.min(res.out.length - 1, Math.max(0, Math.round(d / 0.1)))];
 
 // ---------------- Drawing ----------------
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
+   hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
+   needed. Light comes from the top left: balls are bright there and dark at the far edge, and things cast a
+   soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  // a sprite w × h CSS pixels, painted by paint(ctx, w, h) with (0, 0) at its centre (cached by key and size)
+  get(key, w, paint, h = w) { return K.fx.sprite(key + "|" + w.toFixed(1) + "x" + h.toFixed(1), w, h, (x) => { x.translate(w / 2, h / 2); paint(x, w, h); }); },
+  // stamp sprite s centred at (x, y), turned through angle a (its size is the size it was made at, times k)
+  put(c, s, x, y, a = 0, k = 1) { const w = s.cw * k, h = s.ch * k; if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom, an ion, a small molecule) drawn into another picture, centred on (0, 0)
+function paintBall(x, r, col) { const s = K.fx.ball(col, r, { shadow: 0 }); x.drawImage(s, -s.half, -s.halfY, s.cw, s.ch); }
+// a soft round shadow, to draw under a thing, a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.scale(1, h / w); x.fillStyle = g; x.fillRect(-w / 2, -w / 2, w, w); }
+// soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// ---- the cells and molecules, each painted once ----
+// a pathogen, in its own colour: bacterium (rod with flagella), virus (spiky ball), fungus (budding yeast cells),
+// protoctist (a blob with a nucleus)
+function paintPathogen(x, kind, col) {
+  if (kind === "virus") { x.strokeStyle = mixCol(col, "#ffffff", 0.4); x.lineWidth = 0.8; for (let k = 0; k < 9; k++) { const a = k / 9 * 6.2832; x.beginPath(); x.moveTo(Math.cos(a) * 3, Math.sin(a) * 3); x.lineTo(Math.cos(a) * 5, Math.sin(a) * 5); x.stroke(); } paintBall(x, 3.6, col); return; }
+  if (kind === "fungus") { x.save(); x.translate(3.5, -2); paintBall(x, 2.6, col); x.restore(); paintBall(x, 4, col); return; }
+  if (kind === "bact") { x.strokeStyle = mixCol(col, "#ffffff", 0.3); x.globalAlpha = 0.5; x.lineWidth = 0.7; x.beginPath(); x.moveTo(-6, 0); for (let k = 1; k <= 5; k++) x.lineTo(-6 - k * 0.9, Math.sin(k * 1.5) * 1.3); x.stroke(); x.globalAlpha = 1; }
+  const g = x.createLinearGradient(0, -3, 0, 3); g.addColorStop(0, mixCol(col, "#ffffff", 0.5)); g.addColorStop(0.45, col); g.addColorStop(1, mixCol(col, "#000000", 0.45));
+  x.fillStyle = g; x.beginPath(); kind === "bact" ? x.roundRect(-6, -3, 12, 6, 3) : x.ellipse(0, 0, 6.5, 3.6, 0, 0, 6.2832); x.fill(); x.strokeStyle = mixCol(col, "#000000", 0.45); x.lineWidth = 0.6; x.stroke();
+  if (kind !== "bact") { x.fillStyle = mixCol(col, "#000000", 0.4); x.beginPath(); x.arc(1, 0, 1.4, 0, 6.2832); x.fill(); }
+  x.fillStyle = "rgba(255,255,255,0.5)"; x.beginPath(); x.ellipse(-1.5, -1.6, 3, 0.7, 0, 0, 6.2832); x.fill();
+}
+// an antibody: a Y-shaped protein; the tips of the two arms are the binding sites that fit one antigen
+function paintAntibody(x) {
+  x.lineCap = "round"; const arm = (w2, col) => { x.strokeStyle = col; x.lineWidth = w2; x.beginPath(); x.moveTo(0, 5); x.lineTo(0, 0); x.lineTo(-4, -4); x.moveTo(0, 0); x.lineTo(4, -4); x.stroke(); };
+  arm(2.8, "#a8862e"); arm(1.7, "#ffd166"); arm(0.6, "rgba(255,255,255,0.7)");
+  for (const s of [-1, 1]) { x.fillStyle = "#fff1c2"; x.beginPath(); x.arc(s * 4.4, -4.4, 1.1, 0, 6.2832); x.fill(); }
+}
+// a phagocyte: a big pale cell with a lobed nucleus and granules, reaching out with pseudopodia
+function paintPhagocyte(x, r) {
+  const g = x.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r); g.addColorStop(0, "rgba(255,255,255,0.92)"); g.addColorStop(0.7, "rgba(228,230,250,0.75)"); g.addColorStop(1, "rgba(175,180,220,0.8)");
+  x.fillStyle = g; x.beginPath(); for (let k = 0; k <= 40; k++) { const a = k / 40 * 6.2832, rr = r * (1 + 0.1 * Math.max(0, Math.sin(3 * a + 1)) ** 3 + 0.04 * Math.sin(7 * a)); x.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } x.fill();
+  x.strokeStyle = "rgba(255,255,255,0.8)"; x.lineWidth = 0.8; x.stroke();
+  x.fillStyle = "#8a7ad8"; for (const [a, b, rr] of [[0.05, -0.2, 0.3], [0.35, 0.05, 0.27], [0.1, 0.3, 0.25]]) { x.beginPath(); x.arc(a * r, b * r, rr * r, 0, 6.2832); x.fill(); }
+  x.fillStyle = "rgba(255,190,220,0.8)"; const rr = K.rng(2); for (let k = 0; k < 8; k++) { const a = rr() * 6.2832, d = r * (0.45 + 0.35 * rr()); x.beginPath(); x.arc(Math.cos(a) * d, Math.sin(a) * d, 0.9, 0, 6.2832); x.fill(); }
+}
+// a plasma cell (a B lymphocyte making antibodies): round, blue, with its nucleus off to one side
+function paintPlasma(x) { paintBall(x, 7, "#5ad1ff"); x.fillStyle = "rgba(20,60,110,0.55)"; x.beginPath(); x.arc(-2.2, 1.6, 3.2, 0, 6.2832); x.fill(); }
+// the tissue and a capillary along the bottom: painted once per size
+function paintTissue(x, w, h) {
+  const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#22101a"); g.addColorStop(1, "#140910"); x.fillStyle = g; x.fillRect(0, 0, w, h);
+  const rng = K.rng(5);
+  for (let i = 0; i < 40; i++) { const cx = rng() * w, cy = 40 + rng() * (h - 140), a = rng() * 3, cg = x.createRadialGradient(cx - 8, cy - 6, 2, cx, cy, 30);
+    cg.addColorStop(0, "rgba(255,190,190,.20)"); cg.addColorStop(1, "rgba(255,150,160,.06)"); x.fillStyle = cg; x.beginPath(); x.ellipse(cx, cy, 30, 20, a, 0, 6.3); x.fill();
+    x.strokeStyle = "rgba(255,190,200,.12)"; x.lineWidth = 1; x.stroke(); x.fillStyle = "rgba(170,90,140,.22)"; x.beginPath(); x.arc(cx + 3, cy, 6, 0, 6.3); x.fill(); }    // body cells, each with its nucleus
+  paintBokeh(x, 0, 0, w, h - 80, 30, "255,190,210", 13);
+  // the capillary: a tube, lit along the top and shaded below, with red blood cells inside
+  const t = x.createLinearGradient(0, h - 80, 0, h - 30); t.addColorStop(0, "rgba(230,80,95,.55)"); t.addColorStop(0.3, "rgba(200,40,60,.38)"); t.addColorStop(1, "rgba(90,10,25,.6)"); x.fillStyle = t; x.fillRect(0, h - 80, w, 50);
+  x.fillStyle = "rgba(255,200,205,.35)"; x.fillRect(0, h - 80, w, 1.5);
+  for (let k = 0; k < w / 26; k++) { const cx = k * 26 + rng() * 10, cy = h - 55 + (rng() - 0.5) * 22, rg = x.createRadialGradient(cx - 2, cy - 2, 0.5, cx, cy, 7); rg.addColorStop(0, "rgba(255,120,120,.55)"); rg.addColorStop(1, "rgba(150,20,40,.45)"); x.fillStyle = rg; x.beginPath(); x.ellipse(cx, cy, 7, 4.5, rng(), 0, 6.3); x.fill(); x.fillStyle = "rgba(110,10,30,.35)"; x.beginPath(); x.ellipse(cx, cy, 3, 1.8, 0, 0, 6.3); x.fill(); }
+}
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function draw(dt) {
-  const c = cv.ctx, w = cv.w, h = cv.h, st = stateAt(day), path = PATHOGENS[P.pathogen]; c.fillStyle = "#1a0d14"; c.fillRect(0, 0, w, h);
-  // tissue cells and a capillary
-  const rng = K.rng(5); for (let i = 0; i < 40; i++) { c.fillStyle = "rgba(255,170,170,.12)"; c.beginPath(); c.ellipse(rng() * w, 40 + rng() * (h - 140), 30, 20, rng() * 3, 0, 6.3); c.fill(); }
-  c.fillStyle = "rgba(200,40,60,.35)"; c.fillRect(0, h - 80, w, 50); TX(c, "capillary: phagocytes, lymphocytes and antibodies arrive in the blood", 14, h - 86, "#ffb0b8", "left", "11.5px");
+  const c = cv.ctx, w = cv.w, h = cv.h, st = stateAt(day), path = PATHOGENS[P.pathogen]; 
+  // tissue cells and a capillary (one ready-made picture)
+  c.drawImage(K.fx.sprite("tissue|" + w + "x" + h, w, h, paintTissue), 0, 0, w, h); TX(c, "capillary: phagocytes, lymphocytes and antibodies arrive in the blood", 14, h - 86, "#ffb0b8", "left", "11.5px");
   // pathogens (number ∝ load), antibodies (Y shapes ∝ level), plasma cells (∝ clone, log)
-  const nP = Math.min(260, Math.round(st.P * 40)), nA = Math.min(160, Math.round(st.A * 12)), nC = Math.min(30, Math.round(Math.log10(1 + st.C) * 6)), pr = K.rng(11);
-  for (let i = 0; i < nP; i++) { const x = (pr() * w + Math.sin(day * 2 + i) * 6), y = 40 + pr() * (h - 150); const clump = st.A > 0.3 && i % 3 === 0; c.fillStyle = path.col; if (P.pathogen === "virus") { c.beginPath(); c.arc(x, y, 3.5, 0, 6.3); c.fill(); } else { c.beginPath(); c.ellipse(x + (clump ? 4 : 0), y, 6, 3, i, 0, 6.3); c.fill(); } }
-  for (let i = 0; i < nA; i++) { const x = pr() * w, y = 40 + pr() * (h - 150); c.strokeStyle = "#ffd166"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, y + 5); c.lineTo(x, y); c.lineTo(x - 4, y - 4); c.moveTo(x, y); c.lineTo(x + 4, y - 4); c.stroke(); c.lineWidth = 1; }
-  for (let i = 0; i < nC; i++) { const x = 30 + (i * 37) % (w - 60), y = h - 70 + (i % 2) * 18; c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(x, y, 7, 0, 6.3); c.fill(); TX(c, "B", x, y + 4, "#0a1020", "center", "600 9px"); }
+  const pSpr = ART.get("path" + P.pathogen + path.col, 18, x => paintPathogen(x, P.pathogen, path.col)), nP = Math.min(260, Math.round(st.P * 40)), nA = Math.min(160, Math.round(st.A * 12)), nC = Math.min(30, Math.round(Math.log10(1 + st.C) * 6)), pr = K.rng(11);
+  for (let i = 0; i < nP; i++) { const x = (pr() * w + Math.sin(day * 2 + i) * 6), y = 40 + pr() * (h - 150); const clump = st.A > 0.3 && i % 3 === 0; ART.put(c, pSpr, x + (clump ? 4 : 0), y, P.pathogen === "virus" ? 0 : i); }
+  const abSpr = ART.get("antibody", 14, paintAntibody); for (let i = 0; i < nA; i++) { const x = pr() * w, y = 40 + pr() * (h - 150); c.drawImage(abSpr, x - 7, y - 7, 14, 14); }
+  for (let i = 0; i < nC; i++) { const x = 30 + (i * 37) % (w - 60), y = h - 70 + (i % 2) * 18; ART.put(c, ART.get("plasma", 18, paintPlasma), x, y); TX(c, "B", x + 1, y + 3, "#0a1020", "center", "600 9px"); }
+  const phSpr = ART.get("phago", 34, x => paintPhagocyte(x, 14)), phSh = ART.get("shadow", 36, paintShadow);
   // phagocytes chase the nearest pathogen positions (drawn as big cells)
-  for (const ph of cells) { const tx = 0.5 + 0.4 * Math.sin(day * 0.7 + ph.x * 9), ty = 0.4 + 0.3 * Math.cos(day * 0.5 + ph.y * 7); ph.x += (tx - ph.x) * 0.01; ph.y += (ty - ph.y) * 0.01; c.fillStyle = "rgba(240,240,255,.8)"; c.beginPath(); c.arc(ph.x * w, 40 + ph.y * (h - 160), 13, 0, 6.3); c.fill(); c.fillStyle = "#8a7ad8"; c.beginPath(); c.arc(ph.x * w + 3, 40 + ph.y * (h - 160) - 2, 5, 0, 6.3); c.fill(); }
+  for (const ph of cells) { const tx = 0.5 + 0.4 * Math.sin(day * 0.7 + ph.x * 9), ty = 0.4 + 0.3 * Math.cos(day * 0.5 + ph.y * 7); ph.x += (tx - ph.x) * 0.01; ph.y += (ty - ph.y) * 0.01; const px = ph.x * w, py = 40 + ph.y * (h - 160); c.drawImage(phSh, px - 15, py - 12, 36, 36); c.drawImage(phSpr, px - 17, py - 17, 34, 34); }
+  K.fx.vignette(c, w, h, 0.4);
   const ill = st.P > 1; TX(c, `Day ${day.toFixed(1)}: ${ill ? "ILL (symptoms)" : st.P > 0.01 ? "infected, no symptoms yet" : "healthy"}`, 14, 26, ill ? "#ff6b81" : "#7ee787", "left", "600 15px");
   TX(c, "white: phagocytes · coloured: pathogens · yellow Y: antibodies · blue B: plasma cells (lymphocytes)", 14, h - 10, "#c8a0a8", "left", "11px");
   const ev = SCENES[P.scene].ev.filter(e => e.t <= day && e.t > day - 1.5); for (const e of ev) TX(c, { infect: "⚠ pathogens enter", vaccine: "💉 vaccine", passive: "💉 antibodies injected", antibiotic: "💊 antibiotics" }[e.type], w / 2, 60, "#ffd166", "center", "600 16px");

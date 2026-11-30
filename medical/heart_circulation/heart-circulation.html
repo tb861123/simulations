@@ -1246,24 +1246,67 @@ function moveParts(dt) {
     if (p.x >= 1) { p.k = CH[(CH.indexOf(p.k) + 1) % 8]; p.x = Math.min(0.3, (p.x - 1) * 4 + Math.random() * 0.03); } else if (p.x < 0) { p.k = CH[(CH.indexOf(p.k) + 7) % 8]; p.x = 0.97 + Math.random() * 0.029; }
   }
 }
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
+   hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
+   needed. Light comes from the top left: balls are bright there and dark at the far edge, and things cast a
+   soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  // a sprite w × h CSS pixels, painted by paint(ctx, w, h) with (0, 0) at its centre (cached by key and size)
+  get(key, w, paint, h = w) { return K.fx.sprite(key + "|" + w.toFixed(1) + "x" + h.toFixed(1), w, h, (x) => { x.translate(w / 2, h / 2); paint(x, w, h); }); },
+  // stamp sprite s centred at (x, y), turned through angle a (its size is the size it was made at, times k)
+  put(c, s, x, y, a = 0, k = 1) { const w = s.cw * k, h = s.ch * k; if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom, an ion, a small molecule) drawn into another picture, centred on (0, 0)
+function paintBall(x, r, col) { const s = K.fx.ball(col, r, { shadow: 0 }); x.drawImage(s, -s.half, -s.halfY, s.cw, s.ch); }
+// a soft round shadow, to draw under a thing, a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.scale(1, h / w); x.fillStyle = g; x.fillRect(-w / 2, -w / 2, w, w); }
+// soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// The lungs: two spongy lobes full of tiny air sacs, wrapped in capillaries (painted once per size)
+function paintLungs(x, w, h) {
+  for (const sd of [-1, 1]) { x.save(); x.translate(sd * w * 0.1, 0); x.scale(1.7, 1);
+    const p = new Path2D(); p.moveTo(0, -h * 0.46); p.bezierCurveTo(sd * w * 0.2, -h * 0.4, sd * w * 0.22, h * 0.3, sd * w * 0.12, h * 0.46); p.quadraticCurveTo(-sd * w * 0.05, h * 0.42, -sd * w * 0.08, h * 0.2); p.bezierCurveTo(-sd * w * 0.04, 0, -sd * w * 0.08, -h * 0.4, 0, -h * 0.46);   // a lobe: rounded top, broad base, flatter inner side
+    const g = x.createRadialGradient(-w * 0.06, -h * 0.15, 2, 0, 0, w * 0.24); g.addColorStop(0, "rgba(255,190,205,0.30)"); g.addColorStop(1, "rgba(150,90,140,0.12)");
+    x.fillStyle = g; x.fill(p); x.save(); x.clip(p); const rr = K.rng(sd > 0 ? 3 : 5);
+    for (let k = 0; k < 90; k++) { x.strokeStyle = "rgba(255,220,235,0.14)"; x.lineWidth = 0.8; x.beginPath(); x.arc((rr() - 0.5) * w * 0.44, (rr() - 0.5) * h * 0.92, 1.5 + rr() * 3, 0, 6.2832); x.stroke(); }   // air sacs (alveoli)
+    x.restore(); x.strokeStyle = "rgba(200,170,220,0.35)"; x.lineWidth = 1; x.stroke(p); x.restore(); }
+}
+// The body's tissues: a fine branching network of capillaries, spreading out from one side and joining up on the other
+function paintTissue(x, w, h) {
+  const g = x.createRadialGradient(0, 0, 4, 0, 0, w / 2); g.addColorStop(0, "rgba(210,130,120,0.20)"); g.addColorStop(1, "rgba(210,130,120,0)"); x.fillStyle = g; x.save(); x.scale(1, h / w); x.beginPath(); x.arc(0, 0, w / 2, 0, 6.2832); x.fill(); x.restore();
+  const rr = K.rng(9); x.lineCap = "round";
+  const br = (bx, by, a, len, wd, d, col) => { if (d > 4) return; const ex = bx + Math.cos(a) * len, ey = by + Math.sin(a) * len; x.strokeStyle = col; x.lineWidth = wd; x.beginPath(); x.moveTo(bx, by); x.lineTo(ex, ey); x.stroke(); for (const s of [-0.5, 0.5]) br(ex, ey, a + s + (rr() - 0.5) * 0.3, len * 0.7, wd * 0.7, d + 1, col); };
+  br(w * 0.45, 0, Math.PI, w * 0.16, 2.2, 0, "rgba(232,62,62,0.28)"); br(-w * 0.45, 0, 0, w * 0.16, 2.2, 0, "rgba(72,112,232,0.28)");
+}
 const cv = ui.canvas(() => { });
 const RED = [232, 62, 62], BLUE = [72, 112, 232], mix = f => `rgb(${RED.map((r, i) => Math.round(BLUE[i] + (r - BLUE[i]) * f)).join()})`;
 const oxy = (k, x) => k === "la" || k === "lv" || k === "pv" ? 1 : k === "sa" ? (x < 0.72 ? 1 : 1 - (x - 0.72) / 0.28) : k === "pa" ? (x < 0.62 ? 0 : (x - 0.62) / 0.38) : 0;
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, S = Math.min(h / 4.62, w / 6.2), cx = w * 0.47, cy = h * 0.548, X = x => cx + x * S, Y = y => cy + y * S, q = [0, 0, 0, 0], Vv = circ.V, Pr = circ.Pr, Q = circ.Q;
-  c.fillStyle = "#070a12"; c.fillRect(0, 0, w, h);
+  // background: a dark gradient with soft out-of-focus blobs for depth (painted once per size)
+  c.drawImage(K.fx.sprite("hbg|" + w + "x" + h, w, h, (x) => { const g = x.createRadialGradient(w * 0.47, h * 0.5, 20, w * 0.47, h * 0.5, Math.hypot(w, h) * 0.6); g.addColorStop(0, "#111526"); g.addColorStop(1, "#05070d"); x.fillStyle = g; x.fillRect(0, 0, w, h); paintBokeh(x, 0, 0, w, h, 40, "200,120,140", 4); }), 0, 0, w, h);
   // the lungs and the body, each drawn as one bed of fine vessels
-  const bed = (x, y, rx, ry, label, col) => { c.fillStyle = col; c.beginPath(); c.ellipse(X(x), Y(y), rx * S, ry * S, 0, 0, 6.3); c.fill(); c.fillStyle = "rgba(220,228,245,.75)"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(label, X(x), Y(y) + 4); };
-  bed(0, -2.05, 1.05, 0.34, "LUNGS: oxygen in, carbon dioxide out", "rgba(120,150,210,.16)"); bed(0, 1.62, 1.2, 0.3, "BODY: oxygen delivered to the tissues", "rgba(210,130,120,.14)");
+  const bed = (x, y, rx, ry, label, col) => { const W = 2 * rx * S, H = 2 * ry * S, art = col === "lungs" ? K.fx.sprite("lungs|" + Math.round(W), W, H * 1.5, (q, a, b) => { q.translate(a / 2, b / 2); paintLungs(q, a, b); }) : K.fx.sprite("tissue|" + Math.round(W), W, H, (q, a, b) => { q.translate(a / 2, b / 2); paintTissue(q, a, b); }); c.drawImage(art, X(x) - art.cw / 2, Y(y) - art.ch / 2, art.cw, art.ch); c.fillStyle = "rgba(220,228,245,.75)"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(label, X(x), Y(y) + 4); };
+  bed(0, -2.05, 1.05, 0.34, "LUNGS: oxygen in, carbon dioxide out", "lungs"); bed(0, 1.62, 1.2, 0.3, "BODY: oxygen delivered to the tissues", "body");
   // the vessels as tubes
   c.lineCap = "round"; c.lineJoin = "round";
-  for (const [k, wd] of [["sa", 0.2], ["sv", 0.26], ["pa", 0.19], ["pv", 0.2]]) { const p = ROUTE[k]; for (let i = 1; i < p.length; i++) { c.strokeStyle = mix(oxy(k, cum[k][i] / pathLen[k])).replace("rgb", "rgba").replace(")", ",.26)"); c.lineWidth = wd * S * (k === "sa" ? 0.9 + 0.25 * (Pr.sa - 80) / 40 : 1); c.beginPath(); c.moveTo(X(p[i - 1][0]), Y(p[i - 1][1])); c.lineTo(X(p[i][0]), Y(p[i][1])); c.stroke(); } }
+  for (const [k, wd] of [["sa", 0.2], ["sv", 0.26], ["pa", 0.19], ["pv", 0.2]]) { const p = ROUTE[k]; for (let i = 1; i < p.length; i++) { c.strokeStyle = mix(oxy(k, cum[k][i] / pathLen[k])).replace("rgb", "rgba").replace(")", ",.26)"); const lw = wd * S * (k === "sa" ? 0.9 + 0.25 * (Pr.sa - 80) / 40 : 1); c.lineWidth = lw; c.beginPath(); c.moveTo(X(p[i - 1][0]), Y(p[i - 1][1])); c.lineTo(X(p[i][0]), Y(p[i][1])); c.stroke();
+      // the vessel wall: a darker edge and a pale shine along the upper side, so each vessel reads as a tube
+      c.save(); c.strokeStyle = "rgba(255,255,255,0.10)"; c.lineWidth = lw * 0.22; c.translate(-lw * 0.18, -lw * 0.18); c.stroke(); c.restore(); } }
   // the heart muscle
   const { ev, ea } = circ.activation(), sq = 1 - 0.035 * ev; c.fillStyle = `rgb(${Math.round(128 + 40 * ev)},${Math.round(46 + 8 * ev)},58)`; c.beginPath();
   c.moveTo(X(0), Y(-0.72)); c.bezierCurveTo(X(0.5), Y(-1.02), X(1.02 * sq), Y(-0.78), X(0.98 * sq), Y(-0.2)); c.bezierCurveTo(X(0.95 * sq), Y(0.45), X(0.52), Y(0.98 * sq), X(0.12), Y(1.02 * sq));
   c.bezierCurveTo(X(-0.4), Y(0.9 * sq), X(-0.95 * sq), Y(0.42), X(-1.0 * sq), Y(-0.22)); c.bezierCurveTo(X(-1.02 * sq), Y(-0.8), X(-0.5), Y(-1.02), X(0), Y(-0.72)); c.fill();
+  // light from the top left makes the muscle look rounded
+  const hl = c.createRadialGradient(X(-0.35), Y(-0.45), S * 0.05, X(0), Y(0.05), S * 1.15); hl.addColorStop(0, "rgba(255,210,210,0.30)"); hl.addColorStop(0.45, "rgba(255,255,255,0)"); hl.addColorStop(1, "rgba(0,0,0,0.45)"); c.fillStyle = hl; c.fill();
+
   // the four chambers: their size follows the volume of blood in them
-  const chamber = (x, y, rx, ry, V, V0, o, rot) => { const f = Math.pow(Math.max(V, 5) / V0, 0.45); c.fillStyle = "#1c0a10"; c.beginPath(); c.ellipse(X(x), Y(y), rx * S * f, ry * S * f, rot, 0, 6.3); c.fill(); c.fillStyle = mix(o).replace("rgb", "rgba").replace(")", ",.33)"); c.fill(); };
+  const chamber = (x, y, rx, ry, V, V0, o, rot) => { const f = Math.pow(Math.max(V, 5) / V0, 0.45); c.fillStyle = "#1c0a10"; c.beginPath(); c.ellipse(X(x), Y(y), rx * S * f, ry * S * f, rot, 0, 6.3); c.fill(); c.fillStyle = mix(o).replace("rgb", "rgba").replace(")", ",.33)"); c.fill();
+    const ins = c.createRadialGradient(X(x) + rx * S * f * 0.3, Y(y) + ry * S * f * 0.3, 0, X(x), Y(y), Math.max(rx, ry) * S * f); ins.addColorStop(0.6, "rgba(0,0,0,0)"); ins.addColorStop(1, "rgba(0,0,0,0.5)"); c.fillStyle = ins; c.fill(); };     // a shadowed rim: the chamber is a hollow inside the muscle
   chamber(-0.6, -0.42, 0.27, 0.24, Vv.ra, 55, 0, 0); chamber(0.56, -0.44, 0.26, 0.22, Vv.la, 60, 1, 0); chamber(-0.4, 0.24, 0.3, 0.44, Vv.rv, 120, 0, 0.25); chamber(0.36, 0.24, 0.24, 0.45, Vv.lv, 120, 1, -0.2);
   // the conduction system (Advanced): pacemaker, relay and the fibres that carry the signal to the ventricles
   if (ui.level === "adv") { const a = circ.activation(), tv = circ.tc - a.pr, lit = (on) => on ? "#fff7b0" : "rgba(255,240,150,.25)"; c.lineWidth = 2; c.strokeStyle = lit(circ.tc < 0.09); c.beginPath(); c.moveTo(X(-0.78), Y(-0.7)); c.quadraticCurveTo(X(-0.4), Y(-0.75), X(-0.03), Y(-0.1)); c.stroke();
@@ -1271,7 +1314,7 @@ function draw() {
     c.fillStyle = lit(circ.tc < 0.06); c.beginPath(); c.arc(X(-0.78), Y(-0.7), 5, 0, 6.3); c.fill(); c.fillStyle = lit(circ.tc > 0.06 && tv < 0.02); c.beginPath(); c.arc(X(-0.03), Y(-0.1), 5, 0, 6.3); c.fill();
     c.fillStyle = "rgba(255,247,176,.85)"; c.font = "10.5px Segoe UI,sans-serif"; c.textAlign = "right"; c.fillText("SAN", X(-0.84), Y(-0.74)); c.textAlign = "left"; c.fillText("AVN", X(0.03), Y(-0.14)); }
   // blood
-  for (const p of parts) { along(p.k, p.x, q); const L = Math.hypot(q[2], q[3]) || 1, wd = (p.k === "lv" || p.k === "rv" ? 0.15 : p.k === "la" || p.k === "ra" ? 0.13 : p.k === "sv" ? 0.1 : 0.075) * S * (p.k === "sa" && p.x > 0.75 || p.k === "pa" && p.x > 0.65 ? 2.6 : 1); c.fillStyle = mix(oxy(p.k, p.x)); c.beginPath(); c.arc(X(q[0]) - q[3] / L * p.off * wd, Y(q[1]) + q[2] / L * p.off * wd, 2.3, 0, 6.3); c.fill(); }
+  for (const p of parts) { along(p.k, p.x, q); const L = Math.hypot(q[2], q[3]) || 1, wd = (p.k === "lv" || p.k === "rv" ? 0.15 : p.k === "la" || p.k === "ra" ? 0.13 : p.k === "sv" ? 0.1 : 0.075) * S * (p.k === "sa" && p.x > 0.75 || p.k === "pa" && p.x > 0.65 ? 2.6 : 1); K.fx.stamp(c, K.fx.ball(mix(Math.round(oxy(p.k, p.x) * 8) / 8), 2.4, { shadow: 0 }), X(q[0]) - q[3] / L * p.off * wd, Y(q[1]) + q[2] / L * p.off * wd); }      // each dot is a little shaded red cell: bright red full of oxygen, blue without
   // the valves: two flaps that swing open with the flow
   const valve = (x, y, ang, flow, name, lx, ly) => { const open = K.clamp(flow / 60, 0, 1), wd = 0.13 * S, a = ang + Math.PI / 2; c.strokeStyle = flow < -1 ? "#ffd166" : "#f4f0e6"; c.lineWidth = 2.6; for (const s of [-1, 1]) { const hx = X(x) + Math.cos(a) * wd * s, hy = Y(y) + Math.sin(a) * wd * s, th = a + Math.PI * (s > 0 ? 1 : 0) + s * open * 1.25; c.beginPath(); c.moveTo(hx, hy); c.lineTo(hx + Math.cos(th) * wd * 0.95, hy + Math.sin(th) * wd * 0.95); c.stroke(); }
     c.fillStyle = flow < -1 ? "#ffd166" : "rgba(220,228,245,.7)"; c.font = "10.5px Segoe UI,sans-serif"; c.textAlign = lx < 0 ? "right" : "left"; c.fillText(name + (flow < -1 ? " (leaking!)" : ""), X(x + lx), Y(y + ly)); };
@@ -1284,6 +1327,7 @@ function draw() {
   // the ECG, like a hospital monitor
   const ex = w - 262, ey = h - 84, ew = 250, eh = 72; c.fillStyle = "rgba(4,10,8,.85)"; c.strokeStyle = "#1f4a38"; c.lineWidth = 1; c.beginPath(); c.roundRect(ex, ey, ew, eh, 8); c.fill(); c.stroke(); c.strokeStyle = "#58f0a0"; c.lineWidth = 1.6; c.beginPath(); const t1 = circ.t; ecg.forEach((e, i) => { const px = ex + ew - 6 - (t1 - e[0]) / 3 * (ew - 12), py = ey + eh * 0.68 - e[1] * eh * 0.5; i ? c.lineTo(px, py) : c.moveTo(px, py); }); c.stroke();
   c.fillStyle = "#58f0a0"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("ECG" + (ui.level === "adv" ? "  (P · QRS · T)" : ""), ex + 8, ey + 14); c.textAlign = "right"; c.fillText("♥ " + Math.round(circ.beat.hr || P.hr), ex + ew - 8, ey + 14);
+  K.fx.vignette(c, w, h, 0.4);
   if (flash.s1 > 0 || flash.s2 > 0) { c.fillStyle = `rgba(255,255,255,${Math.max(flash.s1, flash.s2)})`; c.font = "600 15px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(flash.s1 > flash.s2 ? "lub" : "dub", X(0), Y(1.22)); flash.s1 -= 0.03; flash.s2 -= 0.03; }
 }
 // a drawn ECG that keeps time with the model: P wave as the atria fire, QRS as the ventricles fire, T as they recover
