@@ -1036,6 +1036,73 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    fifth and third fit best. Comparing the notes of a melody with these
    KEY PROFILES for all 24 keys (a correlation) finds the most likely key.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
+/* Piano keys (appearance only): ivory white keys with a rounded lip at the front, glossy black keys raised
+   above them with a shadow. Each key size and colour is drawn once and then copied. */
+function pianoKey(c, x, y, w, h, col, black) {
+  const W = Math.max(2, Math.round(w)), H = Math.round(h), im = LOOK.sprite(`key${W}x${H}|${col}|${black ? 1 : 0}`, W + 6, H + 6, g => {
+    if (black) { g.fillStyle = "rgba(0,0,0,.45)"; LOOK.rr(g, 3, 3, W, H, 3); g.fill(); const kg = g.createLinearGradient(0, 0, 0, H); kg.addColorStop(0, LOOK.shade(col, 0.25)); kg.addColorStop(0.85, col); kg.addColorStop(1, LOOK.shade(col, 0.3)); g.fillStyle = kg; LOOK.rr(g, 0, 0, W, H, 3); g.fill(); g.fillStyle = "rgba(255,255,255,.16)"; LOOK.rr(g, W * 0.18, 2, W * 0.64, H * 0.7, 2); g.fill(); }
+    else { const kg = g.createLinearGradient(0, 0, 0, H); kg.addColorStop(0, LOOK.shade(col, -0.12)); kg.addColorStop(0.12, col); kg.addColorStop(0.92, col); kg.addColorStop(1, LOOK.shade(col, -0.3)); g.fillStyle = kg; LOOK.rr(g, 0, 0, W, H, 3); g.fill(); g.fillStyle = "rgba(0,0,0,.12)"; g.fillRect(W - 1.5, 0, 1.5, H); }
+  });
+  c.drawImage(im, x, y, W + 6, H + 6);
+}
 const LET = "CDEFGAB", NAT = [0, 2, 4, 5, 7, 9, 11];
 const accStr = a => ({ "-2": "𝄫", "-1": "♭", "0": "", "1": "♯", "2": "𝄪" })[a];
 const freq = m => 440 * Math.pow(2, (m - 69) / 12);
@@ -1151,8 +1218,8 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function keyboard(c, x0, y0, w, h, on, hl) { const whites = [], wk = w / 15; let wi = 0; for (let m = 60; m <= 84; m++) if (NAT.includes(m % 12)) { whites.push([m, x0 + wi * wk]); wi++; }
-  for (const [m, x] of whites) { c.fillStyle = on.has(m) ? (hl === m ? "#ffd166" : "#7ee787") : "#e8e8e8"; c.fillRect(x, y0, wk - 2, h); }
-  for (let m = 60; m <= 84; m++) if (!NAT.includes(m % 12)) { const prev = whites.find(q => q[0] === m - 1); if (!prev) continue; c.fillStyle = on.has(m) ? (hl === m ? "#ffd166" : "#2f9e5a") : "#222"; c.fillRect(prev[1] + wk * 0.65, y0, wk * 0.65, h * 0.6); } }
+  LOOK.shadow(c, x0, y0, w, h, 4, { blur: 12, dy: 6 }); for (const [m, x] of whites) pianoKey(c, x, y0, wk - 2, h, on.has(m) ? (hl === m ? "#ffd166" : "#7ee787") : "#f2f2ee", false);
+  for (let m = 60; m <= 84; m++) if (!NAT.includes(m % 12)) { const prev = whites.find(q => q[0] === m - 1); if (!prev) continue; pianoKey(c, prev[1] + wk * 0.65, y0, wk * 0.65, h * 0.6, on.has(m) ? (hl === m ? "#d9a520" : "#2f9e5a") : "#151821", true); } }
 function trebleStave(c, x0, x1, y0, sp) { c.strokeStyle = "#8fa0bf"; for (let i = 0; i < 5; i++) { c.beginPath(); c.moveTo(x0, y0 + i * sp); c.lineTo(x1, y0 + i * sp); c.stroke(); } c.fillStyle = "#cfd8ea"; c.font = `${sp * 4.2}px serif`; c.textAlign = "left"; c.fillText("𝄞", x0 + 4, y0 + 4 * sp + sp * 0.6); return s => y0 + 4 * sp - (s.letter + 7 * s.oct - 30) * sp / 2; }
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
@@ -1161,18 +1228,18 @@ function draw() {
     keyboard(c, 24, 60, Math.min(w - 48, 620), 110, new Set(notes), hl);
     const steps = notes.slice(1).map((m, i) => m - notes[i]); TX(c, "Steps: " + steps.map(stepName).join(" "), 24, 200, "#ffd166", "left", "600 14px");
     const y = trebleStave(c, 24, Math.min(w - 24, 700), 240, 10), dx = (Math.min(w - 24, 700) - 90) / sp.length;
-    sp.forEach((s, i) => { const x = 90 + i * dx, yy = y(s); if (s.letter + 7 * s.oct <= 28) { c.strokeStyle = "#8fa0bf"; c.beginPath(); c.moveTo(x - 10, y({ letter: 0, oct: 4 })); c.lineTo(x + 10, y({ letter: 0, oct: 4 })); c.stroke(); } c.fillStyle = notes[i] === hl ? "#ffd166" : "#eef2f8"; c.beginPath(); c.ellipse(x, yy, 6.5, 4.6, -0.35, 0, 6.3); c.fill(); if (s.acc) { c.font = "16px serif"; c.textAlign = "right"; c.fillText(accStr(s.acc), x - 9, yy + 5); } TX(c, LET[s.letter] + accStr(s.acc), x, 320, "#cfd8ea", "center", "12px"); });
+    sp.forEach((s, i) => { const x = 90 + i * dx, yy = y(s); if (s.letter + 7 * s.oct <= 28) { c.strokeStyle = "#8fa0bf"; c.beginPath(); c.moveTo(x - 10, y({ letter: 0, oct: 4 })); c.lineTo(x + 10, y({ letter: 0, oct: 4 })); c.stroke(); } c.fillStyle = notes[i] === hl ? "#ffd166" : "#eef2f8"; { const nc = c.fillStyle, ng = c.createRadialGradient(x - 2.5, yy - 2, 0.5, x, yy, 7); ng.addColorStop(0, "#fff"); ng.addColorStop(1, LOOK.shade(nc, -0.3)); c.fillStyle = ng; c.beginPath(); c.ellipse(x, yy, 6.5, 4.6, -0.35, 0, 6.3); c.fill(); c.fillStyle = nc; } if (s.acc) { c.font = "16px serif"; c.textAlign = "right"; c.fillText(accStr(s.acc), x - 9, yy + 5); } TX(c, LET[s.letter] + accStr(s.acc), x, 320, "#cfd8ea", "center", "12px"); });
   } else { const idx = playing === "mel" ? Math.min(mel.length - 1, Math.floor((performance.now() - play0) / 1000 / rate)) : mel.length - 1, upto = mel.slice(0, idx + 1), est = bestKey(upto.slice(-P.win)), f = MODS[P.mod][1], k2 = f ? f(P.key) : null, truth = k2 != null && idx >= P.n / 2 ? k2 : P.key;
     TX(c, `Melody in ${keyName(P.key)}${k2 != null ? ", modulating " + MODS[P.mod][0] + ` (${keyName(k2)})` : ""}`, 24, 34, "#eef2f8", "left", "600 15px");
     // the circle of fifths: majors outside, relative minors inside
     const cx = w * 0.24, cy = h * 0.55, R1 = Math.min(150, h * 0.36), R2 = R1 * 0.62, rel = new Set(related(P.key));
-    for (let k = 0; k < 12; k++) { const a = -Math.PI / 2 + k * Math.PI / 6; [[k, R1], [k + 12, R2]].forEach(([kk, R]) => { const x = cx + R * Math.cos(a), y = cy + R * Math.sin(a), isT = kk === truth, isE = kk === est; c.fillStyle = isE ? "#ffd166" : isT ? "rgba(126,231,135,.35)" : rel.has(kk) ? "rgba(90,209,255,.18)" : "#16203a"; c.beginPath(); c.arc(x, y, kk < 12 ? 21 : 17, 0, 6.3); c.fill(); if (isT) { c.strokeStyle = "#7ee787"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1; } TX(c, kk < 12 ? KNAMES[kk] : MNAMES[kk - 12].toLowerCase(), x, y + 4, isE ? "#0b1020" : "#eef2f8", "center", kk < 12 ? "600 13px" : "11.5px"); }); }
+    for (let k = 0; k < 12; k++) { const a = -Math.PI / 2 + k * Math.PI / 6; [[k, R1], [k + 12, R2]].forEach(([kk, R]) => { const x = cx + R * Math.cos(a), y = cy + R * Math.sin(a), isT = kk === truth, isE = kk === est; c.fillStyle = isE ? "#ffd166" : isT ? "rgba(126,231,135,.35)" : rel.has(kk) ? "rgba(90,209,255,.18)" : "#16203a"; const fc = c.fillStyle; LOOK.disc(c, x, y, kk < 12 ? 21 : 17, fc.startsWith("#") ? fc : "#1c2742"); if (!fc.startsWith("#")) { c.fillStyle = fc; c.beginPath(); c.arc(x, y, kk < 12 ? 21 : 17, 0, 6.3); c.fill(); } c.beginPath(); c.arc(x, y, kk < 12 ? 21 : 17, 0, 6.3); if (isT) { c.strokeStyle = "#7ee787"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1; } TX(c, kk < 12 ? KNAMES[kk] : MNAMES[kk - 12].toLowerCase(), x, y + 4, isE ? "#0b1020" : "#eef2f8", "center", kk < 12 ? "600 13px" : "11.5px"); }); }
     TX(c, "yellow: the computer's estimate · green ring: the true key now · blue: keys related to the starting key", 24, h - 14, "#8fa0bf", "left", "11px");
     // the melody as a piano roll
     const x0 = w * 0.48, x1 = w - 20, y0 = 60, y1 = h * 0.62, dx = (x1 - x0) / mel.length, lo = 58, hi = 86, Y = m => y1 - (m - lo) / (hi - lo) * (y1 - y0);
     c.strokeStyle = "#1f2c47"; for (let m = lo; m <= hi; m++) if (m % 12 === 0) { c.beginPath(); c.moveTo(x0, Y(m)); c.lineTo(x1, Y(m)); c.stroke(); TX(c, "C" + (m / 12 - 1), x0 - 4, Y(m) + 4, "#8fa0bf", "right", "10px"); }
     if (k2 != null) { c.fillStyle = "rgba(255,255,255,.05)"; c.fillRect(x0 + dx * P.n / 2, y0, x1 - x0 - dx * P.n / 2, y1 - y0); TX(c, "after the modulation", x0 + dx * P.n / 2 + 4, y0 + 12, "#8fa0bf", "left", "10.5px"); }
-    mel.forEach((m, i) => { const inKey = keyScale(i >= P.n / 2 && k2 != null ? k2 : P.key).includes(m % 12); c.fillStyle = i === idx && playing ? "#ffd166" : i <= idx ? (inKey ? "#5ad1ff" : "#ff7b9c") : "#3a4a6b"; c.fillRect(x0 + i * dx + 1, Y(m) - 4, dx - 2, 8); });
+    mel.forEach((m, i) => { const inKey = keyScale(i >= P.n / 2 && k2 != null ? k2 : P.key).includes(m % 12); c.fillStyle = i === idx && playing ? "#ffd166" : i <= idx ? (inKey ? "#5ad1ff" : "#ff7b9c") : "#3a4a6b"; LOOK.rr(c, x0 + i * dx + 1, Y(m) - 4, dx - 2, 8, 3); c.fill(); });
     TX(c, `Notes heard: ${idx + 1} · estimate from the last ${Math.min(P.win, idx + 1)} notes: ${keyName(est)}`, x0, y1 + 26, est === truth ? "#7ee787" : "#ffb454", "left", "600 12.5px");
   }
   ui.hud("");

@@ -1055,6 +1055,80 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    is built in: the interesting question is what changes when you change
    the choices.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
+/* A drawn person from the waist up (appearance only): shaded shoulders in a shirt colour, neck, head and hair.
+   Drawn once for each size and colour and then copied. (x, y) is the middle of the shoulders' base; s is the
+   height of the figure; k picks one of four skin tones and hair styles. */
+const SKINS = ["#e0ac85", "#8d5a3b", "#c68b63", "#f1c9a5"], HAIRS = ["#3b2a1f", "#1b1410", "#6b4a2b", "#b07a3a"];
+function bust(c, x, y, s, shirt, k = 0, a = 1) {
+  k = ((k % 4) + 4) % 4; const S = Math.round(s), W = Math.ceil(S * 0.9);
+  const im = LOOK.sprite(`bust${S}|${shirt}|${k}`, W, S + 2, (g) => { const cx = W / 2, hr = S * 0.2;
+    const sg = g.createLinearGradient(0, S * 0.45, 0, S); sg.addColorStop(0, LOOK.shade(shirt, 0.18)); sg.addColorStop(1, LOOK.shade(shirt, -0.3)); g.fillStyle = sg;
+    g.beginPath(); g.moveTo(cx - S * 0.42, S); g.quadraticCurveTo(cx - S * 0.44, S * 0.5, cx, S * 0.5); g.quadraticCurveTo(cx + S * 0.44, S * 0.5, cx + S * 0.42, S); g.closePath(); g.fill();   /* shoulders */
+    g.fillStyle = LOOK.shade(SKINS[k], -0.2); g.fillRect(cx - hr * 0.4, S * 0.38, hr * 0.8, S * 0.14);                                                                       /* neck */
+    const hg = g.createRadialGradient(cx - hr * 0.35, S * 0.27 - hr * 0.4, hr * 0.1, cx, S * 0.27, hr); hg.addColorStop(0, LOOK.shade(SKINS[k], 0.35)); hg.addColorStop(1, LOOK.shade(SKINS[k], -0.25));
+    g.fillStyle = hg; g.beginPath(); g.arc(cx, S * 0.27, hr, 0, 6.2832); g.fill();                                                                                         /* head */
+    g.fillStyle = HAIRS[k]; g.beginPath(); g.arc(cx, S * 0.25, hr * 1.04, Math.PI * 1.02, Math.PI * 1.98); g.quadraticCurveTo(cx, S * 0.2, cx - hr * 1.02, S * 0.27); g.fill();   /* hair */
+  });
+  const o = c.globalAlpha; c.globalAlpha = o * a; c.drawImage(im, x - W / 2, y - S, W, S + 2); c.globalAlpha = o;
+}
 const clamp = K.clamp, ln = Math.log;
 // ---------------- a. Malthus's world (one step = one year) ----------------
 const ALPHA = 0.5, N0 = 4;    // α: how fast returns diminish; N₀: the population (millions) when A = 1 gives food per head 1
@@ -1226,6 +1300,8 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, { title: "Population (millions)", xLabel: "year", yMin: 0 });
 const chB = K.chart(ui.dock, { title: "Food per head", xLabel: "year", yMin: 0 });
 const FONT = "Segoe UI,system-ui,sans-serif", people = m => (Math.round(m * 1000) * 1000).toLocaleString("en-GB");   // millions → "1,150,000"
+// ploughed furrows and a few tufts, drawn once for each field size and laid over the crop colour
+function furrows(w, h) { return LOOK.sprite(`furrow${Math.round(w)}x${Math.round(h)}`, w, h, g => { g.strokeStyle = "rgba(0,0,0,.22)"; g.lineWidth = 1.2; for (let y = 3; y < h; y += 4) { g.beginPath(); g.moveTo(1, y); g.quadraticCurveTo(w / 2, y - 1.5, w - 1, y); g.stroke(); } g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(0, 0, w, Math.min(4, h * 0.2)); g.fillStyle = "rgba(0,0,0,.18)"; g.fillRect(0, h - 2, w, 2); }); }
 function drawMalthus(c, w, h) {
   // left: the Malthus diagram (birth and death rates against food per head); right: the village
   const L = 70, T = 50, W = Math.min(w * 0.55, w - 360), H = h - 110, x0 = 0.5, x1 = 2.2, yr0 = 0, yr1 = 0.06;
@@ -1250,10 +1326,10 @@ function drawMalthus(c, w, h) {
   const vx = L + W + 50, vw = w - vx - 30; if (vw < 150) return;
   c.font = "600 14px " + FONT; c.fillStyle = "#eef2f8"; c.fillText(`${M.year}: the same land, ${M.N.toFixed(1)} million people`, vx, T - 18);
   const rows = 8, cols = 8, fw = vw / cols, fh = (H * 0.45) / rows;
-  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { c.fillStyle = `hsl(${45 + 50 * clamp(M.h - 0.7, 0, 0.6)}, 55%, ${22 + 18 * clamp(M.h, 0, 1.4) / 1.4}%)`; c.fillRect(vx + j * fw + 1, T + i * fh + 1, fw - 2, fh - 2); }
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { c.fillStyle = `hsl(${45 + 50 * clamp(M.h - 0.7, 0, 0.6)}, 55%, ${22 + 18 * clamp(M.h, 0, 1.4) / 1.4}%)`; LOOK.rr(c, vx + j * fw + 1, T + i * fh + 1, fw - 2, fh - 2, 3); c.fill(); c.drawImage(furrows(fw - 2, fh - 2), vx + j * fw + 1, T + i * fh + 1, fw - 2, fh - 2); }   /* each field: its crop colour (greener and fuller with a better harvest) under ploughed furrows */
   c.fillStyle = "#aab6cc"; c.font = "12px " + FONT; c.fillText(`harvest ${Math.round(M.h * 100)}% of normal`, vx, T + rows * fh + 16);
   const n = Math.round(M.N / 0.05), pr = Math.max(2, Math.min(5, Math.sqrt(vw * H * 0.4 / Math.max(1, n)) / 2.6)), per = Math.max(1, Math.floor(vw / (pr * 2.6)));
-  for (let i = 0; i < Math.min(n, 900); i++) { const px = vx + (i % per) * pr * 2.6 + pr, py = T + rows * fh + 34 + Math.floor(i / per) * pr * 2.6; if (py > T + H + 30) break; c.fillStyle = M.y < 0.7 ? "#ff8a95" : M.y > 1.2 ? "#7fe3a0" : "#dfe6f3"; c.beginPath(); c.arc(px, py, pr, 0, 6.3); c.fill(); }
+  for (let i = 0; i < Math.min(n, 900); i++) { const px = vx + (i % per) * pr * 2.6 + pr, py = T + rows * fh + 34 + Math.floor(i / per) * pr * 2.6; if (py > T + H + 30) break; LOOK.ball(c, px, py, pr, M.y < 0.7 ? "#ff8a95" : M.y > 1.2 ? "#7fe3a0" : "#dfe6f3"); }
 }
 function drawIreland(c, w, h) {
   const f = IR.food, yr = IR.year; c.font = "600 15px " + FONT; c.fillStyle = "#eef2f8"; c.textAlign = "left";
@@ -1263,7 +1339,7 @@ function drawIreland(c, w, h) {
   if (f) {
     const bx = 30, by = 90, bw = Math.min(w - 380, 620), unit = bw / Math.max(f.need * 1.15, f.potato + f.kept + f.stopped + f.relief + f.exported);
     c.fillStyle = "#eef2f8"; c.font = "600 13px " + FONT; c.fillText(`Food in ${f.yr} (millions of people fed for a year)`, bx, by - 10);
-    let x = bx; const seg = (v, col, lab) => { if (v <= 0.005) return; c.fillStyle = col; c.fillRect(x, by, v * unit, 34); if (v * unit > 60) { c.fillStyle = "#0b1020"; c.font = "12px " + FONT; c.fillText(lab, x + 5, by + 21); } x += v * unit; };
+    let x = bx; const seg = (v, col, lab) => { if (v <= 0.005) return; LOOK.card(c, x, by, v * unit, 34, { r: 4, fill: col, blur: 6, dy: 2, alpha: 0.4 }); if (v * unit > 60) { c.fillStyle = "#0b1020"; c.font = "12px " + FONT; c.fillText(lab, x + 5, by + 21); } x += v * unit; };
     seg(f.potato, "#c9a96a", "potatoes " + f.potato.toFixed(1)); seg(f.kept, "#7fb3e3", "other food " + f.kept.toFixed(1)); seg(f.stopped, "#9be15d", "exports kept"); seg(f.relief, "#c58cff", "relief " + f.relief.toFixed(1));
     if (f.exported) { c.globalAlpha = 0.5; c.fillStyle = "#ff8a95"; c.fillRect(x + 4, by + 6, f.exported * unit, 22); c.globalAlpha = 1; c.fillStyle = "#ff8a95"; c.font = "12px " + FONT; c.fillText("exported →", x + 8, by + 21); }
     c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.setLineDash([5, 3]); c.beginPath(); c.moveTo(bx + f.need * unit, by - 4); c.lineTo(bx + f.need * unit, by + 40); c.stroke(); c.setLineDash([]);
@@ -1272,13 +1348,13 @@ function drawIreland(c, w, h) {
   }
   // people: one figure = 100,000. Alive, died in the Famine (excess), emigrated in the Famine
   const gx = 30, gy = 190, cell = Math.max(10, Math.min(24, (w - 360) / 22)), per = Math.floor((w - 360) / cell);
-  const fig = (x, y, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y - 4, cell * 0.2, 0, 6.3); c.fill(); c.fillRect(x - cell * 0.18, y - 1, cell * 0.36, cell * 0.38); };
+  const fig = (x, y, col) => bust(c, x, y + cell * 0.38, cell * 0.85, col, Math.floor(x / 5) + Math.floor(y / 7));   /* one person: a drawn figure in the colour of their fate */
   const alive = Math.round(IR.N * 10), died = Math.round(IR.dead * 10), gone = Math.round(IR.gone * 10);
   c.fillStyle = "#eef2f8"; c.font = "600 13px " + FONT; c.fillText("Each figure = 100,000 people", gx, gy - 12);
   let k = 0; const place = (n, col) => { for (let i = 0; i < n; i++, k++) fig(gx + (k % per) * cell + cell / 2, gy + Math.floor(k / per) * cell * 1.4 + cell, col); };
   place(alive, "#dfe6f3"); k = Math.ceil(k / per) * per + per; place(died, "#ff5d6c"); place(gone, "#5ab0ff");
   // tally box
-  const tx = w - 300, ty = 190; c.fillStyle = "rgba(20,27,46,0.9)"; c.fillRect(tx, ty - 20, 270, 140); c.strokeStyle = "#3a4560"; c.strokeRect(tx, ty - 20, 270, 140);
+  const tx = w - 300, ty = 190; LOOK.card(c, tx, ty - 20, 270, 140, { r: 10, fill: "#141b2e", stroke: "#3a4560" });
   c.font = "13px " + FONT; const line = (t, v, col, i) => { c.fillStyle = col; c.fillText(t, tx + 12, ty + 6 + i * 24); c.textAlign = "right"; c.fillText(v, tx + 258, ty + 6 + i * 24); c.textAlign = "left"; };
   line("population now", IR.N.toFixed(2) + " million", "#dfe6f3", 0); line("excess deaths 1845–51", people(IR.dead), "#ff8a95", 1); line("emigrated 1845–51", people(IR.gone), "#5ab0ff", 2);
   c.fillStyle = "#aab6cc"; c.font = "12px " + FONT; c.fillText("Historians: about 1 million died and", tx + 12, ty + 82); c.fillText("over 1 million emigrated (1845–51)", tx + 12, ty + 98);
