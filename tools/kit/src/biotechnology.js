@@ -134,10 +134,31 @@ function newFerm() { ferm = ferment({ T: P.fT, pH: P.pH, O2: P.O2 }); fermT = 0;
 function newHerd() { herd = breed({ h2: P.h2, sel: P.sel, gens: 10 }, K.rng(Date.now() % 9973)); }
 
 // ---------------- Drawing ----------------
-const cv = ui.canvas(() => { });
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
+const cv = ui.canvas(() => { }); stageLabels(cv);   // sharp text labels over the stage (K.labels)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
-function draw(t) {
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; putText(c, s, x, y); };   // words on the stage become sharp labels (see putText)
+function draw(t) { labFrame(cv);   // a new frame of stage labels
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
   if (P.view === "glass") {
     const r = photo(P.L, P.C, P.T), s = season(P), gy = h * 0.78; c.fillStyle = `rgba(255,230,140,${0.05 + 0.25 * P.L / 100})`; c.fillRect(40, 40, w * 0.6, gy - 40); c.strokeStyle = "rgba(200,230,255,.6)"; c.lineWidth = 2; c.beginPath(); c.moveTo(40, gy); c.lineTo(40, 100); c.lineTo(40 + w * 0.3, 40); c.lineTo(40 + w * 0.6, 100); c.lineTo(40 + w * 0.6, gy); c.stroke(); c.lineWidth = 1;
