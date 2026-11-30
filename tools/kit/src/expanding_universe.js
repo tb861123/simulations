@@ -120,7 +120,19 @@ function makeField() { field = []; for (let i = 0; i < 70; i++) field.push({ x: 
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 let fieldView = { cx: 0, cy: 0, R: 1 };
 K.pointer(cv.el, { down: (x, y) => { if (P.view !== "grid") return; const { cx, cy, R } = fieldView; let best = null, bd = 400; for (const f of field) { const fx = cx + (f.x - observer.x) * scaleA * R, fy = cy + (f.y - observer.y) * scaleA * R, d = (fx - x) ** 2 + (fy - y) ** 2; if (d < bd) { bd = d; best = f; } } if (best) { observer = best; ui.tip("You are now standing on this galaxy: everything else still moves away from you.", 3000); } } });
 function spectrum(c, x, y, w, h, z, label) {
@@ -140,12 +152,14 @@ function galaxyArt(hue, spiral) { return K.fx.sprite("eu-gal|" + hue + "|" + spi
   const gr = g.createRadialGradient(0, 0, 0, 0, 0, 18); gr.addColorStop(0, "rgba(255,250,235,1)"); gr.addColorStop(0.25, `hsla(${hue},70%,75%,0.8)`); gr.addColorStop(1, `hsla(${hue},70%,60%,0)`); g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 18, 0, 6.3); g.fill();
   if (spiral) { g.strokeStyle = `hsla(${hue},80%,80%,0.5)`; g.lineWidth = 2; for (const a0 of [0, Math.PI]) { g.beginPath(); for (let t = 0; t < 1; t += 0.05) { const r = 3 + 14 * t, a = a0 + t * 4; g.lineTo(r * Math.cos(a), r * Math.sin(a)); } g.stroke(); } }
 }); }
+let obsGlide = null;   // where the picture is centred: it glides (K.tween) to a galaxy you click, instead of jumping
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(skyArt(w, h), 0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(skyArt(w, h), 0, 0, w, h); lab.begin();
+  if (!obsGlide) obsGlide = K.tween({ x: observer.x, y: observer.y }, { time: 0.6 }); const obs = obsGlide.to({ x: observer.x, y: observer.y }).value;
   if (P.view === "grid") {
     const cx = w * 0.32, cy = h * 0.5, R = Math.min(w * 0.3, h * 0.45); fieldView = { cx, cy, R };
-    c.strokeStyle = "rgba(120,140,200,0.18)"; for (let k = -10; k <= 10; k++) { const off = k * 0.2 * scaleA * R; c.beginPath(); c.moveTo(cx + off - observer.x * scaleA * R, 0); c.lineTo(cx + off - observer.x * scaleA * R, h); c.stroke(); c.beginPath(); c.moveTo(0, cy + off - observer.y * scaleA * R); c.lineTo(w * 0.64, cy + off - observer.y * scaleA * R); c.stroke(); }
-    for (const f of field) { const fx = cx + (f.x - observer.x) * scaleA * R, fy = cy + (f.y - observer.y) * scaleA * R; if (fx < 0 || fx > w * 0.64 || fy < 0 || fy > h) continue; const dd = Math.hypot(f.x - observer.x, f.y - observer.y); if (f === observer) K.fx.stamp(c, K.fx.glow("#ffd166", f.s + 1.5), fx, fy); else { const gs = f.s * 3.2; c.drawImage(galaxyArt(Math.round(f.hue / 10) * 10, Math.round(f.hue) % 3 !== 0), fx - gs, fy - gs, gs * 2, gs * 2); } if (f !== observer && dd > 0.05) { const vx = (f.x - observer.x) / dd, vy = (f.y - observer.y) / dd, L = dd * 30; c.strokeStyle = "rgba(255,138,112,0.6)"; c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx + vx * L, fy + vy * L); c.stroke(); } }
+    c.strokeStyle = "rgba(120,140,200,0.18)"; for (let k = -10; k <= 10; k++) { const off = k * 0.2 * scaleA * R; c.beginPath(); c.moveTo(cx + off - obs.x * scaleA * R, 0); c.lineTo(cx + off - obs.x * scaleA * R, h); c.stroke(); c.beginPath(); c.moveTo(0, cy + off - obs.y * scaleA * R); c.lineTo(w * 0.64, cy + off - obs.y * scaleA * R); c.stroke(); }
+    for (const f of field) { const fx = cx + (f.x - obs.x) * scaleA * R, fy = cy + (f.y - obs.y) * scaleA * R; if (fx < 0 || fx > w * 0.64 || fy < 0 || fy > h) continue; const dd = Math.hypot(f.x - obs.x, f.y - obs.y); if (f === observer) K.fx.stamp(c, K.fx.glow("#ffd166", f.s + 1.5), fx, fy); else { const gs = f.s * 3.2; c.drawImage(galaxyArt(Math.round(f.hue / 10) * 10, Math.round(f.hue) % 3 !== 0), fx - gs, fy - gs, gs * 2, gs * 2); } if (f !== observer && dd > 0.05) { const vx = (f.x - obs.x) / dd, vy = (f.y - obs.y) / dd, L = dd * 30; c.strokeStyle = "rgba(255,138,112,0.6)"; c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx + vx * L, fy + vy * L); c.stroke(); } }
     K.fx.vignette(c, w, h, 0.3);
     TX(c, "Click a galaxy to stand on it · arrows: speed away from you (∝ distance)", 14, 22, "#eef2f8", "left", "600 12.5px");
     TX(c, `scale factor ${scaleA.toFixed(2)}`, 14, h - 14, "#7d8aa5", "left", "11px");
@@ -161,6 +175,7 @@ function draw() {
     if (ui.level === "adv") L(`relativistic: 1 + z = √((1 + β)/(1 − β)) → z = ${z.toFixed(3)} ${P.beta > 0.1 ? "(v = cz is no longer accurate)" : ""}`, "#c9a0ff");
     L(`distance by Hubble's law: d = v/H₀ = ${(P.beta * C / P.H0).toFixed(0)} Mpc`, "#7fe3a0");
   }
+  lab.end();
 }
 
 // ---------------- Charts ----------------
