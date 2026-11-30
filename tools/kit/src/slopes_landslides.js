@@ -238,11 +238,31 @@ function tick(dt) {
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// ---------------- Artwork helpers (look only: none of this changes the model) ----------------
+// Fixed scenery is painted ONCE with K.fx.sprite (cached by size) and copied each frame with drawImage.
+const hash = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+function vGrad(c, y0, y1, a, b) { const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, a); g.addColorStop(1, b); return g; }
+function backdrop(c, w, h, wet) {
+  c.drawImage(K.fx.sprite("sl-sky|" + w + "|" + h + "|" + wet, w, h, g => {
+    g.fillStyle = vGrad(g, 0, h, wet ? "#1a2230" : "#0c1630", wet ? "#3a4656" : "#2c4568"); g.fillRect(0, 0, w, h);
+    // distant hills, paler with distance
+    for (const [base, amp, col] of [[0.5, 0.12, wet ? "#3a4652" : "#2e4660"], [0.62, 0.1, wet ? "#2e3a40" : "#27404a"]]) { g.fillStyle = col; g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 12) g.lineTo(x, h * (base - amp * (0.5 + 0.5 * Math.sin(x / 110 + base * 9) * Math.cos(x / 47)))); g.lineTo(w, h); g.fill(); }
+  }), 0, 0, w, h);
+}
+// a rock texture (cracks and grains) used to fill cut-away faces, painted once
+function rockTex(col) { return K.fx.sprite("sl-rock|" + col, 256, 256, g => { g.fillStyle = col; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 260; i++) { g.fillStyle = hash(i) > 0.5 ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.14)"; g.beginPath(); g.ellipse(hash(i * 3) * 256, hash(i * 5) * 256, 2 + 5 * hash(i * 7), 1 + 3 * hash(i * 9), hash(i) * 3, 0, 6.3); g.fill(); }
+  g.strokeStyle = "rgba(0,0,0,0.18)"; for (let k = 0; k < 9; k++) { g.beginPath(); g.moveTo(0, k * 30 + 8 * hash(k)); g.lineTo(256, k * 30 + 8 * hash(k + 1)); g.stroke(); } }); }
+function texFill(c, col) { return c.createPattern(rockTex(col), "repeat"); }
 function drawWeather(c, w, h) {
   const rk = ROCK[P.rock], x0 = 60, y0 = 120, bw = w * 0.42, bh = h - 200, lost = Math.min(60, (W.chem + W.ft + W.bio) / 20);
+  backdrop(c, w * 0.56, h, P.R > 1500);
   c.fillStyle = P.T < 0 ? "#2a3550" : P.R < 250 ? "#5a4a30" : "#1e3a2a"; c.fillRect(0, y0 + bh, w * 0.55, h - y0 - bh);
   // the outcrop: joints widen with freeze–thaw, a weathered rind grows with chemical weathering
-  c.fillStyle = rk.col; c.fillRect(x0, y0 + lost, bw, bh - lost);
+  c.fillStyle = texFill(c, rk.col); c.fillRect(x0, y0 + lost, bw, bh - lost);
+  c.fillStyle = vGrad(c, y0, y0 + bh, "rgba(255,255,255,0.12)", "rgba(0,0,0,0.3)"); c.fillRect(x0, y0 + lost, bw, bh - lost);   // lit from above
+  c.fillStyle = "rgba(0,0,0,0.3)"; c.beginPath(); c.moveTo(x0 + bw, y0 + lost); c.lineTo(x0 + bw + 14, y0 + lost - 9); c.lineTo(x0 + bw + 14, y0 + bh - 9); c.lineTo(x0 + bw, y0 + bh); c.fill();   // the shaded side of the block
+  c.fillStyle = "rgba(255,255,255,0.18)"; c.beginPath(); c.moveTo(x0, y0 + lost); c.lineTo(x0 + 14, y0 + lost - 9); c.lineTo(x0 + bw + 14, y0 + lost - 9); c.lineTo(x0 + bw, y0 + lost); c.fill();   // and its lit top
   const rind = Math.min(24, W.chem / 30); c.fillStyle = P.rock === "sandstone" ? "rgba(160,60,20,.6)" : "rgba(120,100,70,.55)"; c.fillRect(x0, y0 + lost, bw, rind);
   const jw = Math.min(10, 1 + W.ft / 60); c.fillStyle = "#0b1020";
   for (let j = 1; j < 4; j++) c.fillRect(x0 + bw * j / 4 - jw / 2, y0 + lost, jw, bh - lost);
@@ -265,32 +285,42 @@ function drawWeather(c, w, h) {
 function drawSlope(c, w, h) {
   const S = SOIL[P.soil], b = rad(P.beta), F = slopeNow().F, L = Math.min(w * 0.85, (h - 120) / Math.max(0.2, Math.sin(b))), xa = 50, ya = h - 50, xb = xa + L * Math.cos(b), yb = ya - L * Math.sin(b);
   const zpx = Math.min(70, P.z * 22), nx = Math.sin(b), ny = Math.cos(b);   // soil shown 22 px per metre (thicker than true scale)
-  c.fillStyle = "#3a3530"; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, yb); c.lineTo(xb, h); c.lineTo(xa, h); c.fill();   // bedrock
+  backdrop(c, w, h, P.rainOn);
+  // bedrock: a cut-away face with a rock texture. Behind it, the slope's surface going back into the
+  // distance (a "block diagram") so the slope reads as a real hillside rather than a flat line.
+  const D = 16, DY = 38;
+  c.fillStyle = "#4a6a3a"; c.beginPath(); c.moveTo(xa - nx * zpx, ya - ny * zpx); c.lineTo(xb - nx * zpx, yb - ny * zpx); c.lineTo(xb - nx * zpx + D, yb - ny * zpx - DY); c.lineTo(xa - nx * zpx + D, ya - ny * zpx - DY); c.fill();
+  c.fillStyle = vGrad(c, yb - DY, ya, "rgba(255,255,255,0.12)", "rgba(0,0,0,0.25)"); c.fill();
+  c.fillStyle = "#2a2622"; c.beginPath(); c.moveTo(xb, yb); c.lineTo(xb + D, yb - DY); c.lineTo(xb + D, h); c.lineTo(xb, h); c.fill();   // the shaded end face of the hill
+  c.fillStyle = texFill(c, "#3a3530"); c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, yb); c.lineTo(xb, h); c.lineTo(xa, h); c.fill();   // bedrock
   const sl = slope.failed ? slope.slip * L * 0.35 : 0, ox = -sl * Math.cos(b), oy = sl * Math.sin(b);
   // the soil layer above the slip surface (it slides down the slope when F < 1)
-  c.fillStyle = S.col; c.beginPath(); c.moveTo(xa + ox, ya + oy); c.lineTo(xb + ox, yb + oy); c.lineTo(xb + ox - nx * zpx, yb + oy - ny * zpx); c.lineTo(xa + ox - nx * zpx, ya + oy - ny * zpx); c.fill();
+  c.fillStyle = texFill(c, S.col); c.beginPath(); c.moveTo(xa + ox, ya + oy); c.lineTo(xb + ox, yb + oy); c.lineTo(xb + ox - nx * zpx, yb + oy - ny * zpx); c.lineTo(xa + ox - nx * zpx, ya + oy - ny * zpx); c.fill();
+  c.strokeStyle = "#5e9a48"; c.lineWidth = 3; c.beginPath(); c.moveTo(xb + ox - nx * zpx, yb + oy - ny * zpx); c.lineTo(xa + ox - nx * zpx, ya + oy - ny * zpx); c.stroke(); c.lineWidth = 1;   // turf on top
   if (slope.failed) { c.fillStyle = S.col; c.beginPath(); c.ellipse(xa + 40, ya - 6, 30 + 70 * slope.slip, 8 + 18 * slope.slip, 0, Math.PI, 0); c.fill(); }
   // water table inside the soil
   const wpx = zpx * P.m; c.fillStyle = "rgba(90,160,255,.45)"; c.beginPath(); c.moveTo(xa + ox, ya + oy); c.lineTo(xb + ox, yb + oy); c.lineTo(xb + ox - nx * wpx, yb + oy - ny * wpx); c.lineTo(xa + ox - nx * wpx, ya + oy - ny * wpx); c.fill();
   c.strokeStyle = slope.failed ? "#ff6b6b" : "#ffd166"; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, yb); c.stroke(); c.setLineDash([]);
   // vegetation: roots drawn to their depth (do they cross the slip surface?)
-  if (P.veg !== "none") for (let i = 1; i < 9; i++) { const u = i / 9, x = xa + ox + (xb - xa) * u - nx * zpx, y = ya + oy + (yb - ya) * u - ny * zpx, rd = Math.min(zpx + 10, VEG[P.veg].depth * 22); c.strokeStyle = "#8a6a3a"; c.beginPath(); c.moveTo(x, y); c.lineTo(x + nx * rd, y + ny * rd); c.stroke(); if (P.veg === "trees") { c.fillStyle = "#2f6a3a"; c.beginPath(); c.arc(x, y - 22, 12, 0, 6.3); c.fill(); c.fillStyle = "#6b4a2a"; c.fillRect(x - 2, y - 12, 4, 12); } else { c.fillStyle = "#4a9a4a"; c.fillRect(x - 6, y - 4, 12, 4); } }
+  if (P.veg !== "none") for (let i = 1; i < 9; i++) { const u = i / 9, x = xa + ox + (xb - xa) * u - nx * zpx, y = ya + oy + (yb - ya) * u - ny * zpx, rd = Math.min(zpx + 10, VEG[P.veg].depth * 22); c.strokeStyle = "#8a6a3a"; c.beginPath(); c.moveTo(x, y); c.lineTo(x + nx * rd, y + ny * rd); c.stroke(); if (P.veg === "trees") { c.fillStyle = "#6b4a2a"; c.fillRect(x - 2, y - 12, 4, 12); K.fx.stamp(c, K.fx.ball(i % 2 ? "#2f6a3a" : "#3a7a42", 12, { shadow: 0 }), x, y - 22); } else { c.fillStyle = "#4a9a4a"; c.fillRect(x - 6, y - 4, 12, 4); } }
   if (P.q > 0) { const x = xa + ox + (xb - xa) * 0.7 - nx * zpx, y = ya + oy + (yb - ya) * 0.7 - ny * zpx; c.fillStyle = "#c8c0b0"; c.fillRect(x - 16, y - 14 - P.q * 0.6, 32, 14 + P.q * 0.6); TX(c, `${P.q} kPa`, x, y - 20 - P.q * 0.6, "#eef2f8", "center", "11px"); }
-  if (P.rainOn && !slope.failed) { c.strokeStyle = "rgba(160,200,255,.6)"; for (let i = 0; i < 60; i++) { const x = (i * 97 + performance.now() * 0.3) % w, y = (i * 53 + performance.now() * 0.6) % (h * 0.6); c.beginPath(); c.moveTo(x, y); c.lineTo(x - 3, y + 10); c.stroke(); } }
+  if (P.rainOn && !slope.failed) { c.fillStyle = "rgba(60,70,90,0.5)"; c.fillRect(0, 0, w, 14); c.strokeStyle = "rgba(160,200,255,.6)"; for (let i = 0; i < 60; i++) { const x = (i * 97 + performance.now() * 0.3) % w, y = (i * 53 + performance.now() * 0.6) % (h * 0.6); c.beginPath(); c.moveTo(x, y); c.lineTo(x - 3, y + 10); c.stroke(); } }
   TX(c, `${S.name} · slope ${P.beta}° · slip surface ${P.z} m down (gold dashes) · ${VEG[P.veg].name}${VEG[P.veg].depth ? ` (roots to ${VEG[P.veg].depth} m)` : ""}`, 14, 26, "#eef2f8", "left", "600 14px");
   TX(c, slope.failed ? `FAILED (F fell below 1 at ${slope.at.beta}°, water table ${slope.at.m.toFixed(2)})` : `factor of safety F = ${F.toFixed(2)} ${F < 1.2 ? "· close to failing" : "· stable"}`, 14, 52, slope.failed ? "#ff6b6b" : F < 1.2 ? "#ffb347" : "#7ee787", "left", "600 16px");
 }
 function drawCliff(c, w, h) {
   const rk = CLIFF[P.crock], sc = Math.min(6, (h - 140) / (P.ch + 8)), sea = h - 70, top = sea - (P.ch + 4) * sc, fx = w * 0.55 - Math.min(w * 0.4, cliff.retreat * sc * 0.2);
-  c.fillStyle = "#123056"; c.fillRect(0, sea - 4 * sc * 0.3, w, h); c.fillStyle = "#29466e"; c.fillRect(0, sea, w, h - sea);
+  backdrop(c, w, h, false);
+  c.fillStyle = vGrad(c, sea - 4 * sc * 0.3, h, "#2a6aa8", "#0b2648"); c.fillRect(0, sea - 4 * sc * 0.3, w, h); c.fillStyle = "rgba(40,70,110,0.6)"; c.fillRect(0, sea, w, h - sea);
   // cliff body with the notch cut at the bottom (4 m high)
   const nH = 4 * sc, u = cliff.u * sc;
-  c.fillStyle = rk.col; c.beginPath(); c.moveTo(fx, top); c.lineTo(w, top); c.lineTo(w, h); c.lineTo(fx + u, h); c.lineTo(fx + u, sea); c.lineTo(fx + u, sea - nH); c.lineTo(fx, sea - nH); c.closePath(); c.fill();
+  c.fillStyle = texFill(c, rk.col); c.beginPath(); c.moveTo(fx, top); c.lineTo(w, top); c.lineTo(w, h); c.lineTo(fx + u, h); c.lineTo(fx + u, sea); c.lineTo(fx + u, sea - nH); c.lineTo(fx, sea - nH); c.closePath(); c.fill();
+  c.fillStyle = "rgba(0,0,0,0.25)"; c.fillRect(fx, top, 10, sea - nH - top);   // the cliff face is in shadow just below its lip
   c.fillStyle = "#2f6a3a"; c.fillRect(fx, top - 4, w - fx, 4);
   c.fillStyle = "#0b1020"; c.fillRect(fx, sea - nH, u, nH);
   if (cliff.fallAnim > 0) { const k = 1 - cliff.fallAnim; c.fillStyle = rk.col; for (let i = 0; i < 12; i++) c.fillRect(fx - 30 + i * 9, top + (sea - top) * k + (i % 3) * 8, 8, 8); }
   if (cliff.talus > 1) { const tw = Math.min(160, Math.sqrt(cliff.talus) * sc * 1.2); c.fillStyle = rk.col; c.globalAlpha = 0.85; c.beginPath(); c.moveTo(fx + u, sea); c.lineTo(fx - tw, sea); c.lineTo(fx + u, sea - tw * 0.5); c.fill(); c.globalAlpha = 1; }
-  for (let i = 0; i < 6; i++) { const x = fx - 220 + ((performance.now() * 0.05 + i * 40) % 220); c.strokeStyle = "#cfe3ff"; c.beginPath(); c.arc(x, sea - 6, 8, Math.PI, 0); c.stroke(); }
+  for (let i = 0; i < 6; i++) { const x = fx - 220 + ((performance.now() * 0.05 + i * 40) % 220); c.strokeStyle = "#cfe3ff"; c.beginPath(); c.arc(x, sea - 6, 8, Math.PI, 0); c.stroke(); K.fx.stamp(c, K.fx.glow("#eef6ff", 2), x, sea - 14, 0.5); }
   const F = cliffF(rk.st, P.ch, cliff.u);
   TX(c, `${rk.name} cliff · ${cliff.t.toFixed(0)} years · notch ${cliff.u.toFixed(1)} m deep (falls at about ${uCrit(rk.st, P.ch).toFixed(1)} m)`, 14, 26, "#eef2f8", "left", "600 14px");
   TX(c, `overhang factor of safety F = ${F === Infinity ? "∞" : F.toFixed(2)} · ${cliff.falls.length} rockfalls · cliff top retreated ${cliff.retreat.toFixed(1)} m`, 14, 50, F < 1.3 ? "#ffb347" : "#7ee787", "left", "600 14px");
@@ -299,8 +329,9 @@ function drawCliff(c, w, h) {
 function drawCreep(c, w, h) {
   const b = rad(P.cbeta), cx = 60, cy = h * 0.35, L = w - 120, dpx = 120, ex = 40;   // ex: creep drawn 40× bigger than true
   const dx = Math.cos(b), dy = Math.sin(b), nx = -Math.sin(b), ny = Math.cos(b), surf = s => [cx + s * dx, cy + s * dy];
-  c.fillStyle = "#3a3530"; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + L * dx, cy + L * dy); c.lineTo(cx + L * dx, h); c.lineTo(cx, h); c.fill();
-  c.fillStyle = "#6a5a40"; c.beginPath(); const [ax, ay] = surf(0), [bx, by] = surf(L); c.moveTo(ax, ay); c.lineTo(bx, by); c.lineTo(bx + nx * dpx, by + ny * dpx); c.lineTo(ax + nx * dpx, ay + ny * dpx); c.fill();
+  backdrop(c, w, h, false);
+  c.fillStyle = texFill(c, "#3a3530"); c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + L * dx, cy + L * dy); c.lineTo(cx + L * dx, h); c.lineTo(cx, h); c.fill();
+  c.fillStyle = texFill(c, "#6a5a40"); c.beginPath(); const [ax, ay] = surf(0), [bx, by] = surf(L); c.moveTo(ax, ay); c.lineTo(bx, by); c.lineTo(bx + nx * dpx, by + ny * dpx); c.lineTo(ax + nx * dpx, ay + ny * dpx); c.fill();
   const dispMM = d => creep.cyc * P.h0 * Math.max(0, 1 - d) * Math.tan(b), phase = creep.ph, heave = d => (phase < 0.5 ? phase * 2 : 2 - phase * 2) * P.h0 * Math.max(0, 1 - d);
   // fence posts: the top creeps more than the base, so they lean downhill
   for (let k = 1; k < 6; k++) {
@@ -328,7 +359,7 @@ function drawYears(c, w, h) {
   TX(c, `year ${Math.floor(S.day / 365) + 1}, day ${S.day % 365 + 1} · ${S.slides} landslide${S.slides === 1 ? "" : "s"} · today's rain ${today.toFixed(0)} mm`, 14, 26, "#eef2f8", "left", "600 14px");
   TX(c, "24 strips of hillside: green safe → red near failing, brown = fresh scar; blue = water table in each strip's soil (box = soil depth)", 14, 50, "#cfd8ea", "left", "12px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ weather: drawWeather, slope: drawSlope, cliff: drawCliff, creep: drawCreep, years: drawYears })[P.view](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ weather: drawWeather, slope: drawSlope, cliff: drawCliff, creep: drawCreep, years: drawYears })[P.view](c, w, h); K.fx.vignette(c, w, h, 0.25); }
 
 // ---------------- Charts and readings ----------------
 function charts() {
