@@ -1039,6 +1039,83 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    Men and women together form a MIXED population whose percentiles are
    not simply the average of the two.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
+/* A drawn person (appearance only). J holds the joints in canvas pixels: head (centre), neck, hip, and for each side
+   elbow/hand (eL, hL, eR, hR) and knee/foot (kL, fL, kR, fR). Limbs on the far side (L) are drawn first and a little
+   darker, so the figure looks solid. o: { s: size (head radius), shirt, shorts, skin, legs (skin colour of the legs), hair, shoes, ground: y of the floor } */
+function drawPerson(c, J, o = {}) {
+  const s = o.s || 12, shirt = o.shirt || "#3d7bd9", shorts = o.shorts || "#1d2b4a", skin = o.skin || "#e0ac85", hair = o.hair || "#3b2a1f", shoe = o.shoes || "#f2f4f8";
+  if (o.ground != null) LOOK.blob(c, (J.fL[0] + J.fR[0]) / 2, o.ground + 2, Math.abs(J.fL[0] - J.fR[0]) / 2 + s * 1.4, s * 0.45, 0.4);
+  c.lineCap = "round"; c.lineJoin = "round";
+  const limb = (a, b, d, col, wd) => { c.strokeStyle = col; c.lineWidth = wd; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(d[0], d[1]); c.stroke(); };
+  const legSkin = o.legs || skin, leg = (k, f, dark) => { limb(J.hip, k, f, LOOK.shade(legSkin, dark ? -0.25 : 0), s * 0.62); c.strokeStyle = LOOK.shade(shorts, dark ? -0.2 : 0); c.lineWidth = s * 0.8; c.beginPath(); c.moveTo(J.hip[0], J.hip[1]); c.lineTo(J.hip[0] + (k[0] - J.hip[0]) * 0.55, J.hip[1] + (k[1] - J.hip[1]) * 0.55); c.stroke(); c.fillStyle = LOOK.shade(shoe, dark ? -0.25 : 0); c.beginPath(); c.ellipse(f[0] + s * 0.2, f[1], s * 0.42, s * 0.24, 0, 0, 6.2832); c.fill(); };
+  const arm = (e, h, dark) => { limb(J.neck, e, h, LOOK.shade(skin, dark ? -0.25 : 0), s * 0.48); c.strokeStyle = LOOK.shade(shirt, dark ? -0.22 : 0); c.lineWidth = s * 0.62; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.25); c.lineTo(J.neck[0] + (e[0] - J.neck[0]) * 0.55, J.neck[1] + s * 0.25 + (e[1] - J.neck[1] - s * 0.25) * 0.55); c.stroke(); };
+  leg(J.kL, J.fL, true); arm(J.eL, J.hL, true);
+  // torso: a thick rounded stroke from neck to hip in the shirt colour, with a lighter stripe for roundness
+  c.strokeStyle = shirt; c.lineWidth = s * 1.15; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.2); c.lineTo(J.hip[0], J.hip[1] - s * 0.1); c.stroke();
+  c.strokeStyle = LOOK.shade(shirt, 0.22); c.lineWidth = s * 0.35; c.beginPath(); c.moveTo(J.neck[0] - s * 0.2, J.neck[1] + s * 0.35); c.lineTo(J.hip[0] - s * 0.2, J.hip[1] - s * 0.3); c.stroke();
+  leg(J.kR, J.fR, false); arm(J.eR, J.hR, false);
+  // head: shaded skin, hair on top
+  const [hx, hy] = J.head; c.strokeStyle = LOOK.shade(skin, -0.2); c.lineWidth = s * 0.5; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.3); c.lineTo(hx, hy); c.stroke(); LOOK.ball(c, hx, hy, s, skin); c.fillStyle = hair; c.beginPath(); c.arc(hx, hy - s * 0.1, s * 1.02, Math.PI * 1.05, Math.PI * 1.95); c.quadraticCurveTo(hx, hy - s * 0.55, hx - s * 0.98, hy - s * 0.32); c.fill();
+  c.lineCap = "butt";
+}
 // ---------------- Body dimensions (mm) for UK adults: mean and SD (based on published tables such as Pheasant's; rounded) ----------------
 const DIM = {
   stature: { name: "stature (height)", m: [1755, 70], f: [1625, 62], c: [1440, 70] },
@@ -1151,9 +1228,11 @@ const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillSty
 // a simple figure: stature H (mm), standing or sitting; scale s px per mm; feet at (x, y)
 function figure(c, x, y, s, who, pose, col, alpha = 1) {
   const H = who.stature, head = H * 0.13, sh = H * 0.82, hipY = H * 0.53, kneeY = who.pop - 25 + 25; c.globalAlpha = alpha; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = Math.max(2, 9 * s * 10); c.lineCap = "round";
-  const L = (a, b, d, e) => { c.beginPath(); c.moveTo(x + a * s, y - b * s); c.lineTo(x + d * s, y - e * s); c.stroke(); };
-  if (pose === "stand") { L(0, 0, 0, hipY); L(0, hipY, 0, sh); c.beginPath(); c.arc(x, y - (sh + head * 0.6) * s, head * 0.45 * s, 0, 6.3); c.fill(); L(0, sh, 0, who.elbow + 25); L(0, who.elbow + 25, 260, who.elbow + 25); }
-  else { const seat = who.seat; L(who.thigh || 450, 0, who.thigh || 450, kneeY); L(who.thigh || 450, kneeY, 0, seat); const back = seat + H * 0.31; L(0, seat, 0, back); c.beginPath(); c.arc(x, y - (back + head * 0.65) * s, head * 0.45 * s, 0, 6.3); c.fill(); L(0, back - 40, who.reach * 0.98, back - 120); }
+  // the same body measurements as before, now drawn as a person: P(a, b) is a point a mm forward and b mm up from the feet
+  const Pt = (a, b) => [x + a * s, y - b * s], r = head * 0.45 * s, o = { s: r, shirt: col, shorts: "#2a3550", skin: alpha < 1 ? "#9aa6bb" : "#e0ac85", hair: alpha < 1 ? "#6a7488" : "#3b2a1f", shoes: "#d8dde6" };
+  if (pose === "stand") { const el = who.elbow + 25; drawPerson(c, { head: Pt(0, sh + head * 0.6), neck: Pt(0, sh), hip: Pt(0, hipY), eL: Pt(-15, el), hL: Pt(230, el), eR: Pt(0, el), hR: Pt(260, el), kL: Pt(-20, hipY / 2), fL: Pt(-35, 0), kR: Pt(20, hipY / 2), fR: Pt(35, 0) }, Object.assign(o, { ground: alpha < 1 ? null : y })); }
+  else { const seat = who.seat, th = who.thigh || 450, back = seat + H * 0.31, arm = Pt(who.reach * 0.98, back - 120), sho = Pt(0, back - 40), el = [(sho[0] + arm[0]) / 2, (sho[1] + arm[1]) / 2 + 6 * s * 10];
+    drawPerson(c, { head: Pt(0, back + head * 0.65), neck: Pt(0, back), hip: Pt(0, seat), eL: el, hL: arm, eR: el, hR: arm, kL: Pt(th, kneeY), fL: Pt(th, 0), kR: Pt(th, kneeY), fR: Pt(th, 0) }, o); }
   c.lineCap = "butt"; c.lineWidth = 1; c.globalAlpha = 1;
 }
 function draw() {
@@ -1165,20 +1244,20 @@ function draw() {
   const you = mk(P.p), small = (() => { const o = {}; for (const k in DIM) o[k] = pct(k, "f", 5); return o; })(), big = (() => { const o = {}; for (const k in DIM) o[k] = pct(k, "m", 95); return o; })();
   const ok = b.fits(you, d), col = ok ? "#7ee787" : "#ff8a70";
   if (P.brief === "door") {
-    const dx = x0 + 140; c.fillStyle = "#3a2c1e"; c.fillRect(dx - 12, floor - d.a * s, 14, d.a * s); c.fillRect(dx + 240, floor - d.a * s, 14, d.a * s); c.fillRect(dx - 12, floor - d.a * s - 14, 266, 14); TX(c, `${d.a} mm`, dx + 120, floor - d.a * s - 22, "#ffd166", "center", "600 13px");
+    const dx = x0 + 140; c.fillStyle = "rgba(40,50,72,.5)"; c.fillRect(dx + 2, floor - d.a * s, 238, d.a * s); for (const [fx, fy, fw, fh] of [[dx - 12, floor - d.a * s, 14, d.a * s], [dx + 240, floor - d.a * s, 14, d.a * s], [dx - 12, floor - d.a * s - 14, 266, 14]]) LOOK.card(c, fx, fy, fw, fh, { r: 2, fill: "#6a4c30", blur: 6, dy: 2 });   /* a wooden door frame round a dim opening */ TX(c, `${d.a} mm`, dx + 120, floor - d.a * s - 22, "#ffd166", "center", "600 13px");
     figure(c, dx + 40, floor, s, small, "stand", "#8fa0bf", 0.35); figure(c, dx + 190, floor, s, big, "stand", "#8fa0bf", 0.35); figure(c, dx + 115, floor, s, you, "stand", col);
     if (!ok) TX(c, "ducks!", dx + 115, floor - (you.stature + 120) * s, "#ff8a70", "center", "600 13px");
   } else if (P.brief === "shelf") {
-    const seatH = 450, sx = x0; c.fillStyle = "#3a4a6b"; c.fillRect(sx - 20, floor - seatH * s, 70, 10); c.fillRect(sx - 20, floor - seatH * s, 10, 300 * s * -1 + 0); c.fillRect(sx - 24, floor - (seatH + 500) * s, 8, 500 * s);
-    const px = sx + d.a * s; c.fillStyle = "#ffd166"; c.fillRect(px, floor - (seatH + 420) * s, 18, 60); TX(c, `control ${d.a} mm away`, px + 24, floor - (seatH + 390) * s, "#ffd166", "left", "600 12px");
+    const seatH = 450, sx = x0; LOOK.card(c, sx - 20, floor - seatH * s, 70, 10, { r: 3, fill: "#4a5a7b" }); LOOK.card(c, sx - 24, floor - (seatH + 500) * s, 8, 500 * s, { r: 3, fill: "#4a5a7b" }); c.fillStyle = "#3a4a6b"; c.fillRect(sx + 30, floor - seatH * s + 10, 6, seatH * s - 10);   /* seat, backrest and leg */
+    const px = sx + d.a * s; LOOK.card(c, px, floor - (seatH + 420) * s, 18, 60, { r: 4, fill: "#ffd166" }); LOOK.ball(c, px + 9, floor - (seatH + 420) * s + 14, 5, "#ff6b81");   /* the control panel with a button */ TX(c, `control ${d.a} mm away`, px + 24, floor - (seatH + 390) * s, "#ffd166", "left", "600 12px");
     [[small, "#8fa0bf", 0.35], [big, "#8fa0bf", 0.35], [you, col, 1]].forEach(([q, cl, al]) => figure(c, sx, floor, s, Object.assign({}, q, { seat: seatH, thigh: 480 }), "sit", cl, al));
   } else if (P.brief === "chair") {
     const sx = x0 + 60; [[small, -0.2], [big, 0.2]].forEach(([q]) => {}); const seat = Math.max(d.a, Math.min(d.b, you.pop + 25));
-    c.fillStyle = "#3a4a6b"; c.fillRect(sx - 30, floor - seat * s - 6, 190, 10); c.fillRect(sx + 60, floor - seat * s, 10, seat * s); if (d.b > d.a) { c.fillStyle = "rgba(255,209,102,0.25)"; c.fillRect(sx + 50, floor - d.b * s, 30, (d.b - d.a) * s); TX(c, `adjusts ${d.a}–${d.b} mm`, sx + 170, floor - d.b * s, "#ffd166", "left", "600 12px"); } else TX(c, `seat ${d.a} mm`, sx + 170, floor - d.a * s, "#ffd166", "left", "600 12px");
+    c.fillStyle = "#3a4a6b"; c.fillRect(sx + 60, floor - seat * s, 10, seat * s); LOOK.card(c, sx - 30, floor - seat * s - 6, 190, 10, { r: 4, fill: "#4a5a7b" }); if (d.b > d.a) { c.fillStyle = "rgba(255,209,102,0.25)"; c.fillRect(sx + 50, floor - d.b * s, 30, (d.b - d.a) * s); TX(c, `adjusts ${d.a}–${d.b} mm`, sx + 170, floor - d.b * s, "#ffd166", "left", "600 12px"); } else TX(c, `seat ${d.a} mm`, sx + 170, floor - d.a * s, "#ffd166", "left", "600 12px");
     figure(c, sx, floor, s, Object.assign({}, you, { seat, thigh: 470 }), "sit", col);
     const gap = seat - (you.pop + 25); TX(c, gap > 20 ? "feet dangle: pressure under the thighs" : gap < -20 ? "knees too high" : "feet flat, thighs level", sx + 170, floor - seat * s + 24, col, "left", "12px");
   } else {
-    const wx = x0 + 120; c.fillStyle = "#3a4a6b"; c.fillRect(wx, floor - d.a * s, 280, 12); c.fillRect(wx + 10, floor - d.a * s, 10, d.a * s); c.fillRect(wx + 260, floor - d.a * s, 10, d.a * s); if (d.b > d.a) { c.fillStyle = "rgba(255,209,102,0.25)"; c.fillRect(wx, floor - d.b * s, 280, (d.b - d.a) * s); }
+    const wx = x0 + 120; c.fillStyle = "#3a4a6b"; c.fillRect(wx + 10, floor - d.a * s, 10, d.a * s); c.fillRect(wx + 260, floor - d.a * s, 10, d.a * s); LOOK.card(c, wx, floor - d.a * s, 280, 12, { r: 3, fill: "#8a6a48" });   /* a worktop on two legs */ if (d.b > d.a) { c.fillStyle = "rgba(255,209,102,0.25)"; c.fillRect(wx, floor - d.b * s, 280, (d.b - d.a) * s); }
     TX(c, d.b > d.a ? `${d.a}–${d.b} mm` : `${d.a} mm`, wx + 140, floor - d.b * s - 10, "#ffd166", "center", "600 13px");
     figure(c, wx - 30, floor, s, small, "stand", "#8fa0bf", 0.35); figure(c, wx - 70, floor, s, big, "stand", "#8fa0bf", 0.35); figure(c, wx - 50, floor, s, you, "stand", col);
   }
@@ -1187,7 +1266,7 @@ function draw() {
   const gx = w * 0.58, gw = w - gx - 20, gy = 104, gh = h - 180, dm = b.dim, vals = crowd.map(q => b.need(q)), lo = Math.min(...vals), hi = Math.max(...vals);
   TX(c, `${P.n} simulated users: ${DIM[dm].name}`, gx, gy - 14, "#eef2f8", "left", "600 12.5px");
   const X = v => gx + (v - lo) / (hi - lo || 1) * gw;
-  crowd.forEach((q, i) => { const f = b.fits(q, d); c.fillStyle = f ? "#7ee787" : "#ff5c5c"; c.globalAlpha = 0.75; c.beginPath(); c.arc(X(b.need(q)), gy + ((i * 37) % 97) / 97 * gh * 0.8 + 10, q.sex === "m" ? 3.2 : 2.6, 0, 6.3); c.fill(); }); c.globalAlpha = 1;
+  crowd.forEach((q, i) => { const f = b.fits(q, d); c.globalAlpha = 0.85; LOOK.ball(c, X(b.need(q)), gy + ((i * 37) % 97) / 97 * gh * 0.8 + 10, q.sex === "m" ? 3.4 : 2.8, f ? "#7ee787" : "#ff5c5c"); }); c.globalAlpha = 1;
   const lim = v => { c.strokeStyle = "#ffd166"; c.setLineDash([5, 3]); c.beginPath(); c.moveTo(X(v), gy); c.lineTo(X(v), gy + gh * 0.85); c.stroke(); c.setLineDash([]); };
   if (P.brief === "door") lim(d.a); else if (P.brief === "shelf") lim(d.a); else if (P.brief === "chair") { lim(d.a - 15); lim(d.b + 15); } else { lim(d.a - 60 + 0); lim(d.b + 60); }
   TX(c, Math.round(lo) + " mm", gx, gy + gh * 0.85 + 16, "#8fa0bf", "left", "11px"); TX(c, Math.round(hi) + " mm", gx + gw, gy + gh * 0.85 + 16, "#8fa0bf", "right", "11px");

@@ -1041,6 +1041,64 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    FACTOR OF SAFETY makes the part stronger than the load it should see:
         factor of safety = strength ÷ working stress
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 // ---------------- The materials (typical values; real grades vary) ----------------
 // E GPa, rho kg/m³, ys yield MPa (0 = brittle), uts MPa, el elongation at break %, cost £/kg, sd = sample-to-sample scatter of strength, fam
 const MAT = [
@@ -1189,10 +1247,14 @@ function drawTest(c, w, h) {
   TX(c, `Tensile test: ${m.name}${P.treat !== "none" && m.ys ? (P.treat === "work" ? " (work hardened)" : " (annealed)") : ""}`, 20, 30, "#eef2f8", "left", "600 15px");
   // the machine and the dog-bone sample
   const mx = 40, mw = w * 0.3, top = 70, L0 = h * 0.42, ext = Math.min(1, e / Math.max(ef, 0.02)) * L0 * Math.min(1, ef * 2.2 + 0.02), cxm = mx + mw / 2;
-  c.fillStyle = "#2b3a5c"; c.fillRect(mx, top - 20, mw, 24); c.fillRect(mx, top + L0 + ext + 40, mw, 24); c.fillStyle = "#3a4a6b"; c.fillRect(mx + 6, top - 20, 14, L0 + ext + 84); c.fillRect(mx + mw - 20, top - 20, 14, L0 + ext + 84);
+  /* the testing machine: two polished steel columns and two crossheads, shaded so they look solid */
+  const steel = (x, y, ww, hh, vertical) => { const g2 = vertical ? c.createLinearGradient(x, 0, x + ww, 0) : c.createLinearGradient(0, y, 0, y + hh); g2.addColorStop(0, "#9aa6ba"); g2.addColorStop(0.4, "#dfe6f0"); g2.addColorStop(1, "#4a556a"); c.fillStyle = g2; c.fillRect(x, y, ww, hh); };
+  LOOK.shadow(c, mx, top - 20, mw, L0 + ext + 84, 4, { blur: 14, dy: 8 }); steel(mx + 6, top - 20, 14, L0 + ext + 84, true); steel(mx + mw - 20, top - 20, 14, L0 + ext + 84, true);
+  LOOK.card(c, mx, top - 20, mw, 24, { r: 4, fill: "#3a4a6b" }); LOOK.card(c, mx, top + L0 + ext + 40, mw, 24, { r: 4, fill: "#3a4a6b" });
   const gw = 46, sw = 22 * (1 - (m.ys && e > ef * 0.6 ? 0.45 * ((e - ef * 0.6) / (ef * 0.4)) ** 1.5 : 0)), col = FAMC[m.fam];
-  c.fillStyle = "#55627f"; c.fillRect(cxm - gw / 2 - 6, top + 4, gw + 12, 30); c.fillRect(cxm - gw / 2 - 6, top + L0 + ext + 6, gw + 12, 30);
-  c.fillStyle = col; c.fillRect(cxm - gw / 2, top + 10, gw, 26); c.fillRect(cxm - gw / 2, top + L0 + ext + 4, gw, 26);
+  LOOK.card(c, cxm - gw / 2 - 6, top + 4, gw + 12, 30, { r: 3, fill: "#66738f" }); LOOK.card(c, cxm - gw / 2 - 6, top + L0 + ext + 6, gw + 12, 30, { r: 3, fill: "#66738f" });   /* the grips */
+  { const sg = c.createLinearGradient(cxm - gw / 2, 0, cxm + gw / 2, 0); sg.addColorStop(0, LOOK.shade(col, -0.3)); sg.addColorStop(0.4, LOOK.shade(col, 0.3)); sg.addColorStop(1, LOOK.shade(col, -0.35)); c.fillStyle = sg; }   /* the sample is shaded like a round bar */
+  c.fillRect(cxm - gw / 2, top + 10, gw, 26); c.fillRect(cxm - gw / 2, top + L0 + ext + 4, gw, 26);
   const yA = top + 36, yB = top + L0 + ext + 4, neckY = (yA + yB) / 2;
   c.beginPath(); c.moveTo(cxm - 11, yA); c.lineTo(cxm - 11, neckY - 30); c.quadraticCurveTo(cxm - sw / 2, neckY, cxm - 11, neckY + 30); c.lineTo(cxm - 11, yB); c.lineTo(cxm + 11, yB); c.lineTo(cxm + 11, neckY + 30); c.quadraticCurveTo(cxm + sw / 2, neckY, cxm + 11, neckY - 30); c.lineTo(cxm + 11, yA); c.closePath(); c.fill();
   if (broken) { c.fillStyle = "#0b1020"; c.fillRect(cxm - 20, neckY - 3, 40, 6); TX(c, m.ys ? "necked and broke" : "snapped!", cxm, neckY + 26, "#ff8a70", "center", "600 13px"); }
@@ -1209,7 +1271,7 @@ function drawTest(c, w, h) {
   c.strokeStyle = "#ff8a70"; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(L, Y(m.uts * scale)); c.lineTo(R, Y(m.uts * scale)); c.stroke(); c.setLineDash([]); TX(c, "UTS (this sample)", R - 4, Y(m.uts * scale) - 5, "#ff8a70", "right", "11.5px");
   // inset: a close-up of the elastic part (it is too steep to see at full scale for metals)
   const e2 = 2.2 * (m.ys || m.uts) * scale / (m.E * 1000);
-  if (m.ys && e2 < emax * 0.2) { const iw = 200, ih = 130, ix = R - iw - 12, iy = B - ih - 12, Xi = x => ix + x / e2 * iw, Yi = y => iy + ih - y / smax * ih; c.fillStyle = "#0e1528"; c.fillRect(ix, iy, iw, ih); c.strokeStyle = "#55627f"; c.strokeRect(ix, iy, iw, ih); c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); curve.filter(p => p[0] <= e2).forEach(([a2, b2], i) => i ? c.lineTo(Xi(a2), Yi(b2)) : c.moveTo(Xi(a2), Yi(b2))); c.stroke(); c.lineWidth = 1; TX(c, `close-up to ${(100 * e2).toPrecision(2)}% strain: elastic line, slope E = ${m.E} GPa`, ix + 4, iy + 14, "#8fa0bf", "left", "10.5px"); }
+  if (m.ys && e2 < emax * 0.2) { const iw = 200, ih = 130, ix = R - iw - 12, iy = B - ih - 12, Xi = x => ix + x / e2 * iw, Yi = y => iy + ih - y / smax * ih; LOOK.card(c, ix, iy, iw, ih, { r: 6, fill: "#0e1528", stroke: "#55627f", gloss: false }); c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); curve.filter(p => p[0] <= e2).forEach(([a2, b2], i) => i ? c.lineTo(Xi(a2), Yi(b2)) : c.moveTo(Xi(a2), Yi(b2))); c.stroke(); c.lineWidth = 1; TX(c, `close-up to ${(100 * e2).toPrecision(2)}% strain: elastic line, slope E = ${m.E} GPa`, ix + 4, iy + 14, "#8fa0bf", "left", "10.5px"); }
   else TX(c, "elastic: straight line, slope = E", X(Math.min(ef, (m.ys || m.uts) / (m.E * 1000)) * 0.4) + 8, Y((m.ys || m.uts) * 0.3), "#8fa0bf", "left", "11px");
 }
 const R0 = w => w * 0.5;
@@ -1226,7 +1288,7 @@ function drawSelect(c, w, h) {
   if (P.idx !== "Ec") { const ref = P.idx === "Eρ" ? 210 / 7850 : 250 / 7850; c.strokeStyle = "#ffd166"; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(X(xs[0]), Y(ref * xs[0])); c.lineTo(X(xs[1]), Y(ref * xs[1])); c.stroke(); c.setLineDash([]); TX(c, P.idx === "Eρ" ? "same E/ρ as steel" : "same strength/ρ as steel", X(1800) + 6, Y(ref * 1800) + 16, "#ffd166", "left", "11px"); }
   // the dots first, then each name where it overlaps no other name or dot and stays inside the chart (right, left, above or below its dot)
   const pts = MAT.map(m => { const xv = P.idx === "Ec" ? m.cost : m.rho, yv = P.idx === "Sρ" ? (m.ys || m.uts) : m.E; return { m, x: X(xv), y: Y(yv), name: m.name.replace(" (along grain)", "").replace(" (PMMA)", "") }; });
-  pts.forEach(p => { c.fillStyle = FAMC[p.m.fam]; c.beginPath(); c.arc(p.x, p.y, 6, 0, 6.3); c.fill(); });
+  pts.forEach(p => LOOK.ball(c, p.x, p.y, 6, FAMC[p.m.fam]));
   c.font = "10.5px Segoe UI,sans-serif"; const boxes = pts.map(p => [p.x - 6, p.y - 6, p.x + 6, p.y + 6]), hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
   pts.slice().sort((a, b) => a.y - b.y).forEach(p => {
     const tw = c.measureText(p.name).width, cand = [[p.x + 9, p.y + 4], [p.x - 9 - tw, p.y + 4], [p.x - tw / 2, p.y - 10], [p.x - tw / 2, p.y + 18], [p.x + 9, p.y - 8], [p.x + 9, p.y + 16], [p.x - 9 - tw, p.y - 8], [p.x - 9 - tw, p.y + 16]];
@@ -1239,7 +1301,7 @@ function drawSelect(c, w, h) {
   rows.forEach(r => r.score = P.weight * Math.log(r.d.mass / mn) + (1 - P.weight) * Math.log(r.d.cost / cn)); rows.sort((a, b) => a.score - b.score);
   const tx = R + 30; let y = 100; TX(c, "material", tx, y, "#8fa0bf", "left", "11.5px"); TX(c, "area mm²", tx + 190, y, "#8fa0bf", "right", "11.5px"); TX(c, "set by", tx + 250, y, "#8fa0bf", "right", "11.5px"); TX(c, "mass", tx + 320, y, "#8fa0bf", "right", "11.5px"); TX(c, "cost", tx + 380, y, "#8fa0bf", "right", "11.5px");
   const rh = Math.min(19, (h - 120) / MAT.length);
-  rows.forEach((r, i) => { y = 100 + (i + 1) * rh; if (i === 0) { c.fillStyle = "rgba(126,231,135,0.15)"; c.fillRect(tx - 4, y - rh + 5, 390, rh); } c.fillStyle = FAMC[r.m.fam]; c.fillRect(tx, y - 9, 8, 8); TX(c, r.m.name.replace(" (along grain)", ""), tx + 14, y, "#cfd8ea", "left", "11.5px"); TX(c, r.d.A.toFixed(r.d.A < 10 ? 1 : 0), tx + 190, y, "#cfd8ea", "right", "11.5px"); TX(c, r.d.gov, tx + 250, y, r.d.gov === "stiffness" ? "#5ad1ff" : "#ffd166", "right", "11px"); TX(c, (r.d.mass * 1000).toFixed(r.d.mass < 0.01 ? 1 : 0) + " g", tx + 320, y, "#cfd8ea", "right", "11.5px"); TX(c, "£" + r.d.cost.toFixed(r.d.cost < 0.1 ? 3 : 2), tx + 380, y, "#cfd8ea", "right", "11.5px"); });
+  rows.forEach((r, i) => { y = 100 + (i + 1) * rh; if (i === 0) { c.fillStyle = "rgba(126,231,135,0.15)"; c.fillRect(tx - 4, y - rh + 5, 390, rh); } LOOK.ball(c, tx + 4, y - 5, 4.5, FAMC[r.m.fam]); TX(c, r.m.name.replace(" (along grain)", ""), tx + 14, y, "#cfd8ea", "left", "11.5px"); TX(c, r.d.A.toFixed(r.d.A < 10 ? 1 : 0), tx + 190, y, "#cfd8ea", "right", "11.5px"); TX(c, r.d.gov, tx + 250, y, r.d.gov === "stiffness" ? "#5ad1ff" : "#ffd166", "right", "11px"); TX(c, (r.d.mass * 1000).toFixed(r.d.mass < 0.01 ? 1 : 0) + " g", tx + 320, y, "#cfd8ea", "right", "11.5px"); TX(c, "£" + r.d.cost.toFixed(r.d.cost < 0.1 ? 3 : 2), tx + 380, y, "#cfd8ea", "right", "11.5px"); });
 }
 function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); if (P.view === "select") drawSelect(c, w, h); else drawTest(c, w, h); }
 

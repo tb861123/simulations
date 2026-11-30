@@ -16,6 +16,64 @@
    out of tolerance. Process capability Cpk = (tolerance − |drift|) ÷ 3σ:
    above about 1.33 almost no parts are rejected.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 const gbp = v => v >= 100 ? "£" + Math.round(v).toLocaleString("en-GB") : "£" + v.toFixed(2);
 const Phi = z => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
 // ---------------- Processes for a polymer phone stand (illustrative 2026 costs) ----------------
@@ -120,17 +178,17 @@ function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, p = byK(P.proc); c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
   TX(c, `${p.name} · ${P.qty.toLocaleString()} phone stands · ${p.scale}`, 20, 30, "#eef2f8", "left", "600 15px");
   // the machine, the conveyor and the gauge
-  const my = h * 0.34, mx = 40; c.fillStyle = "#2b3a5c"; c.fillRect(mx, my - 60, 130, 110); c.fillStyle = p.col; c.fillRect(mx + 14, my - 46, 102, 26); TX(c, p.name.split(" ")[0], mx + 65, my - 28, "#0b1020", "center", "700 13px");
+  const my = h * 0.34, mx = 40; LOOK.card(c, mx, my - 60, 130, 110, { r: 10, fill: "#33456c", stroke: "#4a5d86", blur: 14, dy: 7 }); LOOK.card(c, mx + 14, my - 46, 102, 26, { r: 5, fill: p.col, blur: 4, dy: 2 }); LOOK.ball(c, mx + 120, my - 53, 3, "#7ee787"); LOOK.ball(c, mx + 111, my - 53, 3, "#ffd166");   /* the machine with its nameplate and status lights */ TX(c, p.name.split(" ")[0], mx + 65, my - 28, "#0b1020", "center", "700 13px");
   TX(c, `tooling ${gbp(p.tool)}`, mx + 65, my, "#cfd8ea", "center", "12px"); TX(c, `${p.cyc < 1 ? p.cyc * 60 + " s" : p.cyc + " min"} per part`, mx + 65, my + 18, "#cfd8ea", "center", "12px"); TX(c, `${p.waste}% material wasted`, mx + 65, my + 36, "#8fa0bf", "center", "11px");
-  const bx0 = mx + 140, bx1 = w * 0.62; c.fillStyle = "#1a2238"; c.fillRect(bx0, my + 20, bx1 - bx0, 16); for (let x = bx0; x < bx1; x += 22) { c.fillStyle = "#2a3550"; c.fillRect(x + ((performance.now() / 20) % 22), my + 22, 3, 12); }
+  const bx0 = mx + 140, bx1 = w * 0.62; LOOK.card(c, bx0, my + 20, bx1 - bx0, 16, { r: 8, fill: "#1f2940", blur: 8, dy: 4 }); c.save(); LOOK.rr(c, bx0, my + 20, bx1 - bx0, 16, 8); c.clip(); for (let x = bx0 - 22; x < bx1; x += 22) { c.fillStyle = "#2f3b58"; c.fillRect(x + ((performance.now() / 20) % 22), my + 22, 3, 12); } c.restore(); for (const rx of [bx0 + 8, bx1 - 8]) LOOK.ball(c, rx, my + 28, 7, "#6a7488");   /* the conveyor belt with its end rollers */
   const gx = bx0 + (bx1 - bx0) * 0.55; c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.strokeRect(gx - 22, my - 40, 44, 56); c.lineWidth = 1; TX(c, "gauge", gx, my - 46, "#ffd166", "center", "11px");
-  belt.forEach(b => { const x = bx0 + b.x * (bx1 - bx0); if (x > bx1) return; const measured = x > gx; c.fillStyle = measured ? (b.ok ? "#7ee787" : "#ff5c5c") : p.col; c.beginPath(); c.moveTo(x, my + 20); c.lineTo(x + 10, my - 2); c.lineTo(x + 26, my - 2); c.lineTo(x + 18, my + 20); c.fill(); if (measured && !b.ok) TX(c, "✗", x + 14, my - 8, "#ff5c5c", "center", "600 14px"); });
+  belt.forEach(b => { const x = bx0 + b.x * (bx1 - bx0); if (x > bx1) return; const measured = x > gx; { const pc = measured ? (b.ok ? "#7ee787" : "#ff5c5c") : p.col, pg = c.createLinearGradient(0, my - 2, 0, my + 20); pg.addColorStop(0, LOOK.shade(pc, 0.3)); pg.addColorStop(1, LOOK.shade(pc, -0.25)); c.fillStyle = pg; } c.beginPath(); c.moveTo(x, my + 20); c.lineTo(x + 10, my - 2); c.lineTo(x + 26, my - 2); c.lineTo(x + 18, my + 20); c.fill();   /* a phone stand, shaded */ if (measured && !b.ok) TX(c, "✗", x + 14, my - 8, "#ff5c5c", "center", "600 14px"); });
   TX(c, `last part: ${parts.length && parts[parts.length - 1].size ? parts[parts.length - 1].size.toFixed(3) + " mm" : "–"}`, gx, my + 54, "#cfd8ea", "center", "12px");
   // cost table for every process at this quantity (time in 8-hour working days; 250 working days ≈ 1 year)
   const tx = 30, ty = h * 0.56; let y = ty;
   ["process", "tooling", "per part", "cost per unit", "order total", "time"].forEach((hd, i) => TX(c, hd, tx + [0, 260, 340, 440, 540, 620][i], y, "#8fa0bf", i ? "right" : "left", "11.5px"));
   const best = cheapest(P.qty);
-  PROC.forEach((q, i) => { y = ty + 20 + i * 21; if (q === best) { c.fillStyle = "rgba(126,231,135,0.14)"; c.fillRect(tx - 4, y - 14, 630, 20); } c.fillStyle = q.col; c.fillRect(tx, y - 9, 9, 9); TX(c, q.name + (q.k === P.proc ? "  ◀" : ""), tx + 14, y, "#cfd8ea", "left", (q.k === P.proc ? "600 " : "") + "12px"); TX(c, gbp(q.tool), tx + 260, y, "#cfd8ea", "right", "12px"); TX(c, gbp(vc(q)), tx + 340, y, "#cfd8ea", "right", "12px"); TX(c, gbp(unitCost(q, P.qty)), tx + 440, y, q === best ? "#7ee787" : "#cfd8ea", "right", "600 12px"); TX(c, gbp(unitCost(q, P.qty) * P.qty), tx + 540, y, "#cfd8ea", "right", "12px"); const d = daysToMake(q, P.qty, P.machines); TX(c, d < 250 ? d.toFixed(d < 10 ? 1 : 0) + " days" : (d / 250).toFixed(1) + " years", tx + 620, y, d >= 250 ? "#ff8a70" : "#cfd8ea", "right", "12px"); });
+  PROC.forEach((q, i) => { y = ty + 20 + i * 21; if (q === best) { c.fillStyle = "rgba(126,231,135,0.14)"; c.fillRect(tx - 4, y - 14, 630, 20); } LOOK.ball(c, tx + 4.5, y - 4.5, 5, q.col); TX(c, q.name + (q.k === P.proc ? "  ◀" : ""), tx + 14, y, "#cfd8ea", "left", (q.k === P.proc ? "600 " : "") + "12px"); TX(c, gbp(q.tool), tx + 260, y, "#cfd8ea", "right", "12px"); TX(c, gbp(vc(q)), tx + 340, y, "#cfd8ea", "right", "12px"); TX(c, gbp(unitCost(q, P.qty)), tx + 440, y, q === best ? "#7ee787" : "#cfd8ea", "right", "600 12px"); TX(c, gbp(unitCost(q, P.qty) * P.qty), tx + 540, y, "#cfd8ea", "right", "12px"); const d = daysToMake(q, P.qty, P.machines); TX(c, d < 250 ? d.toFixed(d < 10 ? 1 : 0) + " days" : (d / 250).toFixed(1) + " years", tx + 620, y, d >= 250 ? "#ff8a70" : "#cfd8ea", "right", "12px"); });
   TX(c, "green row = cheapest per unit at this quantity · time in 8-hour working days (250 a year)", tx, y + 22, "#8fa0bf", "left", "11px");
   // tolerance picture: the distribution of sizes against the tolerance band (its height is limited so it stays clear of the cost table below)
   const dx = w * 0.66, dw = w - dx - 24, dy0 = 110, dh = Math.max(60, Math.min(h * 0.32, ty - dy0 - 34)), sp = Math.max(4 * p.sd + Math.abs(drift), P.tol * 1.4), X = v => dx + (v - 60 + sp) / (2 * sp) * dw;
