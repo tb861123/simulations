@@ -11,8 +11,67 @@
    A POLYRHYTHM plays two different even pulses at once (3 against 2):
    they line up again every lowest-common-multiple of the two.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
 const whole = f => v => Math.abs(v - Math.round(v)) < 0.01 ? f(v) : "";
 const METRES = { "2/4": { beats: 2, sub: 2, name: "2/4 (simple duple)" }, "3/4": { beats: 3, sub: 2, name: "3/4 (simple triple)" }, "4/4": { beats: 4, sub: 2, name: "4/4 (simple quadruple)" }, "6/8": { beats: 2, sub: 3, name: "6/8 (compound duple)" }, "9/8": { beats: 3, sub: 3, name: "9/8 (compound triple)" }, "12/8": { beats: 4, sub: 3, name: "12/8 (compound quadruple)" }, "5/4": { beats: 5, sub: 2, name: "5/4 (irregular)" }, "7/8": { beats: 3, sub: [2, 2, 3], name: "7/8 (2+2+3)" } };
+/* Small drawings of each instrument (inline SVG, decoded once): bass drum, snare, hi-hat and a metronome */
+const DRUM = {
+  kick: LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 40 40"><defs><radialGradient id="k" cx=".4" cy=".35"><stop offset="0" stop-color="#f4f1e8"/><stop offset="1" stop-color="#b9b3a4"/></radialGradient></defs><circle cx="20" cy="20" r="18" fill="#9c2b2b"/><circle cx="20" cy="20" r="15" fill="url(#k)"/><circle cx="20" cy="20" r="4" fill="#d9d2c2"/><g fill="#d8d8d8"><circle cx="20" cy="3" r="1.4"/><circle cx="20" cy="37" r="1.4"/><circle cx="3" cy="20" r="1.4"/><circle cx="37" cy="20" r="1.4"/></g></svg>`),
+  snare: LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 40 40"><defs><linearGradient id="s" x1="0" x2="1"><stop offset="0" stop-color="#7a8090"/><stop offset=".4" stop-color="#e8ecf2"/><stop offset="1" stop-color="#6a7080"/></linearGradient></defs><path d="M14 30 L8 39 M26 30 L32 39 M20 30 L20 39" stroke="#8a8f9c" stroke-width="1.5"/><rect x="4" y="12" width="32" height="16" fill="url(#s)"/><ellipse cx="20" cy="12" rx="16" ry="5" fill="#f4f1e8" stroke="#9aa0ac"/><ellipse cx="20" cy="28" rx="16" ry="5" fill="none" stroke="#6a7080"/><path d="M6 14 L10 27 M14 16 L18 29 M22 16 L26 29 M30 15 L34 26" stroke="#5a606c" stroke-width=".8"/></svg>`),
+  hat: LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 40 40"><defs><linearGradient id="h" x1="0" x2="1"><stop offset="0" stop-color="#8a6a1c"/><stop offset=".45" stop-color="#ffe08a"/><stop offset="1" stop-color="#9a7a24"/></linearGradient></defs><path d="M20 12 L20 39 M12 39 L28 39" stroke="#8a8f9c" stroke-width="1.6"/><path d="M3 13 Q20 6 37 13 Q20 11 3 13Z" fill="url(#h)"/><path d="M3 16 Q20 22 37 16 Q20 18 3 16Z" fill="url(#h)"/></svg>`),
+  click: LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 40 40"><defs><linearGradient id="m" x1="0" x2="1"><stop offset="0" stop-color="#6b4224"/><stop offset=".5" stop-color="#a8703e"/><stop offset="1" stop-color="#5a361c"/></linearGradient></defs><path d="M14 3 L26 3 L34 38 L6 38Z" fill="url(#m)"/><path d="M15 9 L25 9 L28 30 L12 30Z" fill="#2a1a0e"/><path d="M20 29 L27 8" stroke="#e8e0d0" stroke-width="1.4"/><rect x="24" y="12" width="4" height="3" fill="#d9b450"/></svg>`),
+};
 const TRACKS = [["kick", "bass drum"], ["snare", "snare"], ["hat", "hi-hat"], ["click", "metronome"]];
 // how many steps (smallest subdivisions) in one bar, and where each beat starts
 function layout(m) { const M = METRES[m]; if (Array.isArray(M.sub)) { const starts = []; let s = 0; for (const g of M.sub) { starts.push(s); s += g; } return { steps: s, starts, beatLen: M.sub }; } const starts = []; for (let b = 0; b < M.beats; b++) starts.push(b * M.sub); return { steps: M.beats * M.sub, starts, beatLen: new Array(M.beats).fill(M.sub) }; }
@@ -145,12 +204,12 @@ function drawGrid() {
   const times = stepTimes(P.metre, P.bpm, METRES[P.metre].sub === 2 ? P.swing : 1), bs = barSeconds(), xt = i => x0 + gw * (Math.floor(i / L.steps) + times[i % L.steps] / bs) / P.bars;
   cells = [];
   for (let b = 0; b < P.bars; b++) { c.fillStyle = b % 2 ? "#0f1629" : "#111a30"; c.fillRect(x0 + gw * b / P.bars, y0 - 26, gw / P.bars, rh * TRACKS.length + 30); TX(c, `bar ${b + 1}`, x0 + gw * b / P.bars + 6, y0 - 10, "#8fa0bf", "left", "11px"); }
-  TRACKS.forEach(([k, lab], r) => { const y = y0 + r * rh; TX(c, lab, x0 - 10, y + rh / 2 + 4, "#cfd8ea", "right", "12px");
-    for (let i = 0; i < n; i++) { const x = xt(i), s = i % L.steps, v = grid[k][i], ww = Math.min(cw * 0.86, 40); c.fillStyle = v === 2 ? "#ffd166" : v === 1 ? "#5ad1ff" : (wts[s] === 3 ? "#2c3a5c" : wts[s] === 2 ? "#243150" : "#1a2440"); c.fillRect(x + 1, y + 4, ww, rh - 8); if (i === cursor) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.strokeRect(x + 1, y + 4, ww, rh - 8); c.lineWidth = 1; } cells.push({ x: x + 1, y: y + 4, w: ww, h: rh - 8, k, i }); } });
+  TRACKS.forEach(([k, lab], r) => { const y = y0 + r * rh, is = Math.min(34, rh - 12); LOOK.blob(c, 4 + is / 2, y + rh / 2 + is / 2, is * 0.5, 3, 0.4); LOOK.pic(c, DRUM[k], 4, y + rh / 2 - is / 2, is, is); TX(c, lab, x0 - 10, y + rh / 2 + 4, "#cfd8ea", "right", "12px");
+    for (let i = 0; i < n; i++) { const x = xt(i), s = i % L.steps, v = grid[k][i], ww = Math.min(cw * 0.86, 40); LOOK.card(c, x + 1, v ? y + 3 : y + 4, ww, rh - 8, { r: 5, fill: v === 2 ? "#ffd166" : v === 1 ? "#5ad1ff" : (wts[s] === 3 ? "#2c3a5c" : wts[s] === 2 ? "#243150" : "#1a2440"), blur: v ? 7 : 3, dy: v ? 3 : 1, alpha: v ? 0.5 : 0.3 });   /* a pad: raised when it plays */ if (i === cursor) { c.strokeStyle = "#fff"; c.lineWidth = 2; LOOK.rr(c, x + 1, y + 4, ww, rh - 8, 5); c.stroke(); c.lineWidth = 1; } cells.push({ x: x + 1, y: y + 4, w: ww, h: rh - 8, k, i }); } });
   // beat numbers under the grid ("1 & 2 &", or "1 & a 2 & a")
   const sy = y0 + TRACKS.length * rh + 18, sub = ["", "&", "a", "&"]; for (let i = 0; i < n; i++) { const s = i % L.steps, bi = L.starts.lastIndexOf(L.starts.filter(q => q <= s).pop()), j = s - L.starts[bi]; TX(c, j === 0 ? String(bi + 1) : (L.beatLen[bi] === 3 ? ["", "&", "a"][j] : sub[j] || "·"), xt(i) + Math.min(cw * 0.43, 20), sy, j === 0 ? "#eef2f8" : "#6c7894", "center", j === 0 ? "600 13px" : "11px"); }
   // polyrhythm lanes
-  if (P.poly) { const py = sy + 26; for (const [cnt, col, lab, dy] of [[P.pa, "#ff8a70", `${P.pa} pulses`, 0], [P.pb, "#c9a0ff", `${P.pb} pulses`, 22]]) { TX(c, lab, x0 - 10, py + dy + 4, col, "right", "11.5px"); for (let b = 0; b < P.bars; b++) for (let j = 0; j < cnt; j++) { c.fillStyle = col; c.beginPath(); c.arc(x0 + gw * (b + j / cnt) / P.bars + 6, py + dy, 6, 0, 6.3); c.fill(); } } }
+  if (P.poly) { const py = sy + 26; for (const [cnt, col, lab, dy] of [[P.pa, "#ff8a70", `${P.pa} pulses`, 0], [P.pb, "#c9a0ff", `${P.pb} pulses`, 22]]) { TX(c, lab, x0 - 10, py + dy + 4, col, "right", "11.5px"); for (let b = 0; b < P.bars; b++) for (let j = 0; j < cnt; j++) { LOOK.ball(c, x0 + gw * (b + j / cnt) / P.bars + 6, py + dy, 6, col); } } }
   TX(c, `${METRES[P.metre].name} · ${P.bpm} BPM${P.swing > 1 && METRES[P.metre].sub === 2 ? ` · swing ${P.swing.toFixed(2)}:1` : ""} · click cells: rest → note → accent`, 14, 26, "#eef2f8", "left", "600 13.5px");
 }
 
