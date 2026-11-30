@@ -14,6 +14,72 @@
      • Is a change after training REAL, or just noise? (smallest worthwhile
        change SWC = 0.2 × the between-performer SD)
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, ball, blob, svg, pic, sprite };
+})();
+/* A drawn person (appearance only). J holds the joints in canvas pixels: head (centre), neck, hip, and for each side
+   elbow/hand (eL, hL, eR, hR) and knee/foot (kL, fL, kR, fR). Limbs on the far side (L) are drawn first and a little
+   darker, so the figure looks solid. o: { s: size (head radius), shirt, shorts, skin, legs (skin colour of the legs), hair, shoes, ground: y of the floor } */
+function person(c, J, o = {}) {
+  const s = o.s || 12, shirt = o.shirt || "#3d7bd9", shorts = o.shorts || "#1d2b4a", skin = o.skin || "#e0ac85", hair = o.hair || "#3b2a1f", shoe = o.shoes || "#f2f4f8";
+  if (o.ground != null) LOOK.blob(c, (J.fL[0] + J.fR[0]) / 2, o.ground + 2, Math.abs(J.fL[0] - J.fR[0]) / 2 + s * 1.4, s * 0.45, 0.4);
+  c.lineCap = "round"; c.lineJoin = "round";
+  const limb = (a, b, d, col, wd) => { c.strokeStyle = col; c.lineWidth = wd; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(d[0], d[1]); c.stroke(); };
+  const legSkin = o.legs || skin, leg = (k, f, dark) => { limb(J.hip, k, f, LOOK.shade(legSkin, dark ? -0.25 : 0), s * 0.62); c.strokeStyle = LOOK.shade(shorts, dark ? -0.2 : 0); c.lineWidth = s * 0.8; c.beginPath(); c.moveTo(J.hip[0], J.hip[1]); c.lineTo(J.hip[0] + (k[0] - J.hip[0]) * 0.55, J.hip[1] + (k[1] - J.hip[1]) * 0.55); c.stroke(); c.fillStyle = LOOK.shade(shoe, dark ? -0.25 : 0); c.beginPath(); c.ellipse(f[0] + s * 0.2, f[1], s * 0.42, s * 0.24, 0, 0, 6.2832); c.fill(); };
+  const arm = (e, h, dark) => { limb(J.neck, e, h, LOOK.shade(skin, dark ? -0.25 : 0), s * 0.48); c.strokeStyle = LOOK.shade(shirt, dark ? -0.22 : 0); c.lineWidth = s * 0.62; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.25); c.lineTo(J.neck[0] + (e[0] - J.neck[0]) * 0.55, J.neck[1] + s * 0.25 + (e[1] - J.neck[1] - s * 0.25) * 0.55); c.stroke(); };
+  leg(J.kL, J.fL, true); arm(J.eL, J.hL, true);
+  // torso: a thick rounded stroke from neck to hip in the shirt colour, with a lighter stripe for roundness
+  c.strokeStyle = shirt; c.lineWidth = s * 1.15; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.2); c.lineTo(J.hip[0], J.hip[1] - s * 0.1); c.stroke();
+  c.strokeStyle = LOOK.shade(shirt, 0.22); c.lineWidth = s * 0.35; c.beginPath(); c.moveTo(J.neck[0] - s * 0.2, J.neck[1] + s * 0.35); c.lineTo(J.hip[0] - s * 0.2, J.hip[1] - s * 0.3); c.stroke();
+  leg(J.kR, J.fR, false); arm(J.eR, J.hR, false);
+  // head: shaded skin, hair on top
+  const [hx, hy] = J.head; c.strokeStyle = LOOK.shade(skin, -0.2); c.lineWidth = s * 0.5; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.3); c.lineTo(hx, hy); c.stroke(); LOOK.ball(c, hx, hy, s, skin); c.fillStyle = hair; c.beginPath(); c.arc(hx, hy - s * 0.1, s * 1.02, Math.PI * 1.05, Math.PI * 1.95); c.quadraticCurveTo(hx, hy - s * 0.55, hx - s * 0.98, hy - s * 0.32); c.fill();
+  c.lineCap = "butt";
+}
 const whole = f => v => Math.abs(v - Math.round(v)) < 0.01 ? f(v) : "";
 const NAMES = [["Ben", "Dev", "Finn", "Harry", "Jack", "Kai", "Mo", "Oscar", "Sam", "Umar", "Will", "Yusuf", "Alfie", "Cal", "Ethan"], ["Aisha", "Chloe", "Ella", "Grace", "Isla", "Lily", "Nia", "Priya", "Ruby", "Tara", "Violet", "Zara", "Bea", "Dina", "Freya"]];
 // Each test: component, unit, typical mean and SD for boys / girls aged 16 (illustrative), whether lower is better,
@@ -164,6 +230,13 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 let lanes = [];
+/* A small runner for the lanes, drawn once for each shirt colour and each of four steps of the stride, then reused */
+function runner(col, step) { return LOOK.sprite(`run${col}${step}`, 26, 30, g => {
+  const ph = step * Math.PI / 2, k = Math.sin(ph), x = 12, y = 28, hip = [x, y - 11], neck = [x + 2, y - 20];
+  const lim = (a, L, a1, a2) => { const m = [a[0] + Math.sin(a1) * L, a[1] + Math.cos(a1) * L]; return [m, [m[0] + Math.sin(a2) * L, m[1] + Math.cos(a2) * L]]; };
+  const [kL, fL] = lim(hip, 5.5, -0.8 * k, -0.8 * k - 0.6), [kR, fR] = lim(hip, 5.5, 0.8 * k, 0.8 * k - 0.6), [eL, hL] = lim(neck, 4, 0.8 * k + 0.2, 0.8 * k - 1.2), [eR, hR] = lim(neck, 4, -0.8 * k + 0.2, -0.8 * k - 1.2);
+  person(g, { head: [x + 3, y - 24], neck, hip, eL, hL, eR, hR, kL, fL, kR, fR }, { s: 3.2, shirt: col, shorts: "#1d2b4a" });
+}); }
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, T = TESTS[P.test], n = res.length; c.fillStyle = "#0a1020"; c.fillRect(0, 0, w, h);
   TX(c, T.name, 16, 26, "#eef2f8", "left", "600 15px"); TX(c, `${T.comp} · ${T.health ? "health" : "skill"}-related · ${T.max ? "maximal" : "submaximal"} · ${T.spec}`, 16, 46, "#8fa0bf", "left", "12px");
@@ -173,11 +246,14 @@ function draw() {
     const y = top + i * lh + lh / 2, k = T.low ? (hi - x.score) / Math.max(1e-9, hi - lo) : (x.score - lo) / Math.max(1e-9, hi - lo), f = 0.25 + 0.75 * k;
     // progress: in a timed race the fastest finish first; in "how many / how far" tests the best keep going longest
     const done = T.low ? Math.min(1, prog * (1 + 0.6 * k)) : Math.min(f, prog * 1.2), fin = T.low ? done >= 1 : prog * 1.2 >= f;
-    c.fillStyle = i % 2 ? "rgba(255,255,255,.025)" : "rgba(255,255,255,.05)"; c.fillRect(x0, y - lh / 2, x1 - x0, lh);
+    if (running) { c.fillStyle = i % 2 ? "#7e3426" : "#8a3a2b"; c.fillRect(x0, y - lh / 2, x1 - x0, lh); c.fillStyle = "rgba(255,255,255,.35)"; c.fillRect(x0, y - lh / 2, x1 - x0, 1); }   /* running tests: a red track lane with white lane lines */
+    else { c.fillStyle = i % 2 ? "rgba(255,255,255,.025)" : "rgba(255,255,255,.05)"; c.fillRect(x0, y - lh / 2, x1 - x0, lh); }
     TX(c, x.p.name, x0 - 8, y + 4, x === picked || x.p === picked ? "#ffd166" : x.p.sex ? "#f5a3d0" : "#7fc8ff", "right", "12px");
-    if (running) { const px = x0 + (x1 - x0) * (P.test === "msft" ? (Math.abs(((done * 12) % 2) - 1)) : done); c.fillStyle = fin && !T.low ? "#56607a" : x.p.sex ? "#f5a3d0" : "#7fc8ff"; c.beginPath(); c.arc(px, y, Math.min(8, lh / 3), 0, 6.3); c.fill(); }
-    else { c.fillStyle = (x.p.sex ? "#f5a3d0" : "#7fc8ff") + "aa"; c.fillRect(x0, y - lh / 3, (x1 - x0) * done, lh * 2 / 3); }
-    if (fin) { TX(c, `${x.score} ${T.unit}`, x1 + 8, y + 4, "#eef2f8", "left", "600 12px"); c.fillStyle = RCOL[x.rate]; c.beginPath(); c.arc(x1 + 112, y, 5, 0, 6.3); c.fill(); }
+    if (running) { const px = x0 + (x1 - x0) * (P.test === "msft" ? (Math.abs(((done * 12) % 2) - 1)) : done); const col = fin && !T.low ? "#56607a" : x.p.sex ? "#f5a3d0" : "#7fc8ff", sc = Math.min(1, lh / 26), back = P.test === "msft" && ((done * 12) % 2) > 1;
+      /* a runner (or a stopped one, greyed out), facing the way they are going in the bleep test */
+      LOOK.blob(c, px, y + lh / 2 - 3, 9 * sc, 2, 0.4); const im = runner(col, fin ? 0 : Math.floor(performance.now() / 110 + i) % 4); c.save(); c.translate(px, y + lh / 2 - 1); if (back) c.scale(-1, 1); c.drawImage(im, -12 * sc, -28 * sc, 26 * sc, 30 * sc); c.restore(); }
+    else if (done > 0) { const bw = (x1 - x0) * done, bc = x.p.sex ? "#e08ab8" : "#5fa8e6"; LOOK.card(c, x0, y - lh / 3, bw, lh * 2 / 3, { r: Math.min(5, lh / 3), fill: bc, blur: 5, dy: 2, alpha: 0.4 }); }   /* a shaded bar for each score */
+    if (fin) { TX(c, `${x.score} ${T.unit}`, x1 + 8, y + 4, "#eef2f8", "left", "600 12px"); LOOK.ball(c, x1 + 112, y, 5.5, RCOL[x.rate]); }
     lanes.push([y - lh / 2, y + lh / 2, x.p]);
   });
   if (prog >= 1) TX(c, "dot colour = rating (green excellent … red poor) · click a name for their profile", 16, h - 8, "#7d8aa5", "left", "11px");

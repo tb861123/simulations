@@ -1156,27 +1156,63 @@ function calcCurves() { // resonance curve of each building, found by shaking a 
 }
 function resetAll() { blds.forEach(b => b.init()); t = 0; phase = 0; xg = vg = 0; hand = 0; eq = quake(K.rng(Date.now()), S.soil.value, 1); hist = { g: [], r: [[], [], []] }; dust = []; changed(); }
 
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   The sky, hills, far-off city and soil never change shape, so each is painted ONCE onto a hidden canvas
+   (a "sprite") and copied to the screen with drawImage every frame. That keeps the page smooth on a tablet. */
+const ART = new Map();
+function sprite(key, w, h, paint) {
+  let s = ART.get(key); if (s) return s;
+  const d = Math.min(window.devicePixelRatio || 1, 2); s = document.createElement("canvas");
+  s.width = Math.max(1, Math.ceil(w * d)); s.height = Math.max(1, Math.ceil(h * d));
+  const g = s.getContext("2d"); g.scale(d, d); paint(g, w, h);
+  ART.set(key, s); if (ART.size > 60) ART.delete(ART.keys().next().value);   // forget old sizes after a window resize
+  return s;
+}
+// sky, stars and distant hills: these are far away, so they do not shake
+const skyArt = (w, gy) => sprite(`sky${w}x${gy}`, w, gy, (c) => {
+  const sky = c.createLinearGradient(0, 0, 0, gy); sky.addColorStop(0, "#0b1230"); sky.addColorStop(.7, "#3b3f78"); sky.addColorStop(1, "#c9797a"); c.fillStyle = sky; c.fillRect(0, 0, w, gy);
+  const sr = K.rng(5); for (let i = 0; i < 80; i++) { c.fillStyle = `rgba(255,255,255,${.3 + sr() * .6})`; c.fillRect(sr() * w, sr() * gy * .55, 1.3, 1.3); }
+  const moon = c.createRadialGradient(w * .1, gy * .16, 0, w * .1, gy * .16, 60); moon.addColorStop(0, "rgba(255,246,220,.95)"); moon.addColorStop(.25, "rgba(255,246,220,.9)"); moon.addColorStop(.3, "rgba(255,240,210,.18)"); moon.addColorStop(1, "rgba(255,240,210,0)"); c.fillStyle = moon; c.fillRect(w * .1 - 60, gy * .16 - 60, 120, 120);
+  c.fillStyle = "#1c2147"; c.beginPath(); c.moveTo(0, gy); for (let x = 0; x <= w; x += 20) c.lineTo(x, gy - 30 - 22 * Math.sin(x * .008) - 12 * Math.sin(x * .021 + 1)); c.lineTo(w, gy); c.fill();
+});
+// a far-off city skyline with a few lit windows (drawn wider than the screen so it can slide with the ground)
+const cityArt = (w, gy) => sprite(`city${w}x${gy}`, w + 80, 90, (c, W, H) => {
+  const r = K.rng(11); let x = 0;
+  while (x < W) { const bw = 14 + r() * 30, bh = 18 + r() * 62; c.fillStyle = r() < .5 ? "#262a55" : "#2c3060"; c.fillRect(x, H - bh, bw, bh);
+    for (let yy = H - bh + 5; yy < H - 4; yy += 7) for (let xx = x + 3; xx < x + bw - 3; xx += 6) if (r() < .18) { c.fillStyle = "rgba(255,214,140,.55)"; c.fillRect(xx, yy, 2, 3); }
+    x += bw + r() * 6; }
+  const haze = c.createLinearGradient(0, 0, 0, H); haze.addColorStop(0, "rgba(201,121,122,0)"); haze.addColorStop(1, "rgba(201,121,122,.28)"); c.fillStyle = haze; c.fillRect(0, 0, W, H);   // evening haze makes it look far away
+});
+// layered soil with strata lines and pebbles, drawn wider than the screen so it can slide with the earthquake
+const soilArt = (w, hh) => sprite(`soil${w}x${hh}`, w + 120, hh, (c, W, H) => {
+  const soil = c.createLinearGradient(0, 0, 0, H); soil.addColorStop(0, "#4a3a2c"); soil.addColorStop(.25, "#3b2d22"); soil.addColorStop(1, "#1e1712"); c.fillStyle = soil; c.fillRect(0, 0, W, H);
+  c.strokeStyle = "rgba(255,255,255,.07)"; c.lineWidth = 2; for (let k = 0; k < 5; k++) { c.beginPath(); for (let x = 0; x <= W; x += 16) { const y = 16 + k * 13 + 3 * Math.sin(x * .03 + k); x ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); }
+  const pr = K.rng(9); for (let i = 0; i < 110; i++) { c.fillStyle = `rgba(255,255,255,${.06 + pr() * .12})`; c.beginPath(); c.ellipse(pr() * W, 8 + pr() * (H - 10), 1.5 + pr() * 2.5, 1 + pr() * 1.5, 0, 0, 6.3); c.fill(); }
+  const grass = c.createLinearGradient(0, 0, 0, 7); grass.addColorStop(0, "#7fb35f"); grass.addColorStop(1, "#3f6b33"); c.fillStyle = grass; c.fillRect(0, 0, W, 7);
+});
+// a soft shadow pool under each building, and a vignette that darkens the corners
+const shadowArt = () => sprite("shadow", 128, 32, (g, w, h) => { g.translate(w / 2, h / 2); g.scale(1, h / w); const r = g.createRadialGradient(0, 0, 0, 0, 0, w / 2); r.addColorStop(0, "rgba(0,0,0,.6)"); r.addColorStop(.6, "rgba(0,0,0,.28)"); r.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = r; g.fillRect(-w / 2, -w / 2, w, w); });
+const vignetteArt = (w, h) => sprite(`vig${w}x${h}`, w, h, (g) => { const v = g.createRadialGradient(w / 2, h * .55, h * .35, w / 2, h * .55, w * .72); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.45)"); g.fillStyle = v; g.fillRect(0, 0, w, h); });
+const DEP = 16, DEPY = 9;   // how far the side wall of each building recedes (pixels right and up): a cheap way to suggest depth
+
 // ---- Drawing ----
 const cv = ui.canvas(), PXM = 9, EXAG = 8;    // 9 px per metre for the buildings; sideways movement drawn 8x larger
 let geo = [];
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, gy = h - 78, sx = d => d * PXM * EXAG;
-  const sky = c.createLinearGradient(0, 0, 0, gy); sky.addColorStop(0, "#0b1230"); sky.addColorStop(.7, "#3b3f78"); sky.addColorStop(1, "#c9797a"); c.fillStyle = sky; c.fillRect(0, 0, w, gy);
-  const sr = K.rng(5); c.fillStyle = "rgba(255,255,255,.7)"; for (let i = 0; i < 60; i++) c.fillRect(sr() * w, sr() * gy * .55, 1.3, 1.3);
-  c.fillStyle = "#1c2147"; c.beginPath(); c.moveTo(0, gy); for (let x = 0; x <= w; x += 20) c.lineTo(x, gy - 30 - 22 * Math.sin(x * .008) - 12 * Math.sin(x * .021 + 1)); c.lineTo(w, gy); c.fill();
+  c.drawImage(skyArt(w, gy), 0, 0, w, gy);
   const gx = sx(xg);
+  c.drawImage(cityArt(w, gy), -40 + gx * .25, gy - 88, w + 80, 90);   // the far city moves a little with the ground: a hint of depth (parallax)
   // the ground, in layers, sliding with the earthquake
-  const soil = c.createLinearGradient(0, gy, 0, h); soil.addColorStop(0, "#4a3a2c"); soil.addColorStop(.25, "#3b2d22"); soil.addColorStop(1, "#1e1712"); c.fillStyle = soil; c.fillRect(0, gy, w, h - gy);
-  c.fillStyle = "#5d8a4a"; c.fillRect(0, gy - 3, w, 6);
-  c.strokeStyle = "rgba(255,255,255,.07)"; c.lineWidth = 2; for (let k = 0; k < 5; k++) { c.beginPath(); for (let x = -40; x <= w + 40; x += 16) { const y = gy + 16 + k * 13 + 3 * Math.sin(x * .03 + k); x === -40 ? c.moveTo(x + gx, y) : c.lineTo(x + gx, y); } c.stroke(); }
-  c.fillStyle = "rgba(255,255,255,.14)"; const pr = K.rng(9); for (let i = 0; i < 70; i++) c.fillRect((pr() * (w + 80) - 40) + gx, gy + 8 + pr() * 60, 3, 2);
+  c.drawImage(soilArt(w, h - gy + 3), -60 + gx, gy - 3, w + 120, h - gy + 3);
   geo = [];
   blds.forEach((b, bi) => {
     const n = b.o.n, cx = w * (0.2 + 0.3 * bi) , bw = 108, sh = H_STOREY * PXM * 1.15, base = gy - 3 - (b.o.iso ? 12 : 0), col = BCOL[bi];
     geo.push({ x0: cx - bw / 2 - 20, x1: cx + bw / 2 + 20 });
     const bx = gx + (b.o.iso ? sx(b.xb) : 0);
+    c.drawImage(shadowArt(), cx - bw / 2 - 20 + gx, gy - 10, bw + 70, 22);
     // foundation / isolators
-    c.fillStyle = "#6b7387"; c.fillRect(cx - bw / 2 - 8 + gx, gy - 4, bw + 16, 7);
+    const fd = c.createLinearGradient(0, gy - 4, 0, gy + 3); fd.addColorStop(0, "#9aa2b5"); fd.addColorStop(1, "#4f566a"); c.fillStyle = fd; c.fillRect(cx - bw / 2 - 8 + gx, gy - 4, bw + 16 + DEP * .6, 7);
     if (b.o.iso) { for (const dx of [-bw / 2 + 12, 0, bw / 2 - 12]) { c.fillStyle = "#15171d"; c.beginPath(); c.moveTo(cx + dx - 9 + gx, gy - 4); c.lineTo(cx + dx + 9 + gx, gy - 4); c.lineTo(cx + dx + 9 + bx, base); c.lineTo(cx + dx - 9 + bx, base); c.fill(); c.strokeStyle = "#8b93a8"; c.lineWidth = 1; for (let q = 1; q < 4; q++) { const f = q / 4; c.beginPath(); c.moveTo(cx + dx - 9 + gx + (bx - gx) * f, gy - 4 - 12 * f); c.lineTo(cx + dx + 9 + gx + (bx - gx) * f, gy - 4 - 12 * f); c.stroke(); } } c.fillStyle = "#8b93a8"; c.fillRect(cx - bw / 2 - 4 + bx, base - 4, bw + 8, 5); }
     // floors: positions from the bottom up. A collapsed storey is squashed flat.
     let y = base, xl = bx; const ys = [], xs = [];
@@ -1184,16 +1220,27 @@ function draw() {
     for (let j = 0; j < n; j++) {
       const yb = j ? ys[j - 1] : base, xb2 = j ? xs[j - 1] : bx, yt = ys[j], xt = xs[j], dmg = K.clamp(b.maxDrift[j] / DRIFT_FAIL, 0, 1), dead = b.collapsed === j;
       // wall panel (a sheared quadrilateral), tinted by how close the storey has come to failing
-      const wallc = dead ? "#3a1a1f" : `rgb(${40 + dmg * 190 | 0},${52 + (1 - dmg) * 70 | 0},${88 - dmg * 40 | 0})`;
-      c.fillStyle = wallc; c.beginPath(); c.moveTo(cx - bw / 2 + xb2, yb); c.lineTo(cx + bw / 2 + xb2, yb); c.lineTo(cx + bw / 2 + xt, yt); c.lineTo(cx - bw / 2 + xt, yt); c.fill();
-      if (!dead) { // lit windows
-        for (let q = 0; q < 4; q++) { const fx = -bw / 2 + 12 + q * (bw - 24) / 3 - 8, lit = ((bi * 7 + j * 3 + q * 5) % 5) > 1; c.fillStyle = lit ? "rgba(255,221,150,.9)" : "rgba(20,28,50,.9)"; const y0 = yb - sh * .25, y1 = yb - sh * .75, s0 = xb2 + (xt - xb2) * .25, s1 = xb2 + (xt - xb2) * .75; c.beginPath(); c.moveTo(cx + fx + s0, y0); c.lineTo(cx + fx + 16 + s0, y0); c.lineTo(cx + fx + 16 + s1, y1); c.lineTo(cx + fx + s1, y1); c.fill(); }
+      const R = dead ? 58 : 40 + dmg * 190 | 0, Gc = dead ? 26 : 52 + (1 - dmg) * 70 | 0, B = dead ? 31 : 88 - dmg * 40 | 0;
+      // the side wall, set back and in shade, drawn first so the front covers its edge
+      c.fillStyle = `rgb(${R * .55 | 0},${Gc * .55 | 0},${B * .62 | 0})`; c.beginPath(); c.moveTo(cx + bw / 2 + xb2, yb); c.lineTo(cx + bw / 2 + xb2 + DEP, yb - DEPY); c.lineTo(cx + bw / 2 + xt + DEP, yt - DEPY); c.lineTo(cx + bw / 2 + xt, yt); c.fill();
+      c.fillStyle = `rgb(${R},${Gc},${B})`; c.beginPath(); c.moveTo(cx - bw / 2 + xb2, yb); c.lineTo(cx + bw / 2 + xb2, yb); c.lineTo(cx + bw / 2 + xt, yt); c.lineTo(cx - bw / 2 + xt, yt); c.fill();
+      c.fillStyle = "rgba(255,255,255,.07)"; c.beginPath(); c.moveTo(cx - bw / 2 + xb2, yb); c.lineTo(cx - bw / 2 + 10 + xb2, yb); c.lineTo(cx - bw / 2 + 10 + xt, yt); c.lineTo(cx - bw / 2 + xt, yt); c.fill();   // light catching the left corner
+      if (!dead) { // lit windows, each with a pale frame
+        for (let q = 0; q < 4; q++) { const fx = -bw / 2 + 12 + q * (bw - 24) / 3 - 8, lit = ((bi * 7 + j * 3 + q * 5) % 5) > 1; const y0 = yb - sh * .25, y1 = yb - sh * .75, s0 = xb2 + (xt - xb2) * .25, s1 = xb2 + (xt - xb2) * .75;
+          c.fillStyle = "rgba(210,220,240,.35)"; c.beginPath(); c.moveTo(cx + fx - 1.5 + s0, y0 + 2); c.lineTo(cx + fx + 17.5 + s0, y0 + 2); c.lineTo(cx + fx + 17.5 + s1, y1 - 1.5); c.lineTo(cx + fx - 1.5 + s1, y1 - 1.5); c.fill();
+          c.fillStyle = lit ? "rgba(255,221,150,.95)" : "rgba(20,28,50,.95)"; c.beginPath(); c.moveTo(cx + fx + s0, y0); c.lineTo(cx + fx + 16 + s0, y0); c.lineTo(cx + fx + 16 + s1, y1); c.lineTo(cx + fx + s1, y1); c.fill(); }
+        // little windows on the shaded side wall
+        c.fillStyle = "rgba(255,221,150,.35)"; const sm = (xb2 + xt) / 2; c.beginPath(); c.moveTo(cx + bw / 2 + sm + 5, (yb + yt) / 2 - 2); c.lineTo(cx + bw / 2 + sm + 11, (yb + yt) / 2 - 5.5); c.lineTo(cx + bw / 2 + sm + 11, (yb + yt) / 2 - 12.5); c.lineTo(cx + bw / 2 + sm + 5, (yb + yt) / 2 - 9); c.fill();
         if (b.o.brace) { c.strokeStyle = "rgba(255,255,255,.55)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(cx - bw / 2 + xb2, yb); c.lineTo(cx + bw / 2 + xt, yt); c.moveTo(cx + bw / 2 + xb2, yb); c.lineTo(cx - bw / 2 + xt, yt); c.stroke(); }
       }
-      c.fillStyle = "#c9d2e6"; c.fillRect(cx - bw / 2 - 4 + xt, yt - 2, bw + 8, 4);    // floor slab
+      // floor slab, with its edge on the side wall too
+      c.fillStyle = "#8b93a8"; c.beginPath(); c.moveTo(cx + bw / 2 + 4 + xt, yt - 2); c.lineTo(cx + bw / 2 + 4 + xt + DEP, yt - 2 - DEPY); c.lineTo(cx + bw / 2 + 4 + xt + DEP, yt + 2 - DEPY); c.lineTo(cx + bw / 2 + 4 + xt, yt + 2); c.fill();
+      c.fillStyle = "#c9d2e6"; c.fillRect(cx - bw / 2 - 4 + xt, yt - 2, bw + 8, 4);
     }
     const top = ys[n - 1], xtop = xs[n - 1];
-    if (b.o.tmd && b.collapsed < 0) { const dx = xtop + sx(b.xd - b.x[n - 1]) * 0.6; c.strokeStyle = "#c9d2e6"; c.lineWidth = 2; c.beginPath(); c.moveTo(cx - 34 + xtop, top - 2); c.lineTo(cx - 34 + xtop, top - 22); c.lineTo(cx + 34 + xtop, top - 22); c.lineTo(cx + 34 + xtop, top - 2); c.stroke(); c.strokeStyle = "#8b93a8"; c.lineWidth = 1; c.beginPath(); c.moveTo(cx - 34 + xtop, top - 11); c.lineTo(cx - 9 + dx, top - 11); c.moveTo(cx + 34 + xtop, top - 11); c.lineTo(cx + 9 + dx, top - 11); c.stroke(); c.fillStyle = "#ffe66d"; c.beginPath(); c.roundRect(cx - 10 + dx, top - 19, 20, 16, 3); c.fill(); }
+    // the flat roof, seen slightly from above
+    c.fillStyle = "#aab3c8"; c.beginPath(); c.moveTo(cx - bw / 2 - 4 + xtop, top - 2); c.lineTo(cx + bw / 2 + 4 + xtop, top - 2); c.lineTo(cx + bw / 2 + 4 + xtop + DEP, top - 2 - DEPY); c.lineTo(cx - bw / 2 - 4 + xtop + DEP, top - 2 - DEPY); c.fill();
+    if (b.o.tmd && b.collapsed < 0) { const dx = xtop + sx(b.xd - b.x[n - 1]) * 0.6; c.strokeStyle = "#c9d2e6"; c.lineWidth = 2; c.beginPath(); c.moveTo(cx - 34 + xtop, top - 2); c.lineTo(cx - 34 + xtop, top - 22); c.lineTo(cx + 34 + xtop, top - 22); c.lineTo(cx + 34 + xtop, top - 2); c.stroke(); c.strokeStyle = "#8b93a8"; c.lineWidth = 1; c.beginPath(); c.moveTo(cx - 34 + xtop, top - 11); c.lineTo(cx - 9 + dx, top - 11); c.moveTo(cx + 34 + xtop, top - 11); c.lineTo(cx + 9 + dx, top - 11); c.stroke(); const mg = c.createLinearGradient(0, top - 19, 0, top - 3); mg.addColorStop(0, "#fff3a8"); mg.addColorStop(1, "#c9a92a"); c.fillStyle = mg; c.beginPath(); c.roundRect(cx - 10 + dx, top - 19, 20, 16, 3); c.fill(); }
     if (b.collapsed >= 0 && b.fall < 1) for (let k = 0; k < 6; k++) dust.push({ x: cx + (Math.random() - .5) * bw, y: ys[b.collapsed] + 10, vx: (Math.random() - .5) * 4, vy: -Math.random() * 1.5, t: 1 });
     // label
     c.textAlign = "center"; c.font = "600 12px Segoe UI,sans-serif"; c.fillStyle = col; c.fillText(`Building ${bi + 1}`, cx + gx * 0, h - 48);
@@ -1201,6 +1248,7 @@ function draw() {
     if (bi === sel) { c.strokeStyle = col; c.lineWidth = 2; c.setLineDash([5, 4]); c.beginPath(); c.roundRect(cx - bw / 2 - 24, h - 64, bw + 48, 42, 8); c.stroke(); c.setLineDash([]); }
   });
   dust = dust.filter(d => d.t > 0); for (const d of dust) { d.x += d.vx; d.y += d.vy; d.t -= 0.012; c.fillStyle = `rgba(190,175,160,${d.t * .35})`; c.beginPath(); c.arc(d.x, d.y, 16 * (1.4 - d.t), 0, 6.3); c.fill(); }
+  c.drawImage(vignetteArt(w, h), 0, 0, w, h);
   ui.hud(mode === "hand" ? "↔ drag to shake the ground" : `t = ${t.toFixed(1)} s${mode !== "quake" ? ` · shaking at <b>${fNow.toFixed(2)} Hz</b>` : t > 20 ? " · earthquake over" : ""}<br>ground acceleration ${(agNow / G).toFixed(2)} g`);
 }
 K.pointer(cv.el, {
