@@ -195,7 +195,29 @@ const PALS = { leopard: [[224, 172, 88], [150, 92, 30], [26, 16, 8]], zebra: [[2
 let RES = 1;   // 1 = the same 320 × 160 grid as the CPU model (the default: it matches the Batch run exactly)
 const gpu = { on: false, ahead: false };   // ahead: the GPU skin has moved on since the CPU copy was made
 const gv = K.gl.create(ui.stage, { dprMax: 2, antialias: false, fallback: "No WebGL here: running the 320 × 160 model without the graphics card.", onLost: () => gpuOff() });
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
 const cv = ui.canvas(() => { });   // drawn on top of the WebGL picture: labels, the dotted probe line, and the whole picture when there is no WebGL
+stageLabels(cv);   // sharp text labels over the stage (K.labels)
 const img = document.createElement("canvas"); img.width = GW; img.height = GH; const ictx = img.getContext("2d"), idata = ictx.createImageData(GW, GH);
 
 // one small step of the Gray-Scott model for every cell at once (the same sums as Skin.step, above)
@@ -329,14 +351,14 @@ K.btn(K.row(detailG), "Check the GPU against the CPU model", () => {
   }, 30);
 }, "small");
 
-function draw() {
+function draw() { labFrame(cv);   // a new frame of stage labels
   const c = cv.ctx, w = cv.w, h = cv.h, P = PALS[pal];
   if (gpu.on) {
     c.clearRect(0, 0, w, h);
     const col = k => P[k].map(x => x / 255);
     gpu.show.set({ uS: gpu.pp.read, uMask: gpu.mask, uN: [GW * RES, GH * RES], uG: [GW, GH], uP0: col(0), uP1: col(1), uP2: col(2), uMasked: skin.mask ? 1 : 0 });
     gpu.quad.draw(gpu.show, null);
-    c.fillStyle = "rgba(255,255,255,.55)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "right"; c.fillText(`grid ${GW * RES} × ${GH * RES} · graphics card`, w - 10, h - 8);
+    c.fillStyle = "rgba(255,255,255,.55)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "right"; putText(c, `grid ${GW * RES} × ${GH * RES} · graphics card`, w - 10, h - 8);
   } else {
     const d = idata.data, v = skin.v, m = skin.mask;
     for (let i = 0, j = 0; i < GW * GH; i++, j += 4) {
@@ -346,7 +368,7 @@ function draw() {
     }
     ictx.putImageData(idata, 0, 0); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high"; c.drawImage(img, 0, 0, w, h);
   }
-  if (skin.grad) { c.fillStyle = "rgba(255,255,255,.85)"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("kill rate rises →", w / 2, h - 10); c.save(); c.translate(14, h / 2); c.rotate(-Math.PI / 2); c.fillText("feed rate rises →", 0, 0); c.restore(); }
+  if (skin.grad) { c.fillStyle = "rgba(255,255,255,.85)"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, "kill rate rises →", w / 2, h - 10); c.save(); c.translate(14, h / 2); c.rotate(-Math.PI / 2); putText(c, "feed rate rises →", 0, 0); c.restore(); }
   c.strokeStyle = "rgba(255,255,255,.35)"; c.setLineDash([4, 6]); c.lineWidth = 1; c.beginPath(); c.moveTo(0, probeY / GH * h); c.lineTo(w, probeY / GH * h); c.stroke(); c.setLineDash([]);
 }
 const paint = p => {
@@ -361,15 +383,15 @@ const mapBox = K.$("div", "k-chart"); ui.dock.append(mapBox); const mp = K.canva
 const K0 = 0.04, K1 = 0.072, F0 = 0, F1 = 0.09;
 function drawMap() {
   const c = mp.ctx, w = mp.w, h = mp.h, L = 48, T = 24, B = 30, R = 12, pw = w - L - R, ph = h - T - B, X = k => L + (k - K0) / (K1 - K0) * pw, Y = F => T + ph - (F - F0) / (F1 - F0) * ph;
-  c.fillStyle = K.cssVar("--panel"); c.fillRect(0, 0, w, h); c.fillStyle = K.cssVar("--text"); c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("Where you are on the map of patterns (click to move)", L, 14);
+  c.fillStyle = K.cssVar("--panel"); c.fillRect(0, 0, w, h); c.fillStyle = K.cssVar("--text"); c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left"; putText(c, "Where you are on the map of patterns (click to move)", L, 14);
   c.fillStyle = "rgba(120,140,180,.10)"; c.fillRect(L, T, pw, ph); c.strokeStyle = K.cssVar("--muted"); c.strokeRect(L + .5, T + .5, pw, ph);
   // to the right of this curve the activator always dies out: k = √F / 2 − F
   c.fillStyle = "rgba(255,255,255,.07)"; c.beginPath(); c.moveTo(X(K1), Y(F0)); for (let F = 0; F <= F1; F += 0.002) c.lineTo(Math.min(X(K1), X(Math.sqrt(F) / 2 - F)), Y(F)); c.lineTo(X(K1), Y(F1)); c.fill();
   c.strokeStyle = "#ff9d8a"; c.lineWidth = 1.5; c.beginPath(); let pen = false; for (let F = 0.001; F <= F1; F += 0.002) { const k = Math.sqrt(F) / 2 - F; if (k < K0 || k > K1) { pen = false; continue; } pen ? c.lineTo(X(k), Y(F)) : c.moveTo(X(k), Y(F)); pen = true; } c.stroke();
-  c.font = "10.5px Segoe UI,sans-serif"; c.fillStyle = "#ff9d8a"; c.textAlign = "right"; c.fillText("activator dies out", X(K1) - 4, Y(0.012));
-  for (const q of Object.values(PRESETS)) { c.fillStyle = "rgba(200,212,235,.75)"; c.beginPath(); c.arc(X(q.k), Y(q.F), 3, 0, 6.3); c.fill(); c.textAlign = q.k > 0.062 ? "right" : "left"; c.fillText(q.name.toLowerCase(), X(q.k) + (q.k > 0.062 ? -6 : 6), Y(q.F) + 3.5); }
+  c.font = "10.5px Segoe UI,sans-serif"; c.fillStyle = "#ff9d8a"; c.textAlign = "right"; putText(c, "activator dies out", X(K1) - 4, Y(0.012));
+  for (const q of Object.values(PRESETS)) { c.fillStyle = "rgba(200,212,235,.75)"; c.beginPath(); c.arc(X(q.k), Y(q.F), 3, 0, 6.3); c.fill(); c.textAlign = q.k > 0.062 ? "right" : "left"; putText(c, q.name.toLowerCase(), X(q.k) + (q.k > 0.062 ? -6 : 6), Y(q.F) + 3.5); }
   if (skin.grad) { c.strokeStyle = "#7fe3ff"; c.setLineDash([4, 4]); c.strokeRect(X(0.045), Y(0.082), X(0.071) - X(0.045), Y(0.012) - Y(0.082)); c.setLineDash([]); } else { c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.arc(X(skin.k), Y(skin.F), 6, 0, 6.3); c.stroke(); }
-  c.fillStyle = K.cssVar("--muted"); c.textAlign = "center"; c.font = "11px Segoe UI,sans-serif"; c.fillText("kill rate →", L + pw / 2, h - 8); for (const k of [0.045, 0.055, 0.065]) c.fillText(k.toFixed(3), X(k), h - 19); c.save(); c.translate(12, T + ph / 2); c.rotate(-Math.PI / 2); c.fillText("feed rate →", 0, 0); c.restore(); c.textAlign = "right"; for (const F of [0.02, 0.04, 0.06, 0.08]) c.fillText(F.toFixed(2), L - 4, Y(F) + 4);
+  c.fillStyle = K.cssVar("--muted"); c.textAlign = "center"; c.font = "11px Segoe UI,sans-serif"; putText(c, "kill rate →", L + pw / 2, h - 8); for (const k of [0.045, 0.055, 0.065]) putText(c, k.toFixed(3), X(k), h - 19); c.save(); c.translate(12, T + ph / 2); c.rotate(-Math.PI / 2); putText(c, "feed rate →", 0, 0); c.restore(); c.textAlign = "right"; for (const F of [0.02, 0.04, 0.06, 0.08]) putText(c, F.toFixed(2), L - 4, Y(F) + 4);
   mp.map = { L, T, pw, ph };
 }
 K.pointer(mp.el, { down(p) { const q = mp.map; if (!q) return; const k = K0 + (p.x - q.L) / q.pw * (K1 - K0), F = F0 + (1 - (p.y - q.T) / q.ph) * (F1 - F0); if (k < K0 || k > K1 || F < 0.008 || F > 0.085) return; skin.k = Math.round(k * 2000) / 2000; skin.F = Math.round(F * 2000) / 2000; ctl.k.set(skin.k); ctl.F.set(skin.F); skin.grad = false; ctl.grad.set(false); } });

@@ -1353,9 +1353,31 @@ function hammerShift(p) {
 }
 
 // ---------------- Drawing ----------------
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
 const cv = ui.canvas(() => { });
+stageLabels(cv);   // sharp text labels over the stage (K.labels)
 function shells(c, x, y, R, sym, sh, col, mark, gained, fade) {
-  c.fillStyle = col; c.beginPath(); c.arc(x, y, R * 0.28, 0, 6.3); c.fill(); c.fillStyle = "#10141c"; c.font = "600 " + Math.round(R * 0.22) + "px Segoe UI,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(sym, x, y + 1); c.textBaseline = "alphabetic";
+  c.fillStyle = col; c.beginPath(); c.arc(x, y, R * 0.28, 0, 6.3); c.fill(); c.fillStyle = "#10141c"; c.font = "600 " + Math.round(R * 0.22) + "px Segoe UI,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; putText(c, sym, x, y + 1); c.textBaseline = "alphabetic";
   sh.forEach((n, k) => { const rr = R * (0.45 + 0.27 * k); c.strokeStyle = "rgba(200,215,240,.4)"; c.lineWidth = 1.2; c.beginPath(); c.arc(x, y, rr, 0, 6.3); c.stroke(); for (let e = 0; e < n; e++) { const a = -Math.PI / 2 + e * 2 * Math.PI / Math.max(n, 1) + (k === sh.length - 1 && fade ? 0.4 : 0); dotOrCross(c, x + Math.cos(a) * rr, y + Math.sin(a) * rr, gained && k === sh.length - 1 && e >= n - gained ? (mark === "x" ? "o" : "x") : mark, 4); } });
 }
 function dotOrCross(c, x, y, mark, s) { if (mark === "x") { c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.beginPath(); c.moveTo(x - s, y - s); c.lineTo(x + s, y + s); c.moveTo(x + s, y - s); c.lineTo(x - s, y + s); c.stroke(); } else { c.fillStyle = "#8ac6ff"; c.beginPath(); c.arc(x, y, s, 0, 6.3); c.fill(); } }
@@ -1367,15 +1389,15 @@ function drawForm(c, x0, y0, W, H) {
     const msh = s.m[1].slice(), nsh = s.n[1].slice(); if (done) { msh.pop(); nsh[nsh.length - 1] += give; }
     shells(c, mx, cy, R * (done ? 0.82 : 1), s.m[0], msh, ELEM[s.m[0]].col, "x"); shells(c, nx, cy, R, s.n[0], nsh, ELEM[s.n[0]].col, "o", done ? give : 0);
     if (!done) for (let e = 0; e < give; e++) { const rr = R * (0.45 + 0.27 * (s.m[1].length - 1)), a0 = -Math.PI / 2 + e * 2 * Math.PI / give, sx = mx + Math.cos(a0) * rr, sy = cy + Math.sin(a0) * rr, ex = nx - R * (0.45 + 0.27 * (nsh.length - 1)), ey = cy + (e - (give - 1) / 2) * 16; const ease = f * f * (3 - 2 * f); dotOrCross(c, sx + (ex - sx) * ease, sy + (ey - sy) * ease - Math.sin(ease * Math.PI) * 40, "x", 5); }
-    if (done) { for (const [x, R2, ch] of [[mx, R * 0.82, s.cation], [nx, R, s.anion]]) { const rr = R2 * (0.45 + 0.27 * 2) + 10; c.strokeStyle = "#cfd8ea"; c.lineWidth = 2; c.beginPath(); c.moveTo(x - rr + 8, cy - rr); c.lineTo(x - rr, cy - rr); c.lineTo(x - rr, cy + rr); c.lineTo(x - rr + 8, cy + rr); c.moveTo(x + rr - 8, cy - rr); c.lineTo(x + rr, cy - rr); c.lineTo(x + rr, cy + rr); c.lineTo(x + rr - 8, cy + rr); c.stroke(); c.fillStyle = "#ffd166"; c.font = "600 16px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(ch.replace(/^[A-Z][a-z]?/, ""), x + rr + 3, cy - rr + 4); c.textAlign = "center"; } }
-    c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.fillText(done ? `${s.cation} (${msh.join(",")})   +   ${s.anion} (${nsh.join(",")})` : `${s.m[0]} (${s.m[1].join(",")})   +   ${s.n[0]} (${s.n[1].join(",")})`, cx, y0 + H - 8);
-    c.fillStyle = "#aab6cc"; c.font = "12px Segoe UI,sans-serif"; c.fillText(done ? "both now have a full outer shell; opposite charges attract" : give + " electron" + (give > 1 ? "s move" : " moves") + " from the metal to the non-metal", cx, y0 + 16);
+    if (done) { for (const [x, R2, ch] of [[mx, R * 0.82, s.cation], [nx, R, s.anion]]) { const rr = R2 * (0.45 + 0.27 * 2) + 10; c.strokeStyle = "#cfd8ea"; c.lineWidth = 2; c.beginPath(); c.moveTo(x - rr + 8, cy - rr); c.lineTo(x - rr, cy - rr); c.lineTo(x - rr, cy + rr); c.lineTo(x - rr + 8, cy + rr); c.moveTo(x + rr - 8, cy - rr); c.lineTo(x + rr, cy - rr); c.lineTo(x + rr, cy + rr); c.lineTo(x + rr - 8, cy + rr); c.stroke(); c.fillStyle = "#ffd166"; c.font = "600 16px Segoe UI,sans-serif"; c.textAlign = "left"; putText(c, ch.replace(/^[A-Z][a-z]?/, ""), x + rr + 3, cy - rr + 4); c.textAlign = "center"; } }
+    c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; putText(c, done ? `${s.cation} (${msh.join(",")})   +   ${s.anion} (${nsh.join(",")})` : `${s.m[0]} (${s.m[1].join(",")})   +   ${s.n[0]} (${s.n[1].join(",")})`, cx, y0 + H - 8);
+    c.fillStyle = "#aab6cc"; c.font = "12px Segoe UI,sans-serif"; putText(c, done ? "both now have a full outer shell; opposite charges attract" : give + " electron" + (give > 1 ? "s move" : " moves") + " from the metal to the non-metal", cx, y0 + 16);
   } else if (s.type === "molecular") {
     const m = s.mol, Rc = Math.min(W, H) * 0.2, el = ELEM[m.c], n = m.nb.length, ang = (m.angle || 180) * Math.PI / 180;
     const dirs = n === 1 ? [0] : n === 2 ? [-ang / 2 + Math.PI / 2 - Math.PI / 2, ang / 2 - ang] : n === 3 ? [Math.PI / 2 - 0.9, Math.PI / 2 + 0.9, -Math.PI / 2] : [Math.PI / 4, 3 * Math.PI / 4, -3 * Math.PI / 4, -Math.PI / 4];
     if (n === 2) { dirs[0] = Math.PI / 2 - ang / 2; dirs[1] = Math.PI / 2 + ang / 2; if (m.angle === 180) { dirs[0] = 0; dirs[1] = Math.PI; } }
     const ccx = n === 1 ? cx - Rc * 0.7 : cx, ccy = n === 2 && m.angle !== 180 ? cy - Rc * 0.3 : cy;
-    const draw1 = (x, y, R, sym, col) => { c.strokeStyle = col; c.globalAlpha = .9; c.lineWidth = 2; c.beginPath(); c.arc(x, y, R, 0, 6.3); c.stroke(); c.globalAlpha = 1; c.fillStyle = col; c.font = "600 " + Math.round(R * 0.45) + "px Segoe UI,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(sym, x, y); c.textBaseline = "alphabetic"; };
+    const draw1 = (x, y, R, sym, col) => { c.strokeStyle = col; c.globalAlpha = .9; c.lineWidth = 2; c.beginPath(); c.arc(x, y, R, 0, 6.3); c.stroke(); c.globalAlpha = 1; c.fillStyle = col; c.font = "600 " + Math.round(R * 0.45) + "px Segoe UI,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; putText(c, sym, x, y); c.textBaseline = "alphabetic"; };
     const used = [];
     m.nb.forEach((sym, k) => { const e2 = ELEM[sym], Rn = Rc * (sym === "H" ? 0.72 : 0.95), d = (Rc + Rn) * 0.64, a = dirs[k], x = ccx + Math.cos(a) * d, y = ccy + Math.sin(a) * d; draw1(x, y, Rn, sym, e2.col);
       const mx2 = ccx + Math.cos(a) * (Rc - (Rc + Rn - d) / 2), my2 = ccy + Math.sin(a) * (Rc - (Rc + Rn - d) / 2); used.push(a);
@@ -1387,8 +1409,8 @@ function drawForm(c, x0, y0, W, H) {
     const free = []; for (let k = 0; k < 24; k++) free.push(k * Math.PI / 12); const score = a => Math.min(...used.map(u => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))))); free.sort((p, q) => score(q) - score(p));
     const picks = []; for (const a of free) { if (picks.length >= m.lone) break; if (picks.every(q => Math.abs(Math.atan2(Math.sin(a - q), Math.cos(a - q))) > 1)) picks.push(a); }
     for (const la of picks) { const lx = ccx + Math.cos(la) * Rc * 0.86, ly = ccy + Math.sin(la) * Rc * 0.86; dotOrCross(c, lx - Math.sin(la) * 5, ly + Math.cos(la) * 5, "o", 3.5); dotOrCross(c, lx + Math.sin(la) * 5, ly - Math.cos(la) * 5, "o", 3.5); }
-    c.fillStyle = "#aab6cc"; c.font = "12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("● electrons from " + m.c + "   ✕ electrons from " + [...new Set(m.nb)].join(", ") + (m.angle && n > 1 ? "   ·   bond angle " + m.angle + "°" : ""), cx, y0 + H - 8);
-    c.fillText("each line of shared electrons is one covalent bond: a shared pair", cx, y0 + 16);
+    c.fillStyle = "#aab6cc"; c.font = "12px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, "● electrons from " + m.c + "   ✕ electrons from " + [...new Set(m.nb)].join(", ") + (m.angle && n > 1 ? "   ·   bond angle " + m.angle + "°" : ""), cx, y0 + H - 8);
+    putText(c, "each line of shared electrons is one covalent bond: a shared pair", cx, y0 + 16);
   } else drawLattice(c, x0 + 20, y0 + 40, W - 40, H - 70, true);
 }
 function drawLattice(c, x0, y0, W, H, closeup) {
@@ -1402,28 +1424,28 @@ function drawLattice(c, x0, y0, W, H, closeup) {
     if (p.kind === "mol") { const m = s.mol, n = m.nb.length + 1, rr = r * 0.9; for (let k = 0; k < n; k++) { const a = p.a + k * 2 * Math.PI / n, d = k ? rr * 1.2 : 0, sym = k ? m.nb[k - 1] : m.c; c.fillStyle = ELEM[sym].col; c.beginPath(); c.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, rr * (sym === "H" ? 0.55 : 0.8), 0, 6.3); c.fill(); } continue; }
     const col = p.kind === "+" ? ELEM[s.m[0]].col : p.kind === "-" ? ELEM[s.n[0]].col : p.kind === "m" ? "#d6a46c" : p.kind === "O" ? "#ff6b6b" : p.kind === "Si" ? "#c9b48a" : "#6f7a90";
     const gr = c.createRadialGradient(x - r * .3, y - r * .3, 1, x, y, r); gr.addColorStop(0, "#fff"); gr.addColorStop(0.3, col); gr.addColorStop(1, col); c.fillStyle = gr; c.beginPath(); c.arc(x, y, p.kind === "-" ? r * 1.25 : r, 0, 6.3); c.fill();
-    if (p.kind === "+" || p.kind === "-" || p.kind === "m") { c.fillStyle = "#10141c"; c.font = "600 " + Math.round(r * 0.9) + "px Segoe UI,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(p.kind === "m" ? "+" : p.kind === "+" ? "+" : "−", x, y + 1); c.textBaseline = "alphabetic"; }
+    if (p.kind === "+" || p.kind === "-" || p.kind === "m") { c.fillStyle = "#10141c"; c.font = "600 " + Math.round(r * 0.9) + "px Segoe UI,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; putText(c, p.kind === "m" ? "+" : p.kind === "+" ? "+" : "−", x, y + 1); c.textBaseline = "alphabetic"; }
   }
   c.fillStyle = "#8ac6ff"; for (const e of carriers) { c.beginPath(); c.arc(X(e.x), Y(e.y), 3, 0, 6.3); c.fill(); }
-  if (hammer != null && s.type === "ionic" && hammer > 0.7 && hammer < 1.6) { c.fillStyle = "rgba(255,90,80,.35)"; c.fillRect(x0, Y(NY / 2 - 0.5) - 8, W, 16); c.fillStyle = "#ffb39f"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("like charges meet: they repel", x0 + W / 2, Y(NY / 2 - 0.5) - 14); }
-  if (hammer != null && (s.net === "diamond" || s.net === "silica") && hammer < 1.5) { c.fillStyle = "#ffd166"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("nothing moves: every atom is held by strong covalent bonds", x0 + W / 2, y0 - 6); }
+  if (hammer != null && s.type === "ionic" && hammer > 0.7 && hammer < 1.6) { c.fillStyle = "rgba(255,90,80,.35)"; c.fillRect(x0, Y(NY / 2 - 0.5) - 8, W, 16); c.fillStyle = "#ffb39f"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, "like charges meet: they repel", x0 + W / 2, Y(NY / 2 - 0.5) - 14); }
+  if (hammer != null && (s.net === "diamond" || s.net === "silica") && hammer < 1.5) { c.fillStyle = "#ffd166"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, "nothing moves: every atom is held by strong covalent bonds", x0 + W / 2, y0 - 6); }
 }
-function draw(dt) {
+function draw(dt) { labFrame(cv);   // a new frame of stage labels
   const c = cv.ctx, w = cv.w, h = cv.h, s = S(), st = STATE(s, T); c.fillStyle = "#080c15"; c.fillRect(0, 0, w, h);
   const fw = w * 0.42; c.fillStyle = "#0e1524"; c.beginPath(); c.roundRect(10, 10, fw - 20, h - 20, 10); c.fill(); c.fillStyle = "#cfd8ea"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left";
-  c.fillText({ ionic: "Ionic bonding", molecular: "Covalent bonding: a simple molecule", giant: "Giant covalent structure", metal: "Metallic bonding" }[s.type], 22, 32);
+  putText(c, { ionic: "Ionic bonding", molecular: "Covalent bonding: a simple molecule", giant: "Giant covalent structure", metal: "Metallic bonding" }[s.type], 22, 32);
   if (s.type === "ionic" && form < 1) form += dt * 0.3;
   drawForm(c, 10, 36, fw - 20, h - 56);
   // the structure between two electrodes
   const x0 = fw + 30, y0 = 60, W = w - fw - 60, H = h - 170;
   c.fillStyle = "#121a2b"; c.fillRect(x0 - 16, y0 - 10, W + 32, H + 20); drawLattice(c, x0, y0, W, H);
   c.fillStyle = "#59647a"; c.fillRect(x0 - 26, y0 - 20, 10, H + 40); c.fillRect(x0 + W + 16, y0 - 20, 10, H + 40);
-  c.fillStyle = "#6fb1ff"; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("−", x0 - 21, y0 - 26); c.fillStyle = "#ff8a8a"; c.fillText("+", x0 + W + 21, y0 - 26);
+  c.fillStyle = "#6fb1ff"; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, "−", x0 - 21, y0 - 26); c.fillStyle = "#ff8a8a"; putText(c, "+", x0 + W + 21, y0 - 26);
   // the circuit and bulb
   const by = h - 50, on = battery && conducts(s, T); c.strokeStyle = battery ? "#8d98ad" : "#3a4256"; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x0 - 21, y0 + H + 20); c.lineTo(x0 - 21, by); c.lineTo(x0 + W + 21, by); c.lineTo(x0 + W + 21, y0 + H + 20); c.stroke();
-  const bx = x0 + W / 2; c.fillStyle = on ? "#fff3b0" : "#2a3140"; if (on) { c.shadowColor = "#ffe066"; c.shadowBlur = 30; } c.beginPath(); c.arc(bx, by, 14, 0, 6.3); c.fill(); c.shadowBlur = 0; c.fillStyle = "#cfd8ea"; c.font = "12px Segoe UI,sans-serif"; c.fillText(battery ? (on ? "the bulb lights: it conducts" : "no current: nothing free to carry charge") : "battery disconnected", bx, by + 32);
+  const bx = x0 + W / 2; c.fillStyle = on ? "#fff3b0" : "#2a3140"; if (on) K.fx.stamp(c, K.fx.glow("#ffe066", 14), bx, by); /* lit bulb: a cached glow sprite (K.fx) instead of shadowBlur each frame */ c.beginPath(); c.arc(bx, by, 14, 0, 6.3); c.fill(); c.fillStyle = "#cfd8ea"; c.font = "12px Segoe UI,sans-serif"; putText(c, battery ? (on ? "the bulb lights: it conducts" : "no current: nothing free to carry charge") : "battery disconnected", bx, by + 32);
   const sc2 = { solid: "solid", liquid: "liquid", gas: s.sublimes && T >= s.mp ? "gas (it sublimes)" : "gas" }[st];
-  c.fillStyle = "#eef2f8"; c.font = "600 14px Segoe UI,sans-serif"; c.fillText(s.name + " at " + T + " °C: " + sc2, bx, 34);
+  c.fillStyle = "#eef2f8"; c.font = "600 14px Segoe UI,sans-serif"; putText(c, s.name + " at " + T + " °C: " + sc2, bx, 34);
 }
 const chT = K.chart(ui.dock, { title: "Melting and boiling points", xLabel: "", yLabel: "°C" });
 const chC = K.chart(ui.dock, { title: "Heating curve", xLabel: "energy put in (arbitrary units)", yLabel: "temperature (°C)" });
