@@ -177,7 +177,48 @@ function set(o) {
 // ---------------- Drawing ----------------
 const GXN = 188, GYN = 96; let phi = new Float32Array((GXN + 1) * (GYN + 1)), layer = null, lctx = null, mapC = document.createElement("canvas"), flowC = document.createElement("canvas"), fctx = null, potCap = 1, step = 1;
 mapC.width = GXN + 1; mapC.height = GYN + 1;
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(c => { layer = document.createElement("canvas"); layer.width = c.w * c.dpr; layer.height = c.h * c.dpr; lctx = layer.getContext("2d"); lctx.scale(c.dpr, c.dpr); flowC.width = c.w; flowC.height = c.h; fctx = flowC.getContext("2d"); dirty = true; });
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const sc = () => cv.w / view, X = x => cv.w / 2 + x * sc(), Y = y => cv.h / 2 - y * sc(), WX = px => (px - cv.w / 2) / sc(), WY = py => (cv.h / 2 - py) / sc();
 // tilted view: the ground plane is squashed and height (potential) lifts points up the screen
 const hgt = p => K.clamp(p / potCap, -1, 1) * cv.h * 0.3;
@@ -241,17 +282,17 @@ function draw() {
   parts.forEach((p, i) => { const col = p.qm < 0 ? "#7fd0ff" : U === UNITS.E ? "#ffb070" : ["#ffe08a", "#9be7a5", "#ff9fb5", "#b9a6ff", "#8fe3ff"][i % 5]; /* the trail brightens and thickens towards the object, so you can see which way it is going */
     const tp = []; for (let k = 0; k < p.trail.length; k += 3) tp.push([PX(p.trail[k], p.trail[k + 1], p.trail[k + 2]), PY(p.trail[k], p.trail[k + 1], p.trail[k + 2])]);
     K.fx.fadePath(c, tp, col, { width: 2.2, from: 0.35, to: 1, parts: 16 });
-    if (p.dead) return; const pp = pot(p.x, p.y), sx = PX(p.x, p.y, pp), sy = PY(p.x, p.y, pp); K.fx.stamp(c, K.fx.ball(col, 5.5), sx, sy); /* a shaded ball, lit from the top left */ if (p === tracked()) { c.strokeStyle = "rgba(255,255,255,.7)"; c.beginPath(); c.arc(sx, sy, 9, 0, 6.3); c.stroke(); } if (p.name) { c.fillStyle = "#dfe8f7"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(p.name, sx + 9, sy - 7); } });
+    if (p.dead) return; const pp = pot(p.x, p.y), sx = PX(p.x, p.y, pp), sy = PY(p.x, p.y, pp); K.fx.stamp(c, K.fx.ball(col, 5.5), sx, sy); /* a shaded ball, lit from the top left */ if (p === tracked()) { c.strokeStyle = "rgba(255,255,255,.7)"; c.beginPath(); c.arc(sx, sy, 9, 0, 6.3); c.stroke(); } if (p.name) { c.fillStyle = "#dfe8f7"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, p.name, sx + 9, sy - 7); } });
   // the sources
   for (const s of src) { const cap = K.clamp(pot(s.x + (s.R || view / 100), s.y), -potCap, potCap), sx = PX(s.x, s.y, cap), sy = PY(s.x, s.y, cap), rr = Math.max(U === UNITS.E ? 7 : 4, (s.R || 0) * sc() * (show.tilt ? 0.6 : 1));
     const gr = c.createRadialGradient(sx - rr * .3, sy - rr * .3, 1, sx, sy, rr); if (U === UNITS.E) { gr.addColorStop(0, s.q > 0 ? "#ffd0b0" : "#b8dcff"); gr.addColorStop(1, s.q > 0 ? "#e2452f" : "#2f6fe2"); } else if (s.name === "Earth") { gr.addColorStop(0, "#8fd0ff"); gr.addColorStop(1, "#1f5fb8"); } else if (s.name === "Moon") { gr.addColorStop(0, "#eee"); gr.addColorStop(1, "#888"); } else { gr.addColorStop(0, "#fffbe0"); gr.addColorStop(1, "#ffb030"); }
-    c.fillStyle = gr; c.beginPath(); c.arc(sx, sy, rr, 0, 6.3); c.fill(); if (U === UNITS.E && rr > 6) { c.fillStyle = "#fff"; c.font = "bold 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(s.q > 0 ? "+" : "−", sx, sy + .5); c.textBaseline = "alphabetic"; } else if (s.name) { c.fillStyle = "#dfe8f7"; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(s.name, sx + rr + 5, sy + 4); } }
+    c.fillStyle = gr; c.beginPath(); c.arc(sx, sy, rr, 0, 6.3); c.fill(); if (U === UNITS.E && rr > 6) { c.fillStyle = "#fff"; c.font = "bold 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; sharp.text(c, s.q > 0 ? "+" : "−", sx, sy + .5); c.textBaseline = "alphabetic"; } else if (s.name) { c.fillStyle = "#dfe8f7"; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, s.name, sx + rr + 5, sy + 4); } }
   // aiming: an arrow, the launch speed and a dotted prediction of the path
   if (aim && !show.tilt) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.moveTo(X(aim.x), Y(aim.y)); c.lineTo(aim.px, aim.py); c.stroke(); const p = launchState(); c.setLineDash([2, 5]); c.lineWidth = 1.5; c.beginPath(); c.moveTo(X(p.x), Y(p.y)); const dtp = rate / 25; for (let k = 0; k < 500; k++) { if (!advance(p, src, U.K, dtp)) break; c.lineTo(X(p.x), Y(p.y)); if (Math.abs(p.x) > view || Math.abs(p.y) > view) break; } c.stroke(); c.setLineDash([]);
-    const sp = Math.hypot(aim.vx, aim.vy); c.fillStyle = "#fff"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(U.spd(sp).toFixed(1) + " " + U.spdU, aim.px + 10, aim.py - 8); }
+    const sp = Math.hypot(aim.vx, aim.vy); c.fillStyle = "#fff"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, U.spd(sp).toFixed(1) + " " + U.spdU, aim.px + 10, aim.py - 8); }
   // the probe at the pointer: an arrow showing the direction and size of the field
   if (probe && !aim && !show.tilt) { fieldAt(src, U.K, probe.x, probe.y, _f); const m = Math.hypot(_f[0], _f[1]), L = 14 + 26 * Math.min(1, m / (potCap / (view * 0.035) * 0.5)), ax = X(probe.x), ay = Y(probe.y), bx = ax + _f[0] / m * L, by = ay - _f[1] / m * L, an = Math.atan2(by - ay, bx - ax); c.strokeStyle = c.fillStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); c.beginPath(); c.moveTo(bx + Math.cos(an) * 5, by + Math.sin(an) * 5); c.lineTo(bx + Math.cos(an + 2.4) * 7, by + Math.sin(an + 2.4) * 7); c.lineTo(bx + Math.cos(an - 2.4) * 7, by + Math.sin(an - 2.4) * 7); c.fill(); }
-  const bar = [1, 2, 5, 10, 20, 50, 100, 200, 500].map(v => v * (U === UNITS.SUN ? 0.1 : 1)).find(v => v * sc() > 70) || 1; c.strokeStyle = c.fillStyle = "rgba(220,228,245,.8)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(16, h - 16); c.lineTo(16 + bar * sc() * (show.tilt ? .92 : 1), h - 16); c.stroke(); c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(bar + " " + U.len, 16, h - 22);
+  const bar = [1, 2, 5, 10, 20, 50, 100, 200, 500].map(v => v * (U === UNITS.SUN ? 0.1 : 1)).find(v => v * sc() > 70) || 1; c.strokeStyle = c.fillStyle = "rgba(220,228,245,.8)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(16, h - 16); c.lineTo(16 + bar * sc() * (show.tilt ? .92 : 1), h - 16); c.stroke(); c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, bar + " " + U.len, 16, h - 22);
 }
 function launchState() { return { x: aim.x, y: aim.y, vx: aim.vx, vy: aim.vy, qm: U === UNITS.E ? U.qm * ion : 1, trail: [] }; }
 K.pointer(cv.el, {

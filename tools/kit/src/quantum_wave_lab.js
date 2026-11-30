@@ -183,7 +183,48 @@ if (gv.ok && K.gl.floatType(gv.gl).kind !== "byte") {
   catch (e) { console.warn(e.message); K.gl.notice(ui.stage, "WebGL did not start properly: drawing the wave without it."); }
 } else if (gv.ok) K.gl.notice(ui.stage, "This graphics card cannot store decimal numbers in textures: drawing the wave without it.");
 window.__glInfo = () => ({ gpu: wgl.on, grid: GW + " × " + GH, model: "CPU", webgl: gv.ok ? (gv.gl2 ? 2 : 1) : 0 });
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(); let vr = { s: 1, ox: 0, oy: 0 }, flash = null;
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const HUE = new Uint8Array(256 * 3); for (let h = 0; h < 256; h++) { const a = h / 256 * 6, f = a % 1, q = [[1, f, 0], [1 - f, 1, 0], [0, 1, f], [0, 1 - f, 1], [f, 0, 1], [1, 0, 1 - f]][a | 0]; HUE[h * 3] = q[0] * 255; HUE[h * 3 + 1] = q[1] * 255; HUE[h * 3 + 2] = q[2] * 255; }
 function paint() {
   const { R, I, V, wall } = psi; let mx = 1e-9; for (let i = 0; i < NC; i += 3) { const d = R[i] * R[i] + I[i] * I[i]; if (d > mx) mx = d; } gain += (1 / mx - gain) * 0.15;
@@ -215,9 +256,9 @@ function paint() {
   // the detector screen: one dot per particle
   const sx0 = ox + GW * s + 8; c.fillStyle = "#0a1410"; c.fillRect(sx0, oy, strip - 14, GH * s); c.strokeStyle = "#2c5a3c"; c.strokeRect(sx0 + .5, oy + .5, strip - 14, GH * s);
   c.fillStyle = "rgba(160,255,180,.85)"; for (const [y, u] of hits) c.fillRect(sx0 + 3 + u * (strip - 22), Y(y) - 1, 2, 2);
-  c.font = "600 11px Segoe UI,sans-serif"; c.fillStyle = "#7ee787"; c.textAlign = "center"; c.fillText("SCREEN", sx0 + (strip - 14) / 2, oy - 5 > 10 ? oy - 5 : oy + 12);
+  c.font = "600 11px Segoe UI,sans-serif"; c.fillStyle = "#7ee787"; c.textAlign = "center"; sharp.text(c, "SCREEN", sx0 + (strip - 14) / 2, oy - 5 > 10 ? oy - 5 : oy + 12);
   if (launch) { c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.moveTo(launch.x0, launch.y0); c.lineTo(launch.x1, launch.y1); c.stroke(); c.beginPath(); c.arc(launch.x0, launch.y0, 6, 0, 6.3); c.stroke(); }
-  if (flash) { c.strokeStyle = `rgba(255,255,255,${flash.t})`; c.lineWidth = 3; c.beginPath(); c.arc(X(flash.x), Y(flash.y), 6 + (1 - flash.t) * 50, 0, 6.3); c.stroke(); c.fillStyle = `rgba(255,255,255,${flash.t})`; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("found here!", X(flash.x) + 12, Y(flash.y) - 10); flash.t -= 0.02; if (flash.t <= 0) flash = null; }
+  if (flash) { c.strokeStyle = `rgba(255,255,255,${flash.t})`; c.lineWidth = 3; c.beginPath(); c.arc(X(flash.x), Y(flash.y), 6 + (1 - flash.t) * 50, 0, 6.3); c.stroke(); c.fillStyle = `rgba(255,255,255,${flash.t})`; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, "found here!", X(flash.x) + 12, Y(flash.y) - 10); flash.t -= 0.02; if (flash.t <= 0) flash = null; }
 }
 const toGrid = p => ({ x: (p.x - vr.ox) / vr.s, y: (p.y - vr.oy) / vr.s });
 function brush(q, rad, fn) { for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) { const x = Math.round(q.x + dx), y = Math.round(q.y + dy); if (dx * dx + dy * dy <= rad * rad + 1 && x > 0 && y > 0 && x < GW - 1 && y < GH - 1) fn(x + y * GW); } }
