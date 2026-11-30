@@ -1310,9 +1310,43 @@ function event() {
 }
 
 // ---------------- Drawing ----------------
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      const a = c.globalAlpha, html = a < 0.995 ? `<span style="opacity:${a.toFixed(2)}">${esc(s)}</span>` : esc(s);
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic" });
+    }
+  };
+})();
 const cv = ui.canvas(() => { });
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; sharp.text(c, s, x, y); };
 const lx = l => Math.log(l / 90) / Math.log(2000 / 90);                         // position on the log spectrum strip (90–2000 nm)
 function strip(c, x, y, w, h, lines, mode, logScale) {
   const pos = l => logScale ? lx(l) : (l - 380) / 370;
@@ -1331,7 +1365,7 @@ function draw(dt) {
     K.fx.stamp(c, K.fx.ball("#ff6b81", 7, { shadow: 0 }), ax, ay);   // the nucleus: a shaded ball (cached K.fx sprite)
     if (P.el === "H") { const an = T * 3 / level; K.fx.stamp(c, K.fx.glow("#5ad1ff", 4.5), ax + R * level / 8 * Math.cos(an), ay + R * level / 8 * Math.sin(an)); }   /* the electron: a small glowing dot */
     for (const p of photons) { const x = ax + p.r * Math.cos(p.a), y = ay + p.r * Math.sin(p.a); c.strokeStyle = p.abs ? "rgba(255,255,255,.4)" : lamCol(p.l); c.lineWidth = 2; c.beginPath(); for (let k = 0; k < 18; k++) { const rr = p.r - k * 1.5, px = ax + rr * Math.cos(p.a) - Math.sin(p.a) * 4 * Math.sin(k * 1.2), py = ay + rr * Math.sin(p.a) + Math.cos(p.a) * 4 * Math.sin(k * 1.2); k ? c.lineTo(px, py) : c.moveTo(px, py); } c.stroke(); c.lineWidth = 1; }
-    TX(c, `${ELEMENTS[P.el].name}: ${P.mode === "emission" ? "discharge tube" : "white light through the gas"}`, 14, 22, "#eef2f8", "left", "600 14px"); TX(c, "atom not to scale", 14, h * 0.4 + R + 18, "#7d8aa5", "left", "10.5px");
+    TX(c, `${ELEMENTS[P.el].name}: ${P.mode === "emission" ? "discharge tube" : "white light through the gas"}`, 14, 22, "#eef2f8", "left", "600 14px"); TX(c, "atom not to scale", 14, 40, "#7d8aa5", "left", "10.5px");   // under the title, clear of the spectrum bar
     // energy level diagram (hydrogen) or line energies
     const ex = w * 0.47, ew = w * 0.5, ey0 = 64, ey1 = h * 0.6, Ey = E => ey0 + (ey1 - ey0) * Math.sqrt(-E / 13.6);   // 0 eV (ionised) at the top, the ground state n = 1 at the bottom; a square-root scale spreads out the crowded upper levels
     if (P.el === "H") {

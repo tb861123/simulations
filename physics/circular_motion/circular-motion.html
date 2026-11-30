@@ -1322,9 +1322,48 @@ function set(o) {
 }
 
 // ---------------- Drawing ----------------
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      const a = c.globalAlpha, html = a < 0.995 ? `<span style="opacity:${a.toFixed(2)}">${esc(s)}</span>` : esc(s);
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic" });
+    }
+  };
+})();
 const cv = ui.canvas(() => { });
+sharp.add(cv);
+// ---- Smoother motion: glide(key, v) ----
+// Eases a picture-only value (a zoom, a scale, an axis range) towards v with K.tween, so the view slides to its new
+// size instead of jumping when a setting changes. Only the drawing uses it: every number shown or judged stays exact.
+const glides = {};
+const glide = (key, v, time = 0.35) => (glides[key] || (glides[key] = K.tween(v, { time }))).to(v).value;   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; sharp.text(c, s, x, y); };
 function arrow(c, x, y, dx, dy, col, lab) { const L = Math.hypot(dx, dy); if (L < 2) return; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x + dx, y + dy); c.stroke(); const a = Math.atan2(dy, dx); c.beginPath(); c.moveTo(x + dx, y + dy); c.lineTo(x + dx - 10 * Math.cos(a - 0.4), y + dy - 10 * Math.sin(a - 0.4)); c.lineTo(x + dx - 10 * Math.cos(a + 0.4), y + dy - 10 * Math.sin(a + 0.4)); c.fill(); if (lab) TX(c, lab, x + dx + 6 * Math.cos(a), y + dy + 6 * Math.sin(a) + 4, col, "left", "600 12px"); }
 const slow = () => Math.min(1, 2.5 / Math.max(P.w, 0.1));                    // slow very fast motion on screen
 /* ---- Artwork (look only: nothing here changes the physics) ----
@@ -1348,7 +1387,7 @@ const trackArt = (R) => K.fx.sprite("cm-track" + Math.round(R), 2 * R + 28, 2 * 
   g.lineDashOffset = 0; g.setLineDash([6, 8]); g.lineWidth = 1; g.strokeStyle = "rgba(255,230,150,.6)"; g.beginPath(); g.arc(c0, c0, R, 0, 6.3); g.stroke(); });
 const supportArt = () => K.fx.sprite("cm-support", 84, 14, (g) => { const m = g.createLinearGradient(0, 2, 0, 12); m.addColorStop(0, "#c3cbdb"); m.addColorStop(.4, "#7c869c"); m.addColorStop(1, "#3c4458"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 2, 80, 10, 3); g.fill(); });
 function drawString(c, w, h) {
-  const cx = w / 2, cy = h / 2, sc = Math.min(w, h) * 0.38 / Math.max(P.r, 1), R = P.r * sc, rot = P.frame === "rot" && !snapped, a = rot ? -Math.PI / 2 : ang;
+  const cx = w / 2, cy = h / 2, sc = glide("string", Math.min(w, h) * 0.38 / Math.max(P.r, 1)), R = P.r * sc, rot = P.frame === "rot" && !snapped, a = rot ? -Math.PI / 2 : ang;
   c.strokeStyle = "#3a4560"; c.setLineDash([5, 5]); c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.stroke(); c.setLineDash([]);
   K.fx.stamp(c, K.fx.ball("#8a94aa", 6), cx, cy);                                                           // the peg at the centre
   if (!rot) K.fx.fadePath(c, trail.map(p => [cx + p[0] * sc, cy - p[1] * sc]), "#6fb1ff", { width: 2.5, from: 0.02, to: 0.6 });   // a fading trail
@@ -1389,7 +1428,7 @@ function drawBank(c, w, h) {
   TX(c, "cross-section (forces per kg, to scale)", 20, 26, "#eef2f8", "left", "600 13px");
 }
 function drawLoop(c, w, h) {
-  const r = P.lr, sc = Math.min(w, h) * 0.36 / r, cx = w * 0.42, cy = h * 0.5, vb = P.lvb;
+  const r = P.lr, sc = glide("loop", Math.min(w, h) * 0.36 / r), cx = w * 0.42, cy = h * 0.5, vb = P.lvb;
   // colour the circle: green where the string would be taut, red where slack (from energy)
   for (let i = 0; i < 120; i++) { const a0 = i / 120 * 2 * Math.PI, a1 = (i + 1) / 120 * 2 * Math.PI, q = loopTension(P.lm, r, vb, a0); c.strokeStyle = q.v2 < 0 ? "#3a4560" : q.T >= 0 ? "#2f7d55" : "#7d2f3a"; c.lineWidth = 6; c.beginPath(); c.arc(cx, cy, r * sc, Math.PI / 2 + a0, Math.PI / 2 + a1); c.stroke(); }
   c.lineWidth = 1; c.fillStyle = "#56607a"; c.beginPath(); c.arc(cx, cy, 5, 0, 6.3); c.fill();
@@ -1403,7 +1442,7 @@ function drawLoop(c, w, h) {
   if (loop.slack) TX(c, "string slack: the ball is a projectile, falling inwards", 20, 48, "#ff5d6c", "left", "600 13px");
 }
 function drawCone(c, w, h) {
-  const L = P.cL, th = P.cth * D2R, sc = Math.min(w * 0.35, h * 0.6) / L, px = w * 0.4, py = 60, r = L * Math.sin(th), hh = L * Math.cos(th);
+  const L = P.cL, th = P.cth * D2R, sc = glide("cone", Math.min(w * 0.35, h * 0.6) / L), px = w * 0.4, py = 60, r = L * Math.sin(th), hh = L * Math.cos(th);
   const ex = r * sc, ey = r * sc * 0.28, bx = px + ex * Math.cos(cone), by = py + hh * sc + ey * Math.sin(cone);
   c.strokeStyle = "#3a4560"; c.setLineDash([5, 5]); c.beginPath(); c.ellipse(px, py + hh * sc, ex, ey, 0, 0, 6.3); c.stroke(); c.beginPath(); c.moveTo(px, py); c.lineTo(px, py + hh * sc); c.stroke(); c.setLineDash([]);
   c.drawImage(supportArt(), px - 42, py - 12, 84, 14);
