@@ -1310,7 +1310,18 @@ function revelle(C) { const d = 2, a = carb(dicOf(C)), b = carb(dicOf(C + d)); r
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 const START = { air: 595, plants: 550, soil: 1700, surf: 870, mid: 8800, deep: 29500, fossil: 5000 };
 // ---------------- Artwork (look only: none of this changes the model) ----------------
 // The scenery (sky, hills, soil layers, coal seam, ocean depths) never changes, so it is
@@ -1320,7 +1331,7 @@ function bake(w, h, paint) {
   const g = o.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); paint(g, w, h); return o;
 }
 const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
-const art = { key: "", t: 0 };
+const art = { key: "", t: 0, sz: {} };
 function tree(g, x, y, s, hue) {
   g.fillStyle = "rgba(0,0,0,0.25)"; g.beginPath(); g.ellipse(x + s * 0.4, y, s * 0.8, s * 0.22, 0, 0, 6.3); g.fill();
   g.fillStyle = "#4a3222"; g.fillRect(x - s * 0.08, y - s * 0.9, s * 0.16, s * 0.9);
@@ -1371,7 +1382,7 @@ function bakeScene(w, h) {
   art.cloud = bake(120, 40, g => { for (let k = 0; k < 8; k++) { const x = 20 + 80 * hash(k), y = 18 + 10 * hash(k + 3), r = 9 + 9 * hash(k + 6), gr = g.createRadialGradient(x, y - r * 0.4, 1, x, y, r); gr.addColorStop(0, "rgba(255,255,255,0.9)"); gr.addColorStop(1, "rgba(210,225,240,0)"); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); } });
 }
 function draw(dt = 0.016) {
-  const c = cv.ctx, w = cv.w, h = cv.h; if (ui.playing) art.t += dt;  // the scenery stands still while paused
+  const c = cv.ctx, w = cv.w, h = cv.h; if (ui.playing) art.t += dt; lab.begin();  // the scenery stands still while paused
   const key = [w, h, cv.dpr].join(); if (art.key !== key) { art.key = key; bakeScene(w, h); }
   c.drawImage(art.bg, 0, 0, w, h);
   const sea = h * 0.48;
@@ -1383,7 +1394,9 @@ function draw(dt = 0.016) {
   c.strokeStyle = "rgba(220,240,255,0.25)"; c.lineWidth = 1; c.beginPath(); for (let x = w * 0.45 + 30; x <= w; x += 6) c.lineTo(x, sea - 7 + 1.6 * Math.sin(x / 14 + art.t * 2)); c.stroke();
   const pos = { air: [w * 0.5, h * 0.13, "#9fb3c8", "air"], plants: [w * 0.16, sea - 70, "#3f9a54", "plants"], soil: [w * 0.16, sea + 80, "#7a5a3a", "soils"], fossil: [w * 0.33, h - 60, "#444", "fossil fuels"], surf: [w * 0.72, sea + 40, "#3a7dd0", "surface ocean"], mid: [w * 0.72, sea + 120, "#2a5a9a", "middle ocean"], deep: [w * 0.72, h - 45, "#1a3a6a", "deep ocean"] };
   // each store: a rounded "tank" whose area shows how much carbon it holds, with a soft shadow beneath
-  const box = k => { const v = S[k], s = Math.sqrt(v) * Math.min(w, h) / 900, [x, y, col, lab] = pos[k];
+  // the tanks glide to a new size when the model jumps (K.ease.follow, look only); the numbers written on them are exact
+  const box = k => { const v = S[k], s0 = Math.sqrt(v) * Math.min(w, h) / 900, [x, y, col, lab] = pos[k];
+    const s = art.sz[k] = art.sz[k] == null ? s0 : K.ease.follow(art.sz[k], s0, dt, 0.35);
     c.drawImage(art.shadow, x - s * 1.05, y + s * 0.2, s * 2.1, s * 0.6);
     const gr = c.createLinearGradient(0, y - s * 0.4, 0, y + s * 0.4); gr.addColorStop(0, col); gr.addColorStop(1, "rgba(10,14,24,0.85)");
     c.globalAlpha = 0.85; c.fillStyle = gr; c.beginPath(); c.roundRect(x - s * 0.9, y - s * 0.4, s * 1.8, s * 0.8, Math.min(8, s * 0.2)); c.fill(); c.globalAlpha = 1;
@@ -1402,6 +1415,7 @@ function draw(dt = 0.016) {
   if (f.lu > 0.01) arr("plants", "air", f.lu, "#ff8a3d", "deforestation", 22);
   c.drawImage(art.vig, 0, 0, w, h);
   TX(c, `${Math.floor(S.yr)} · ${FUTNAME[P.fut]}`, 14, 22, "#eef2f8", "left", "600 14px"); TX(c, "box area ∝ √(carbon stored); flows in GtC per year", 14, 40, "#c8d4e6", "left", "11px");
+  lab.end();
 }
 
 // ---------------- Charts ----------------
