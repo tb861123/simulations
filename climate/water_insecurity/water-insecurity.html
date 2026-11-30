@@ -1304,7 +1304,19 @@ function rerun() { run = basin(P, K.rng(seed * 4241 + 17)); k = 0; }
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 const MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 // ---------------- Artwork (look only: none of this changes the model) ----------------
 // Sky, distant hills, cloud and building pictures are painted ONCE (K.fx.sprite, cached by size) and copied.
@@ -1322,7 +1334,11 @@ const cloudW = K.fx.sprite("wi-cloud", 140, 60, g => {
 });
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); if (!run) return;
-  const i = Math.min(run.m.length - 1, Math.floor(k)), M = run.m[i], yr = run.years[M.y];
+  const i = Math.min(run.m.length - 1, Math.floor(k)), M = run.m[i], yr = run.years[M.y]; lab.begin();
+  /* Smoother motion: the model works month by month, so the reservoir and the soil would change in jumps. The picture
+     blends each towards next month's value as the month goes by (k − i is how far through it we are); every number
+     written on the picture is this month's exact value. */
+  const Mn = run.m[Math.min(run.m.length - 1, i + 1)], fr = K.clamp(k - i, 0, 1), levPic = M.level + (Mn.level - M.level) * fr, soilPic = M.S + (Mn.S - M.S) * fr;
   c.drawImage(skyArt(w, h, h * 0.55), 0, 0, w, h);
   // sky and rain: the clouds thicken and darken the wetter the month
   const rainy = Math.min(1, M.P / 120);
@@ -1330,7 +1346,7 @@ function draw() {
   if (rainy > 0.4) { c.fillStyle = `rgba(20,26,40,${(0.35 * (rainy - 0.4)).toFixed(3)})`; c.fillRect(0, 0, w, h * 0.55); }
   c.strokeStyle = "rgba(120,180,255,.6)"; for (let n = 0; n < Math.round(rainy * 60); n++) { const x = 30 + ((n * 97 + i * 13) % (w * 0.6)), y = 85 + ((n * 41 + i * 29) % 80); c.beginPath(); c.moveTo(x, y); c.lineTo(x - 3, y + 9); c.stroke(); }
   // catchment hills with soil moisture colour, the river, the reservoir behind the dam, the city and farms
-  const gy = h * 0.55, soilCol = `hsl(${30 + 90 * M.S / SOIL},45%,${25 + 10 * M.S / SOIL}%)`; c.fillStyle = soilCol; c.beginPath(); c.moveTo(0, gy); c.quadraticCurveTo(w * 0.18, gy - 90, w * 0.36, gy - 20); c.lineTo(w * 0.36, h); c.lineTo(0, h); c.fill();
+  const gy = h * 0.55, soilCol = `hsl(${30 + 90 * soilPic / SOIL},45%,${25 + 10 * soilPic / SOIL}%)`; c.fillStyle = soilCol; c.beginPath(); c.moveTo(0, gy); c.quadraticCurveTo(w * 0.18, gy - 90, w * 0.36, gy - 20); c.lineTo(w * 0.36, h); c.lineTo(0, h); c.fill();
   // relief shading on the hill (lit from the upper right, towards the Sun) and a few trees on its crest
   { const hg = c.createLinearGradient(0, gy - 90, w * 0.36, h); hg.addColorStop(0, "rgba(0,0,0,0.3)"); hg.addColorStop(0.45, "rgba(255,255,255,0.08)"); hg.addColorStop(1, "rgba(0,0,0,0.4)"); c.fillStyle = hg; c.fill(); }
   for (let n = 0; n < 9; n++) { const u = 0.08 + n * 0.1, x = w * 0.36 * u, y = (1 - u) * (1 - u) * gy + 2 * (1 - u) * u * (gy - 90) + u * u * (gy - 20); c.fillStyle = "#3b2a1c"; c.fillRect(x - 1.5, y - 8, 3, 8); K.fx.stamp(c, K.fx.ball(M.S / SOIL > 0.4 ? "#2f7d3c" : "#7a7a3c", 7, { shadow: 0 }), x, y - 12); }
@@ -1340,7 +1356,7 @@ function draw() {
   const rx = w * 0.4, rw = w * 0.22, rtop = gy - 20, rbot = gy + 120;   // the reservoir: a valley cut-away, water darkening with depth, a dry "bathtub ring" above it, a concrete dam
   { const vg = c.createLinearGradient(0, rtop, 0, rbot); vg.addColorStop(0, "#5a4a36"); vg.addColorStop(1, "#2e2618"); c.fillStyle = vg; c.fillRect(rx, rtop, rw, rbot - rtop); }
   c.strokeStyle = "#8fa0bf"; c.strokeRect(rx, rtop, rw, rbot - rtop);
-  { const wl = rbot - (rbot - rtop) * M.level, base = M.level < 0.15 ? [192, 57, 43] : M.level < 0.3 ? [217, 139, 43] : [47, 111, 176], wg = c.createLinearGradient(0, wl, 0, rbot); wg.addColorStop(0, `rgb(${base.map(v => Math.min(255, v + 40)).join()})`); wg.addColorStop(1, `rgb(${base.map(v => v * 0.55 | 0).join()})`); c.fillStyle = wg; c.fillRect(rx, wl, rw, (rbot - rtop) * M.level);
+  { const wl = rbot - (rbot - rtop) * levPic, base = M.level < 0.15 ? [192, 57, 43] : M.level < 0.3 ? [217, 139, 43] : [47, 111, 176], wg = c.createLinearGradient(0, wl, 0, rbot); wg.addColorStop(0, `rgb(${base.map(v => Math.min(255, v + 40)).join()})`); wg.addColorStop(1, `rgb(${base.map(v => v * 0.55 | 0).join()})`); c.fillStyle = wg; c.fillRect(rx, wl, rw, (rbot - rtop) * M.level);
     c.fillStyle = "rgba(255,255,255,0.35)"; c.fillRect(rx, wl, rw, 1.5); c.fillStyle = "rgba(230,220,190,0.25)"; c.fillRect(rx, Math.max(rtop, wl - 10), rw, Math.min(10, wl - rtop)); }
   { const dg = c.createLinearGradient(rx + rw, 0, rx + rw + 12, 0); dg.addColorStop(0, "#9aa3b8"); dg.addColorStop(1, "#4e5670"); c.fillStyle = dg; } c.fillRect(rx + rw, rtop - 5, 12, rbot - rtop + 5); TX(c, `reservoir ${(100 * M.level).toFixed(0)}% full`, rx + rw / 2, rtop - 10, "#eef2f8", "center", "600 13px");
   if (M.cut > 0) TX(c, M.cut > 0.3 ? "⚠ Level 2 restrictions: 45% cut" : "Level 1 restrictions: 20% cut", rx + rw / 2, rbot + 20, "#ffb454", "center", "600 12px"); if (M.short > 0.01) TX(c, "DAY ZERO: taps dry", rx + rw / 2, rbot + 38, "#ff6b81", "center", "600 14px");
@@ -1353,7 +1369,7 @@ function draw() {
   K.fx.vignette(c, w, h, 0.3);
   TX(c, `${BASINS[P.pre].name} · year ${M.y + 1}, ${MON[M.m]}`, 20, h - 14, "#eef2f8", "left", "600 13px");
   TX(c, `rain ${M.P.toFixed(0)} mm · PET ${M.pet.toFixed(0)} mm · actual ET ${M.aet.toFixed(0)} mm · surplus ${M.surplus.toFixed(0)} mm`, w - 16, h - 14, "#aab6cc", "right", "11.5px");
-  ui.hud("");
+  ui.hud(""); lab.end();
 }
 function charts() { if (!run) return; const i = Math.min(run.m.length - 1, Math.floor(k)), M = run.m[i], S = run.m.slice(0, i + 1), yr = run.years[M.y];
   chA.opts.title = "Reservoir level"; chA.opts.xLabel = "year"; chA.opts.yLabel = "% full"; chA.draw([{ pts: S.map(q => [q.t, 100 * q.level]), color: "#5ad1ff", label: "storage" }, { pts: S.filter(q => q.short > 0.01).map(q => [q.t, 0]), type: "dots", r: 3, color: "#ff6b81", label: "taps dry" }], { xMin: 0, xMax: 30, yMin: 0, yMax: 100, hlines: [{ y: 30, color: "rgba(255,180,84,.5)", label: "restrictions" }, { y: 15, color: "rgba(255,107,129,.5)" }] });
