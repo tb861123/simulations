@@ -1249,7 +1249,7 @@ if (typeof module !== "undefined") module.exports = { ATT, lyapunov, separation,
 else page();
 function page() {
 let key = "thomas", P = params(key), nPart = 512, sub = 2, fade = 0.9, exposure = 1, pal = 0, autoRot = true, pair = true;
-const cam = { yaw: 0.4, pitch: 0.5, dist: 3.2 };
+const cam = { yaw: 0.4, pitch: 0.5, dist: 3.2, distT: 3.2 };   // distT: where the mouse-wheel zoom is heading; dist glides after it
 const ui = K.app({
   title: "Strange Attractors", subject: "Explore",
   blurb: "Simple equations, no randomness, endless unpredictable motion",
@@ -1303,7 +1303,7 @@ function choose(k, resetView) {
   key = k; ctl.att.set(k); const A = ATT[k]; P = params(k);
   eqEl.innerHTML = A.eq; pg.querySelectorAll(".k-ctl").forEach(e => e.remove());
   pSliders = A.p.map(([nm, v, lo, hi], i) => K.slider(pg, { label: nm, min: lo, max: hi, step: (hi - lo) / 400, value: v, fmt: x => (+x).toFixed(3), on: x => { P[i] = x; updateLyap(); } }));
-  if (resetView) { cam.yaw = A.cam ? A.cam[0] : 0; cam.pitch = A.cam ? A.cam[1] : 0; cam.dist = 3.2; }
+  if (resetView) { cam.yaw = A.cam ? A.cam[0] : 0; cam.pitch = A.cam ? A.cam[1] : 0; cam.dist = cam.distT = 3.2; }
   makeProgram(); scatter(true); resetPair(); updateLyap();
 }
 let lyT = 0; function updateLyap() { clearTimeout(lyT); lyT = setTimeout(() => { const l = lyapunov(key, P, K.rng(7), ATT[key].map ? 0 : 300); read.set("lam", isFinite(l) ? l.toFixed(3) + (ATT[key].map ? " per jump" : " per unit time") : "it flies off"); read.set("kind", !isFinite(l) ? "unbounded" : l > 0.01 ? "chaotic" : l > 0.002 ? "weakly chaotic" : l > -0.002 ? "a cycle" : "settling down"); }, 250); }
@@ -1383,11 +1383,12 @@ function project(p, m, w, h) { const A = ATT[key], x = (p[0] - A.ctr[0]) * A.sc,
   const qx = m[0] * x + m[3] * y + m[6] * z, qy = m[1] * x + m[4] * y + m[7] * z, qz = m[2] * x + m[5] * y + m[8] * z, d = cam.dist - qz; if (d < 0.1) return null; return [w / 2 + qx * 1.8 / d * h / 2, h / 2 - qy * 1.8 / d * h / 2]; }
 let grab = null;
 K.pointer(cv.el, { down(p) { grab = { x: p.x, y: p.y, yaw: cam.yaw, pitch: cam.pitch }; }, drag(p) { if (!grab || ATT[key].map) return; cam.yaw = grab.yaw + (p.x - grab.x) * 0.008; cam.pitch = K.clamp(grab.pitch + (p.y - grab.y) * 0.008, -1.5, 1.5); }, up() { grab = null; } });
-cv.el.addEventListener("wheel", e => { e.preventDefault(); cam.dist = K.clamp(cam.dist * Math.exp(e.deltaY * 0.0012), 0.8, 12); }, { passive: false });
+cv.el.addEventListener("wheel", e => { e.preventDefault(); cam.distT = K.clamp(cam.distT * Math.exp(e.deltaY * 0.0012), 0.8, 12); }, { passive: false });
 
 // ---------------- Drawing ----------------
 function frame(dt) {
   const A = ATT[key], c = cv.ctx, w = cv.w, h = cv.h; if (autoRot && !grab && !A.map) cam.yaw += dt * 0.12;
+  cam.dist = Math.exp(K.ease.follow(Math.log(cam.dist), Math.log(cam.distT), dt, 0.25));   // the zoom glides (K.ease.follow) instead of stepping with each wheel click
   if (speedRef == null) speedRef = typicalSpeed();
   const m = rot(); c.clearRect(0, 0, w, h);
   if (ok && state && acc) {

@@ -187,9 +187,31 @@ function rodSprite(mat, w, h) { return K.fx.sprite("rod|" + mat + "|" + Math.rou
   if (!cu) { x.fillStyle = "rgba(255,255,255,0.05)"; const r = K.rng(4); for (let k = 0; k < h / 3; k++) x.fillRect(r() * w, r() * h, 1.5, 1.5); } }); }    // graphite has a speckled, matt surface
 // a gas bubble: almost clear, with a bright rim and a glint of light at the top left
 function bubbleSprite(col, r) { r = Math.max(2, Math.round(r * 2) / 2); return ART.get("bub" + col + r, 2 * r + 2, (x) => { const g = x.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r); g.addColorStop(0, "rgba(255,255,255,0.05)"); g.addColorStop(0.75, col.replace(/[\d.]+\)$/, "0.18)")); g.addColorStop(1, col.replace(/[\d.]+\)$/, "0.75)")); x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.fill(); x.fillStyle = "rgba(255,255,255,0.85)"; x.beginPath(); x.arc(-r * 0.35, -r * 0.4, Math.max(0.7, r * 0.22), 0, 6.2832); x.fill(); }); }
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
 const cv = ui.canvas(() => { });
+stageLabels(cv);   // sharp text labels over the stage (K.labels)
 function geo() { const w = cv.w, h = cv.h, bw = Math.min(w * 0.5, 470), bh = h * 0.56, bx = w * 0.36 - bw / 2 + 30, by = h * 0.36; return { w, h, bx, by, bw, bh, cx: bx + bw * 0.27, ax: bx + bw * 0.73, ew: 22, etop: by - 26, ebot: by + bh * 0.8 }; }
-function draw(dt) {
+function draw(dt) { labFrame(cv);   // a new frame of stage labels
   const c = cv.ctx, G = geo(), { w, h, bx, by, bw, bh, cx, ax, ew } = G, flow = flowing(), cp = amount(cell.cat, Q), ap = amount(anodeProd(), Q);
   // background: a dark lab with a bench top under the beaker (painted once per size)
   c.drawImage(K.fx.sprite("ebg|" + w + "x" + h, w, h, (x) => { const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#0b1120"); g.addColorStop(1, "#060910"); x.fillStyle = g; x.fillRect(0, 0, w, h);
@@ -201,33 +223,33 @@ function draw(dt) {
   // depth in the liquid: lighter near the surface, darker towards the bottom, and a bright meniscus line on top
   const dg = c.createLinearGradient(0, by + 14, 0, by + bh); dg.addColorStop(0, "rgba(255,255,255,0.10)"); dg.addColorStop(0.3, "rgba(255,255,255,0)"); dg.addColorStop(1, "rgba(0,0,0,0.30)"); c.fillStyle = dg; c.fill();
   c.fillStyle = "rgba(255,255,255,0.28)"; c.fillRect(bx + 2, by + 14, bw - 4, 1.5);
-  if (cell.molten && melted) { const gl = c.createLinearGradient(0, by + bh, 0, by + bh + 40); gl.addColorStop(0, "rgba(255,120,40,.5)"); gl.addColorStop(1, "rgba(255,120,40,0)"); c.fillStyle = gl; c.fillRect(bx, by + bh + 4, bw, 40); c.fillStyle = "#ffb060"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("heat", bx + bw / 2, by + bh + 30); }
+  if (cell.molten && melted) { const gl = c.createLinearGradient(0, by + bh, 0, by + bh + 40); gl.addColorStop(0, "rgba(255,120,40,.5)"); gl.addColorStop(1, "rgba(255,120,40,0)"); c.fillStyle = gl; c.fillRect(bx, by + bh + 4, bw, 40); c.fillStyle = "#ffb060"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, "heat", bx + bw / 2, by + bh + 30); }
   // ---- gas-collecting tubes over each electrode ----
-  const tube = (x, vol, prod) => { if (prod.kind !== "gas") return; const tw = 46, th = by - 34 + bh * 0.3, ty = 34, fillH = Math.min(1, vol / 120) * (th - 10); c.fillStyle = `rgba(${col.join()},.3)`; c.fillRect(x - tw / 2, ty, tw, th); c.fillStyle = prod.col; c.fillRect(x - tw / 2 + 2, ty + 2, tw - 4, fillH); c.fillStyle = "rgba(255,255,255,0.18)"; c.fillRect(x - tw / 2 + 5, ty + 4, 4, th - 8); c.strokeStyle = "rgba(210,225,245,.65)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x - tw / 2, ty + th); c.lineTo(x - tw / 2, ty); c.lineTo(x + tw / 2, ty); c.lineTo(x + tw / 2, ty + th); c.stroke(); c.fillStyle = "#eef2f8"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(vol.toFixed(0) + " cm³", x, ty - 8); };
+  const tube = (x, vol, prod) => { if (prod.kind !== "gas") return; const tw = 46, th = by - 34 + bh * 0.3, ty = 34, fillH = Math.min(1, vol / 120) * (th - 10); c.fillStyle = `rgba(${col.join()},.3)`; c.fillRect(x - tw / 2, ty, tw, th); c.fillStyle = prod.col; c.fillRect(x - tw / 2 + 2, ty + 2, tw - 4, fillH); c.fillStyle = "rgba(255,255,255,0.18)"; c.fillRect(x - tw / 2 + 5, ty + 4, 4, th - 8); c.strokeStyle = "rgba(210,225,245,.65)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x - tw / 2, ty + th); c.lineTo(x - tw / 2, ty); c.lineTo(x + tw / 2, ty); c.lineTo(x + tw / 2, ty + th); c.stroke(); c.fillStyle = "#eef2f8"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, vol.toFixed(0) + " cm³", x, ty - 8); };
   const anVol = Math.max(0, ap.cm3 - (anodeProd().dissolves || 0) * (1 - Math.exp(-ap.cm3 / 20)));
   tube(cx, cp.cm3, cell.cat); tube(ax, anVol, anodeProd());
   // ---- electrodes: the cathode gains a coating of metal; a copper anode is eaten away ----
   const plate = cell.cat.kind === "plate" ? Math.min(14, cp.grams * 9) : 0, eaten = copper ? Math.min(ew * 0.42, ap.grams * 7) : 0;
   const eh = G.ebot - G.etop, rod = rodSprite(copper ? "cu" : "c", ew, eh); c.drawImage(rod, cx - ew / 2, G.etop, ew, eh); if (ew - 2 * eaten > 0.5) c.drawImage(rod, ax - ew / 2 + eaten, G.etop, ew - 2 * eaten, eh);
   if (plate) { c.fillStyle = cell.cat.col; c.fillRect(cx - ew / 2 - plate, by + 18, ew + 2 * plate, G.ebot - by - 14); const pg = c.createLinearGradient(cx - ew / 2 - plate, 0, cx + ew / 2 + plate, 0); pg.addColorStop(0, "rgba(0,0,0,0.35)"); pg.addColorStop(0.35, "rgba(255,255,255,0.3)"); pg.addColorStop(1, "rgba(0,0,0,0.4)"); c.fillStyle = pg; c.fillRect(cx - ew / 2 - plate, by + 18, ew + 2 * plate, G.ebot - by - 14); }   // the plated metal, shaded like the rod
-  c.fillStyle = "#6fb1ff"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("CATHODE (−)", cx, by + bh + 22); c.fillStyle = "#ff8a8a"; c.fillText("ANODE (+)", ax, by + bh + 22);
+  c.fillStyle = "#6fb1ff"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, "CATHODE (−)", cx, by + bh + 22); c.fillStyle = "#ff8a8a"; putText(c, "ANODE (+)", ax, by + bh + 22);
   // ---- beaker, wires, power supply ----
   c.beginPath(); c.moveTo(bx, by - 6); c.lineTo(bx, by + bh - 16); c.quadraticCurveTo(bx, by + bh, bx + 16, by + bh); c.lineTo(bx + bw - 16, by + bh); c.quadraticCurveTo(bx + bw, by + bh, bx + bw, by + bh - 16); c.lineTo(bx + bw, by - 6);
   c.strokeStyle = "rgba(150,170,200,.35)"; c.lineWidth = 5; c.stroke(); c.strokeStyle = "rgba(225,235,250,.8)"; c.lineWidth = 1.6; c.stroke();     // glass: a thick pale wall with a bright edge
   c.fillStyle = "rgba(255,255,255,0.10)"; c.fillRect(bx + 7, by + 4, 6, bh - 30); c.fillStyle = "rgba(255,255,255,0.05)"; c.fillRect(bx + bw - 16, by + 4, 4, bh - 30);    // reflections on the glass
   const wy = 16, px = (cx + ax) / 2, side = cell.cat.kind === "gas" || anodeProd().kind === "gas" ? 40 : 0, wire = [[cx, G.etop], [cx - side, G.etop - 4], [cx - side, wy], [px - 34, wy]], wire2 = [[px + 34, wy], [ax + side, wy], [ax + side, G.etop - 4], [ax, G.etop]];
   c.lineJoin = "round"; for (const wr of [wire, wire2]) { c.beginPath(); wr.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.strokeStyle = "#3a4152"; c.lineWidth = 4.5; c.stroke(); c.strokeStyle = "#a9b3c6"; c.lineWidth = 2; c.stroke(); }   // insulated wire: dark sleeve, bright core
-  const psg = c.createLinearGradient(0, 4, 0, 30); psg.addColorStop(0, "#2c3850"); psg.addColorStop(1, "#141b2a"); c.fillStyle = psg; c.strokeStyle = on ? "#7fe3a0" : "#5b6578"; c.lineWidth = 1.5; c.beginPath(); c.roundRect(px - 34, 4, 68, 26, 6); c.fill(); c.stroke(); c.fillStyle = on ? "#7fe3a0" : "#8d98ad"; c.font = "600 12px Segoe UI,sans-serif"; c.fillText(on ? (flow ? I.toFixed(1) + " A" : "0.0 A") : "off", px, 22); c.fillStyle = "#6fb1ff"; c.fillText("−", px - 46, 12); c.fillStyle = "#ff8a8a"; c.fillText("+", px + 46, 12);
+  const psg = c.createLinearGradient(0, 4, 0, 30); psg.addColorStop(0, "#2c3850"); psg.addColorStop(1, "#141b2a"); c.fillStyle = psg; c.strokeStyle = on ? "#7fe3a0" : "#5b6578"; c.lineWidth = 1.5; c.beginPath(); c.roundRect(px - 34, 4, 68, 26, 6); c.fill(); c.stroke(); c.fillStyle = on ? "#7fe3a0" : "#8d98ad"; c.font = "600 12px Segoe UI,sans-serif"; putText(c, on ? (flow ? I.toFixed(1) + " A" : "0.0 A") : "off", px, 22); c.fillStyle = "#6fb1ff"; putText(c, "−", px - 46, 12); c.fillStyle = "#ff8a8a"; putText(c, "+", px + 46, 12);
   // electrons in the wires: from the anode, through the supply, to the cathode
   if (flow) { c.fillStyle = "#ffe066"; const path = [...wire2].reverse().concat([[px - 34, wy]], [...wire].reverse()); let tot = 0; const seg = []; for (let i = 1; i < path.length; i++) { const d = Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]); seg.push(d); tot += d; } const n = 16, ph = (performance.now() / 1000 * (0.05 + 0.05 * I)) % (1 / n); for (let k = 0; k < n; k++) { let d = ((k / n + ph) % 1) * tot, i = 0; while (i < seg.length - 1 && d > seg[i]) { d -= seg[i]; i++; } const f = d / seg[i], ex2 = path[i][0] + (path[i + 1][0] - path[i][0]) * f, ey2 = path[i][1] + (path[i + 1][1] - path[i][1]) * f; if (Math.abs(ex2 - px) < 36 && ey2 < 32) continue; K.fx.stamp(c, K.fx.glow("#ffe066", 2.6, { halo: 2.6 }), ex2, ey2); }
-    c.font = "11px Segoe UI,sans-serif"; c.textAlign = "right"; c.fillText("electrons ↓", cx - side - 8, G.etop - 30); c.textAlign = "left"; c.fillText("↑ electrons", ax + side + 8, G.etop - 30); }
+    c.font = "11px Segoe UI,sans-serif"; c.textAlign = "right"; putText(c, "electrons ↓", cx - side - 8, G.etop - 30); c.textAlign = "left"; putText(c, "↑ electrons", ax + side + 8, G.etop - 30); }
   // ---- ions ----
   const X = u => bx + 8 + u * (bw - 16), Y = v => by + 14 + v * (bh - 22); c.font = "600 10px Segoe UI,sans-serif"; c.textBaseline = "middle";
   for (const q of ions) {
     if (solid) { q.x += (0.06 + q.gx / 12 * 0.88 - q.x) * 0.1; q.y += (0.2 + q.gy / 8 * 0.74 - q.y) * 0.1; }     // locked in the lattice
     else { q.vx += (Math.random() - .5) * 1.6 * dt; q.vy += (Math.random() - .5) * 1.6 * dt;
       if (flow) { const target = ((q.sign > 0 ? cx : ax) - bx - 8) / (bw - 16), d = target - q.x; if (Math.abs(d) > 0.09) q.vx += Math.sign(d) * 0.12 * Math.min(I, 2) * dt; else q.vx -= Math.sign(d) * 0.08 * dt; }   /* drift towards the electrode of opposite charge, but ions that are not discharged do not pile up on it */ q.vx *= 0.96; q.vy *= 0.96; q.x += q.vx * dt; q.y += q.vy * dt; if (q.x < 0.02) { q.x = 0.02; q.vx = Math.abs(q.vx); } if (q.x > 0.98) { q.x = 0.98; q.vx = -Math.abs(q.vx); } if (q.y < 0.12) { q.y = 0.12; q.vy = Math.abs(q.vy); } if (q.y > 0.97) { q.y = 0.97; q.vy = -Math.abs(q.vy); } }
-    const px2 = X(q.x), py = Y(q.y); K.fx.stamp(c, K.fx.ball(mixCol(q.col, "#ffffff", 0.3), 10, { shadow: 0.3 }), px2, py); c.fillStyle = "#10141c"; c.textAlign = "center"; c.fillText(q.sym, px2, py + 0.5);     // each ion is a shaded ball, still in its own colour, with its symbol
+    const px2 = X(q.x), py = Y(q.y); K.fx.stamp(c, K.fx.ball(mixCol(q.col, "#ffffff", 0.3), 10, { shadow: 0.3 }), px2, py); c.fillStyle = "#10141c"; c.textAlign = "center"; putText(c, q.sym, px2, py + 0.5);     // each ion is a shaded ball, still in its own colour, with its symbol
   }
   c.textBaseline = "alphabetic";
   // ---- products: bubbles, beads, floating metal ----
@@ -236,8 +258,8 @@ function draw(dt) {
   for (let i = flashes.length - 1; i >= 0; i--) { const f = flashes[i]; c.strokeStyle = `rgba(255,240,150,${f[2]})`; c.lineWidth = 2; c.beginPath(); c.arc(f[0], f[1], 6 + (1 - f[2]) * 14, 0, 6.3); c.stroke(); f[2] -= 2.5 * dt; if (f[2] <= 0) flashes.splice(i, 1); }
   K.fx.vignette(c, w, h, 0.35);
   // ---- what is happening, written beside the beaker ----
-  const tx = bx + bw + 34, tw = w - tx - 14; if (tw > 180) { let ty = by - 4; const para = (title, body, colr) => { c.fillStyle = colr; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(title, tx, ty); ty += 18; c.fillStyle = "#dfe6f3"; c.font = "12.5px Segoe UI,sans-serif"; for (const line of body) { let cur = ""; for (const wd of line.split(" ")) { if (c.measureText(cur + wd).width > tw) { c.fillText(cur, tx, ty); ty += 16; cur = ""; } cur += wd + " "; } c.fillText(cur, tx, ty); ty += 17; } ty += 8; };
-    c.fillStyle = "#eef2f8"; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(cell.name, tx, ty - 24);
+  const tx = bx + bw + 34, tw = w - tx - 14; if (tw > 180) { let ty = by - 4; const para = (title, body, colr) => { c.fillStyle = colr; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left"; putText(c, title, tx, ty); ty += 18; c.fillStyle = "#dfe6f3"; c.font = "12.5px Segoe UI,sans-serif"; for (const line of body) { let cur = ""; for (const wd of line.split(" ")) { if (c.measureText(cur + wd).width > tw) { putText(c, cur, tx, ty); ty += 16; cur = ""; } cur += wd + " "; } putText(c, cur, tx, ty); ty += 17; } ty += 8; };
+    c.fillStyle = "#eef2f8"; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "left"; putText(c, cell.name, tx, ty - 24);
     if (solid) para("Solid: no current", ["The ions are locked in a lattice and cannot move."], "#ffb060"); else {
       para("At the cathode (−): reduction", [cell.cat.eq, cell.cat.prod + ": " + cell.cat.see], "#6fb1ff"); para("At the anode (+): oxidation", [anodeProd().eq, anodeProd().prod + ": " + anodeProd().see], "#ff8a8a"); if (cell.left) para("Left in solution", [cell.left + " (Na⁺ and OH⁻)"], "#c9b6ff"); } }
 }
