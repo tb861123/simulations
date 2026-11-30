@@ -195,25 +195,70 @@ function set(o) {
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 let dragLamp = false, geo = {};
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
+   hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
+   needed. Light comes from the top left: balls are bright there and dark at the far edge, and things cast a
+   soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  // a sprite w × h CSS pixels, painted by paint(ctx, w, h) with (0, 0) at its centre (cached by key and size)
+  get(key, w, paint, h = w) { return K.fx.sprite(key + "|" + w.toFixed(1) + "x" + h.toFixed(1), w, h, (x) => { x.translate(w / 2, h / 2); paint(x, w, h); }); },
+  // stamp sprite s centred at (x, y), turned through angle a (its size is the size it was made at, times k)
+  put(c, s, x, y, a = 0, k = 1) { const w = s.cw * k, h = s.ch * k; if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom, an ion, a small molecule) drawn into another picture, centred on (0, 0)
+function paintBall(x, r, col) { const s = K.fx.ball(col, r, { shadow: 0 }); x.drawImage(s, -s.half, -s.halfY, s.cw, s.ch); }
+// a soft round shadow, to draw under a thing, a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.scale(1, h / w); x.fillStyle = g; x.fillRect(-w / 2, -w / 2, w, w); }
+// soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// a sprig of pondweed (Elodea): a stem with whorls of small, shaded leaves, cut at the top. Painted once per size.
+function paintPondweed(x, w, h) {
+  const stem = new Path2D(); stem.moveTo(0, h / 2 - 6); stem.bezierCurveTo(-10, h / 2 - 60, 10, -h / 2 + 40, 0, -h / 2);
+  x.strokeStyle = "#2e8a45"; x.lineWidth = 4.5; x.lineCap = "round"; x.stroke(stem); x.strokeStyle = "#7fd88f"; x.lineWidth = 1.2; x.stroke(stem);
+  const leafS = ART.get("pwleaf", 24, (q) => { const g = q.createLinearGradient(0, -4, 0, 4); g.addColorStop(0, "#8be39a"); g.addColorStop(0.5, "#4cc46a"); g.addColorStop(1, "#23803c"); q.fillStyle = g; q.beginPath(); q.ellipse(0, 0, 11, 3.8, 0, 0, 6.2832); q.fill(); q.strokeStyle = "rgba(20,90,40,0.6)"; q.lineWidth = 0.6; q.beginPath(); q.moveTo(-9, 0); q.lineTo(10, 0); q.stroke(); }, 10);
+  for (let k = 0; k < 12; k++) { const y = h / 2 - 20 - k * (h - 60) / 12; for (const sd of [-1, 1]) { x.save(); x.translate(sd * 9, y); x.rotate(sd * 0.5 + (k % 2 ? 0.15 : -0.1)); x.drawImage(leafS, -12, -5, 24, 10); x.restore(); } x.save(); x.translate(0, y - 4); x.rotate(-1.4 + (k % 3) * 0.4); x.globalAlpha = 0.75; x.drawImage(leafS, -12, -5, 24, 10); x.restore(); }
+}
+// a gas bubble: almost clear, with a bright rim and a glint of light at the top left
+function bubble(r) { r = Math.max(1.5, Math.round(r * 2) / 2); return ART.get("bub" + r, 2 * r + 2, (x) => { const g = x.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r); g.addColorStop(0, "rgba(255,255,255,0.08)"); g.addColorStop(0.75, "rgba(210,235,255,0.2)"); g.addColorStop(1, "rgba(230,245,255,0.9)"); x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.fill(); x.fillStyle = "rgba(255,255,255,0.9)"; x.beginPath(); x.arc(-r * 0.35, -r * 0.4, Math.max(0.6, r * 0.22), 0, 6.2832); x.fill(); }); }
+// glass: a pale highlight down one side of a tube, as light reflects off the curved glass
+function glassShine(c, x, y, w, h) { const g = c.createLinearGradient(x, 0, x + w, 0); g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.18, "rgba(255,255,255,0.28)"); g.addColorStop(0.32, "rgba(255,255,255,0)"); g.addColorStop(0.85, "rgba(255,255,255,0)"); g.addColorStop(0.93, "rgba(255,255,255,0.12)"); g.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = g; c.fillRect(x, y, w, h); }
+// one plant cell in the leaf cross-section: a shaded green cell with chloroplasts (more in palisade cells)
+function cellSprite(kind, w, h) { return ART.get("cell" + kind, w, (x) => {
+  const g = x.createRadialGradient(-w * 0.2, -h * 0.25, 1, 0, 0, Math.max(w, h) * 0.6), base = kind === "pal" ? "#5dbb63" : kind === "spg" ? "#8fd18a" : "#b9dca0";
+  g.addColorStop(0, mixCol(base, "#ffffff", 0.35)); g.addColorStop(0.7, base); g.addColorStop(1, mixCol(base, "#000000", 0.3)); x.fillStyle = g; x.beginPath();
+  kind === "spg" ? x.ellipse(0, 0, w / 2 - 1, h / 2 - 1, 0, 0, 6.2832) : x.roundRect(-w / 2 + 0.5, -h / 2 + 0.5, w - 1, h - 1, kind === "pal" ? 8 : 3); x.fill();
+  x.strokeStyle = mixCol(base, "#000000", 0.45); x.lineWidth = 0.8; x.stroke();     // the cell wall
+  if (kind === "pal") for (let k = 0; k < 6; k++) { x.save(); x.translate(-4.5 + (k % 2) * 9, -h / 2 + 10 + k * (h - 20) / 6); x.scale(1, 0.65); paintBall(x, 3.4, "#1f7a33"); x.restore(); }
+  if (kind === "spg") for (const [a, b] of [[-4, 0], [5, 2], [0, -4]]) { x.save(); x.translate(a, b); x.scale(1, 0.65); paintBall(x, 2.4, "#2f8f3f"); x.restore(); }
+}, h); }
 const label = (c, t, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(t, x, y); };
 
 function drawPond(c, w, h) {
   // a metre rule along the bottom; the boiling tube on the left; the lamp at distance d
   const x0 = 190, pxcm = (w - x0 - 80) / 60, tubeX = x0, top = Math.min(140, h * 0.28), bot = h - 80; geo = { x0, pxcm };
-  c.fillStyle = "rgba(90,160,255,0.10)"; c.fillRect(tubeX - 70, top + 30, 140, bot - top - 20);     // water bath
+  // the water bath: a glass tank of water, lighter at the surface
+  const wb = c.createLinearGradient(0, top + 30, 0, bot + 10); wb.addColorStop(0, "rgba(120,180,255,0.20)"); wb.addColorStop(1, "rgba(60,110,200,0.12)"); c.fillStyle = wb; c.fillRect(tubeX - 70, top + 30, 140, bot - top - 20);
+  c.fillStyle = "rgba(255,255,255,0.25)"; c.fillRect(tubeX - 70, top + 30, 140, 1.5); c.strokeStyle = "rgba(180,205,240,0.35)"; c.lineWidth = 1.5; c.strokeRect(tubeX - 70, top + 30, 140, bot - top - 20); glassShine(c, tubeX - 70, top + 30, 140, bot - top - 20);
   label(c, "water bath", tubeX - 78, top + 50, "#aab6cc", "right"); label(c, `${pondRate(P).T.toFixed(0)} °C`, tubeX - 78, top + 66, "#eef2f8", "right");
   c.fillStyle = "rgba(160,220,255,0.18)"; c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.beginPath(); c.roundRect(tubeX - 24, top + 10, 48, bot - top, [0, 0, 24, 24]); c.fill(); c.stroke();
   // pondweed: a stem with leaves, cut end at the top
-  c.strokeStyle = "#3fae5a"; c.lineWidth = 4; c.beginPath(); c.moveTo(tubeX, bot - 6); c.bezierCurveTo(tubeX - 10, bot - 60, tubeX + 10, top + 160, tubeX, top + 120); c.stroke();
-  c.fillStyle = "#4cc46a"; for (let k = 0; k < 9; k++) { const y = bot - 20 - k * (bot - top - 150) / 9; for (const s of [-1, 1]) { c.beginPath(); c.ellipse(tubeX + s * 9, y, 10, 3.5, s * 0.5, 0, 6.3); c.fill(); } }
+  const pwH = bot - top - 114, pw = ART.get("pondweed", 46, paintPondweed, pwH); c.drawImage(pw, tubeX - 23, top + 120, 46, pwH);
+  glassShine(c, tubeX - 24, top + 10, 48, bot - top - 20);
   // bubbles rising from the cut stem
-  c.strokeStyle = "rgba(220,240,255,0.9)"; c.lineWidth = 1.2; for (const b of pond.bub) { c.beginPath(); c.arc(tubeX + b.dx, top + 120 - b.y, b.r, 0, 6.3); c.stroke(); }
+  for (const b of pond.bub) K.fx.stamp(c, bubble(b.r), tubeX + b.dx, top + 120 - b.y);
   // ruler and lamp
-  const ry = bot + 30; c.fillStyle = "#c9a96a"; c.fillRect(x0, ry, 60 * pxcm, 16); c.fillStyle = "#3a2e1a"; c.font = "10px Segoe UI,sans-serif"; c.textAlign = "center";
+  const ry = bot + 30; const wood = c.createLinearGradient(0, ry, 0, ry + 16); wood.addColorStop(0, "#e3c88e"); wood.addColorStop(1, "#a88a52"); c.fillStyle = "rgba(0,0,0,0.4)"; c.fillRect(x0 + 2, ry + 3, 60 * pxcm, 16); c.fillStyle = wood; c.fillRect(x0, ry, 60 * pxcm, 16); c.fillStyle = "#3a2e1a";      // a wooden metre rule with a shadow c.font = "10px Segoe UI,sans-serif"; c.textAlign = "center";
   for (let cm = 0; cm <= 60; cm++) { const x = x0 + cm * pxcm; c.fillRect(x, ry, 1, cm % 10 ? (cm % 5 ? 4 : 7) : 10); if (cm % 10 === 0) c.fillText(cm + " cm", x, ry + 26 > h - 4 ? h - 4 : ry + 27); }
   const lx = x0 + P.d * pxcm, I = lightAt(P.d, P.room); geo.lx = lx; geo.ly = (top + bot) / 2;
   const grad = c.createRadialGradient(lx, geo.ly, 5, lx, geo.ly, Math.max(40, lx - x0 + 60)); grad.addColorStop(0, `rgba(255,236,150,${Math.min(0.5, 0.1 + I / 300)})`); grad.addColorStop(1, "rgba(255,236,150,0)"); c.fillStyle = grad; c.fillRect(x0 - 70, top, lx - x0 + 140, bot - top);
-  c.fillStyle = "#56607a"; c.fillRect(lx - 3, geo.ly, 6, ry - geo.ly); c.fillStyle = P.lamp === "bulb" ? "#ffcf6e" : "#f4f8ff"; c.beginPath(); c.arc(lx - 8, geo.ly, 16, Math.PI / 2, Math.PI * 1.5); c.fill(); c.fillStyle = "#8b94a8"; c.fillRect(lx - 8, geo.ly - 20, 22, 40);
+  const pole = c.createLinearGradient(lx - 3, 0, lx + 3, 0); pole.addColorStop(0, "#3c4458"); pole.addColorStop(0.4, "#9aa3b8"); pole.addColorStop(1, "#3c4458"); c.fillStyle = pole; c.fillRect(lx - 3, geo.ly, 6, ry - geo.ly);
+  c.globalCompositeOperation = "lighter"; K.fx.stamp(c, K.fx.glow(P.lamp === "bulb" ? "#ffcf6e" : "#dfeaff", 12, { halo: 3, core: 0.6 }), lx - 12, geo.ly, Math.min(1, 0.4 + I / 200)); c.globalCompositeOperation = "source-over";   // the bulb glows
+  c.fillStyle = P.lamp === "bulb" ? "#ffcf6e" : "#f4f8ff"; c.beginPath(); c.arc(lx - 8, geo.ly, 16, Math.PI / 2, Math.PI * 1.5); c.fill();
+  const shade = c.createLinearGradient(0, geo.ly - 20, 0, geo.ly + 20); shade.addColorStop(0, "#c3cadb"); shade.addColorStop(0.4, "#8b94a8"); shade.addColorStop(1, "#4a5266"); c.fillStyle = shade; c.beginPath(); c.roundRect(lx - 8, geo.ly - 20, 22, 40, [2, 6, 6, 2]); c.fill();
   label(c, P.lamp === "bulb" ? "filament bulb" : "LED lamp", lx + 18, geo.ly - 26, "#eef2f8", "left"); label(c, "drag me", lx + 18, geo.ly - 10, "#7d8aa5");
   // counting clock
   if (pond.counting) { const f = (pond.t - pond.counting.t0) / 60; c.strokeStyle = "#ffd166"; c.lineWidth = 6; c.beginPath(); c.arc(w - 70, 170, 30, -Math.PI / 2, -Math.PI / 2 + f * 6.283); c.stroke(); label(c, pond.counting.n, w - 70, 176, "#ffd166", "center", "600 18px"); label(c, "counting…", w - 70, 218, "#aab6cc", "center"); }
@@ -232,21 +277,24 @@ function drawLeaf(c, w, h) {
   label(c, lux > 0 ? `☀ ${Math.round(lux)} lux` : "☾ dark", w * 0.6, 30, "#ffd166", "left", "600 14px"); if (P.day) label(c, `${String(Math.floor(leaf.hr)).padStart(2, "0")}:${String(Math.floor((leaf.hr % 1) * 60)).padStart(2, "0")}`, w * 0.6 + 150, 30, "#eef2f8", "left", "600 14px");
   // leaf cross-section: cuticle, upper epidermis, palisade, spongy mesophyll with air spaces, lower epidermis with stomata
   const ep = lh * 0.08, pal = lh * 0.36, spg = lh * 0.4; c.fillStyle = "#cfe9b0"; c.fillRect(x0, y0, lw, 4);
-  for (let x = x0; x < x0 + lw; x += 34) { c.fillStyle = "#b9dca0"; c.fillRect(x + 1, y0 + 4, 32, ep - 2); }
-  for (let x = x0 + 2; x < x0 + lw - 16; x += 22) { c.fillStyle = "#5dbb63"; c.beginPath(); c.roundRect(x, y0 + ep + 4, 19, pal - 6, 8); c.fill(); c.fillStyle = "#1f7a33"; for (let k = 0; k < 6; k++) { c.beginPath(); c.ellipse(x + 5 + (k % 2) * 9, y0 + ep + 14 + k * (pal - 24) / 6, 3.5, 2.2, 0, 0, 6.3); c.fill(); } }
-  const sy = y0 + ep + pal + 2; for (let i = 0; i < 26; i++) { const cx = x0 + 18 + ((i * 53) % (lw - 36)), cy = sy + 12 + ((i * 37) % (spg - 24)); c.fillStyle = "#8fd18a"; c.beginPath(); c.ellipse(cx, cy, 16, 11, (i % 3) * 0.6, 0, 6.3); c.fill(); c.fillStyle = "#2f8f3f"; c.beginPath(); c.arc(cx - 4, cy, 2.2, 0, 6.3); c.arc(cx + 5, cy + 2, 2.2, 0, 6.3); c.fill(); }
+  // each kind of cell is a shaded sprite, painted once: epidermis (clear), palisade (packed with chloroplasts), spongy (rounder, with air spaces)
+  const epS = cellSprite("ep", 32, ep - 2), palS = cellSprite("pal", 19, pal - 6), spgS = cellSprite("spg", 32, 22);
+  for (let x = x0; x < x0 + lw; x += 34) c.drawImage(epS, x + 1, y0 + 4, 32, ep - 2);
+  for (let x = x0 + 2; x < x0 + lw - 16; x += 22) c.drawImage(palS, x, y0 + ep + 4, 19, pal - 6);
+  const sy = y0 + ep + pal + 2; for (let i = 0; i < 26; i++) { const cx = x0 + 18 + ((i * 53) % (lw - 36)), cy = sy + 12 + ((i * 37) % (spg - 24)); ART.put(c, spgS, cx, cy, (i % 3) * 0.6); }
   const ly = sy + spg; const open = Math.min(1, 0.15 + lux / 4000), stomata = [x0 + lw * 0.3, x0 + lw * 0.72]; geo.stomata = stomata; geo.leafBox = [x0, y0 + ep + 4, lw, pal + spg - 10]; geo.ly = ly;
-  for (let x = x0; x < x0 + lw; x += 34) { if (stomata.some(s => Math.abs(s - x - 17) < 30)) continue; c.fillStyle = "#b9dca0"; c.fillRect(x + 1, ly, 32, ep - 2); }
-  for (const s of stomata) { c.fillStyle = "#6fcf6f"; for (const sg of [-1, 1]) { c.beginPath(); c.ellipse(s + sg * (6 + 6 * open), ly + ep / 2, 7, ep / 2, 0, 0, 6.3); c.fill(); } }
+  for (let x = x0; x < x0 + lw; x += 34) { if (stomata.some(s => Math.abs(s - x - 17) < 30)) continue; c.drawImage(epS, x + 1, ly, 32, ep - 2); }
+  const gS = ART.get("guard", 14, (x) => paintBall(x, 7, "#6fcf6f"));        // guard cells: two shaded sausage-shaped cells either side of the pore
+  for (const s of stomata) for (const sg of [-1, 1]) c.drawImage(gS, s + sg * (6 + 6 * open) - 7, ly, 14, ep);
   c.fillStyle = "#cfe9b0"; c.fillRect(x0, ly + ep - 2, lw, 3);
   label(c, "upper epidermis", x0 + lw + 8, y0 + ep / 2 + 4); label(c, "palisade (most chloroplasts)", x0 + lw + 8, y0 + ep + pal / 2); label(c, "spongy layer + air spaces", x0 + lw + 8, sy + spg / 2); label(c, "stoma (guard cells " + (open > 0.6 ? "open)" : "nearly closed)"), x0 + lw + 8, ly + ep / 2 + 4);
   // gas molecules: CO₂ (grey) and O₂ (blue) moving through the stomata
-  for (const p of leaf.parts) { c.fillStyle = p.k === "co2" ? "#cdd3dc" : "#5ab0ff"; c.beginPath(); c.arc(p.x, p.y, 3.2, 0, 6.3); c.fill(); }
+  for (const p of leaf.parts) K.fx.stamp(c, K.fx.ball(p.k === "co2" ? "#cdd3dc" : "#5ab0ff", 3.4, { shadow: 0.3 }), p.x, p.y);
   label(c, "● CO₂", x0, h - 40, "#cdd3dc"); label(c, "● O₂", x0 + 60, h - 40, "#5ab0ff");
   label(c, L.net > 0.05 ? "Net: CO₂ in, O₂ out (photosynthesis faster than respiration)" : L.net < -0.05 ? "Net: O₂ in, CO₂ out (respiration only, or faster)" : "About balanced: the compensation point", x0 + 120, h - 40, "#eef2f8", "left", "600 12.5px");
   // four indicator tubes
   const tx = x0 + lw + 185, tw = (w - tx - 20) / 4, names = ["no leaf", "foil (dark)", "gauze", "full light"];
-  for (let i = 0; i < 4; i++) { const x = tx + tw * i + tw / 2, top = h - 230, tb = h - 70; c.fillStyle = tubeColour(leaf.tubes[i]); c.globalAlpha = 0.85; c.beginPath(); c.roundRect(x - 13, top + 40, 26, tb - top - 40, [0, 0, 13, 13]); c.fill(); c.globalAlpha = 1; c.strokeStyle = "#c9d3e6"; c.lineWidth = 1.5; c.beginPath(); c.roundRect(x - 14, top, 28, tb - top, [0, 0, 14, 14]); c.stroke();
+  for (let i = 0; i < 4; i++) { const x = tx + tw * i + tw / 2, top = h - 230, tb = h - 70; c.fillStyle = tubeColour(leaf.tubes[i]); c.globalAlpha = 0.85; c.beginPath(); c.roundRect(x - 13, top + 40, 26, tb - top - 40, [0, 0, 13, 13]); c.fill(); c.globalAlpha = 1; glassShine(c, x - 14, top, 28, tb - top - 6); c.strokeStyle = "#c9d3e6"; c.lineWidth = 1.5; c.beginPath(); c.roundRect(x - 14, top, 28, tb - top, [0, 0, 14, 14]); c.stroke();
     if (i) { c.fillStyle = "#4cc46a"; c.beginPath(); c.ellipse(x, top + 25, 9, 18, 0.3, 0, 6.3); c.fill(); } if (i === 1) { c.fillStyle = "rgba(200,205,215,0.92)"; c.fillRect(x - 16, top - 2, 32, tb - top + 4); } if (i === 2) { c.strokeStyle = "rgba(255,255,255,0.35)"; for (let y = top; y < tb; y += 5) { c.beginPath(); c.moveTo(x - 15, y); c.lineTo(x + 15, y); c.stroke(); } }
     label(c, names[i], x, tb + 18, "#aab6cc", "center", "11px"); label(c, Math.round(leaf.tubes[i]) + " ppm", x, tb + 32, "#7d8aa5", "center", "10.5px"); }
   label(c, "hydrogencarbonate indicator", tx + tw * 2, h - 245, "#aab6cc", "center");
@@ -258,15 +306,16 @@ function drawResp(c, w, h) {
   c.fillStyle = `rgba(${P.rT > 30 ? 255 : 90},${120},${P.rT > 30 ? 90 : 255},0.08)`; c.fillRect(20, 40, x0 + tl + 20, h - 80); label(c, `water bath ${P.rT} °C`, 30, 58);
   for (const [k, y] of [["test", h * 0.45], ["control", h * 0.8]]) {
     c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.fillStyle = "rgba(160,220,255,0.12)"; c.beginPath(); c.roundRect(x0, y - 34, tl, 68, [34, 0, 0, 34]); c.fill(); c.stroke();
+    const gs = c.createLinearGradient(0, y - 34, 0, y + 34); gs.addColorStop(0, "rgba(255,255,255,0)"); gs.addColorStop(0.15, "rgba(255,255,255,0.25)"); gs.addColorStop(0.3, "rgba(255,255,255,0)"); gs.addColorStop(1, "rgba(0,0,0,0.15)"); c.fillStyle = gs; c.fill();    // the tube is round: a shine along its top
     c.fillStyle = P.absorb === "soda" ? "#eef2f8" : "rgba(90,170,255,0.55)"; c.beginPath(); c.roundRect(x0 + 6, y + 12, tl - 40, 18, 8); c.fill();     // soda lime granules (or water) at the bottom
     c.strokeStyle = "#9aa3b5"; c.lineWidth = 1; for (let x = x0 + 10; x < x0 + tl - 30; x += 6) { c.beginPath(); c.moveTo(x, y + 8); c.lineTo(x + 3, y + 8); c.stroke(); }
-    if (k === "test") { c.fillStyle = O.col; for (let i = 0; i < 14; i++) { c.beginPath(); c.arc(x0 + 26 + (i % 7) * 22, y - 8 - Math.floor(i / 7) * 13, O.r, 0, 6.3); c.fill(); } }
-    else { c.fillStyle = "rgba(220,230,255,0.6)"; for (let i = 0; i < 14; i++) { c.beginPath(); c.arc(x0 + 26 + (i % 7) * 22, y - 8 - Math.floor(i / 7) * 13, 6, 0, 6.3); c.fill(); } }
-    c.fillStyle = "#6b5040"; c.fillRect(x0 + tl - 8, y - 30, 22, 60);     // bung
+    const one = k === "test" ? K.fx.ball(O.col, O.r, { shadow: 0.4 }) : K.fx.ball("#dce6ff", 6, { shadow: 0.4 });      // seeds, maggots or glass beads, each a shaded ball
+    for (let i = 0; i < 14; i++) K.fx.stamp(c, one, x0 + 26 + (i % 7) * 22, y - 8 - Math.floor(i / 7) * 13, k === "test" ? 1 : 0.75);
+    const bung = c.createLinearGradient(0, y - 30, 0, y + 30); bung.addColorStop(0, "#9a7660"); bung.addColorStop(0.3, "#7a5a48"); bung.addColorStop(1, "#3e2a20"); c.fillStyle = bung; c.beginPath(); c.roundRect(x0 + tl - 8, y - 30, 22, 60, 3); c.fill();     // rubber bung
     // capillary with a mm scale; the drop starts at the far end and moves towards the tube
     const cx0 = x0 + tl + 14, cx1 = cx0 + capL; c.fillStyle = "rgba(200,220,255,0.15)"; c.fillRect(cx0, y - 4, capL, 8); c.strokeStyle = "#c9d3e6"; c.strokeRect(cx0, y - 4, capL, 8);
     c.fillStyle = "#7d8aa5"; c.font = "10px Segoe UI,sans-serif"; c.textAlign = "center"; for (let mm = 0; mm <= 150; mm += 10) { const x = cx1 - mm * mmPx; c.fillRect(x, y + 6, 1, mm % 50 ? 4 : 8); if (mm % 50 === 0) c.fillText(mm + " mm", x, y + 24); }
-    const xd = k === "test" ? resp.x : resp.xc, px = cx1 - K.clamp(xd, -10, 150) * mmPx; c.fillStyle = "#ff5d6c"; c.fillRect(px - 5, y - 4, 10, 8);
+    const xd = k === "test" ? resp.x : resp.xc, px = cx1 - K.clamp(xd, -10, 150) * mmPx; c.fillStyle = "#ff5d6c"; c.fillRect(px - 5, y - 4, 10, 8); c.fillStyle = "rgba(255,255,255,0.45)"; c.fillRect(px - 4, y - 3, 8, 2);     // the coloured drop, with a shine
     label(c, k === "test" ? O.name : "control: glass beads", x0 + 10, y - 44, "#eef2f8", "left", "600 12.5px");
   }
   label(c, P.absorb === "soda" ? "soda lime absorbs CO₂: the drop measures O₂ taken in" : "water: the drop measures O₂ taken in − CO₂ given out", w - 20, h - 12, "#aab6cc", "right");
@@ -280,9 +329,9 @@ function drawCalvin(c, w, h) {
   c.strokeStyle = "rgba(255,255,255,0.18)"; c.lineWidth = 16; c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.stroke();
   // moving dots show how fast each step runs
   const v1 = 0.5 * P.cf * cal.R, v2 = 0.8 * P.J * cal.G, v3 = 0.4 * P.J * cal.P, ph = performance.now() / 1000;
-  const flow = (a0, a1, v, col) => { c.fillStyle = col; const n = 6; for (let k = 0; k < n; k++) { const f = ((ph * v * 0.8 + k / n) % 1), a = a0 + (a1 - a0) * f; c.beginPath(); c.arc(cx + R * Math.cos(a), cy + R * Math.sin(a), 4, 0, 6.3); c.fill(); } };
+  const flow = (a0, a1, v, col) => { c.fillStyle = col; const n = 6; for (let k = 0; k < n; k++) { const f = ((ph * v * 0.8 + k / n) % 1), a = a0 + (a1 - a0) * f; K.fx.stamp(c, K.fx.ball(col, 4, { shadow: 0 }), cx + R * Math.cos(a), cy + R * Math.sin(a)); } };
   flow(-Math.PI / 2, Math.PI / 6, v1, "#ffb347"); flow(Math.PI / 6, Math.PI * 5 / 6, v2, "#7fe3a0"); flow(Math.PI * 5 / 6, Math.PI * 3 / 2, v3, "#6fb1ff");
-  for (const k of ["R", "G", "P"]) { const [x, y] = pos[k], r = 16 + 26 * Math.sqrt(Math.max(0, cal[k])); c.fillStyle = cols[k]; c.globalAlpha = 0.9; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); c.globalAlpha = 1; label(c, names[k], x, y + 4, "#0b1020", "center", "600 12px"); label(c, cal[k].toFixed(2), x, y + r + 16, "#eef2f8", "center"); }
+  for (const k of ["R", "G", "P"]) { const [x, y] = pos[k], r = 16 + 26 * Math.sqrt(Math.max(0, cal[k])); K.fx.stamp(c, K.fx.ball(mixCol(cols[k], "#ffffff", 0.25), r, { shadow: 0.35 }), x, y); label(c, names[k], x, y + 4, "#0b1020", "center", "600 12px"); label(c, cal[k].toFixed(2), x, y + r + 16, "#eef2f8", "center"); }
   label(c, `rubisco fixes CO₂ ${P.cf ? "" : "(no CO₂!)"}`, cx + R * 0.75, cy - R * 0.62, P.cf ? "#ffb347" : "#ff5d6c", "left", "600 12px");
   label(c, `ATP + reduced NADP ${P.J ? "(from the light)" : "(none: dark!)"}`, cx, cy + R + 50, P.J ? "#7fe3a0" : "#ff5d6c", "center", "600 12px");
   label(c, "ATP regenerates RuBP", cx - R * 0.8, cy - R * 0.62, "#6fb1ff", "right", "600 12px");
@@ -292,7 +341,9 @@ function drawCalvin(c, w, h) {
 
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h);
+  c.drawImage(K.fx.sprite("psbg|" + w + "x" + h, w, h, (x) => { const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#0b1222"); g.addColorStop(1, "#05080f"); x.fillStyle = g; x.fillRect(0, 0, w, h); paintBokeh(x, 0, 0, w, h, 30, "150,200,170", 8); }), 0, 0, w, h);    // background with a little depth
   ({ pond: drawPond, leaf: drawLeaf, resp: drawResp, calvin: drawCalvin })[P.mode](c, w, h);
+  K.fx.vignette(c, w, h, 0.35);
 }
 K.pointer(cv.el, {
   down(p) { if (P.mode === "pond" && geo.lx && Math.abs(p.x - geo.lx) < 40) dragLamp = true; },

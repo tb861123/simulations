@@ -114,32 +114,80 @@ function plantRate(h) { const w = weather(h), dry = Math.min(1, P.soil / 0.4); r
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
+   hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
+   needed. Light comes from the top left: balls are bright there and dark at the far edge, and things cast a
+   soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  // a sprite w × h CSS pixels, painted by paint(ctx, w, h) with (0, 0) at its centre (cached by key and size)
+  get(key, w, paint, h = w) { return K.fx.sprite(key + "|" + w.toFixed(1) + "x" + h.toFixed(1), w, h, (x) => { x.translate(w / 2, h / 2); paint(x, w, h); }); },
+  // stamp sprite s centred at (x, y), turned through angle a (its size is the size it was made at, times k)
+  put(c, s, x, y, a = 0, k = 1) { const w = s.cw * k, h = s.ch * k; if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom, an ion, a small molecule) drawn into another picture, centred on (0, 0)
+function paintBall(x, r, col) { const s = K.fx.ball(col, r, { shadow: 0 }); x.drawImage(s, -s.half, -s.halfY, s.cw, s.ch); }
+// a soft round shadow, to draw under a thing, a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.scale(1, h / w); x.fillStyle = g; x.fillRect(-w / 2, -w / 2, w, w); }
+// soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// a leaf, painted once: shaded green blade, a pale midrib and side veins, lit from the top left
+function leafSprite(dry) { return ART.get("leaf" + dry, 84, (x) => {
+  const blade = new Path2D(); blade.moveTo(-40, 0); blade.bezierCurveTo(-20, -16, 20, -16, 40, 0); blade.bezierCurveTo(20, 16, -20, 16, -40, 0);
+  const base = dry ? "#8fa04a" : "#4caf50", g = x.createLinearGradient(0, -14, 0, 14); g.addColorStop(0, mixCol(base, "#ffffff", 0.3)); g.addColorStop(0.5, base); g.addColorStop(1, mixCol(base, "#000000", 0.4));
+  x.fillStyle = g; x.fill(blade); x.strokeStyle = mixCol(base, "#000000", 0.45); x.lineWidth = 0.8; x.stroke(blade);
+  x.strokeStyle = mixCol(base, "#ffffff", 0.45); x.lineWidth = 1.2; x.beginPath(); x.moveTo(-38, 0); x.lineTo(38, 0); x.stroke(); x.lineWidth = 0.6;
+  for (let k = -3; k <= 3; k++) { if (!k) continue; for (const sd of [-1, 1]) { x.beginPath(); x.moveTo(k * 9, 0); x.lineTo(k * 9 + 7, sd * 9 * (1 - Math.abs(k) / 5)); x.stroke(); } }
+}, 30); }
+// sunflower head: yellow petals around a brown disc of seeds
+function paintFlower(x) {
+  const pet = ART.get("petal", 26, (q) => { const g = q.createLinearGradient(-12, 0, 12, 0); g.addColorStop(0, "#d99a14"); g.addColorStop(0.6, "#ffd23a"); g.addColorStop(1, "#ffe88a"); q.fillStyle = g; q.beginPath(); q.ellipse(0, 0, 12, 5, 0, 0, 6.2832); q.fill(); }, 12);
+  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832; x.save(); x.translate(22 * Math.cos(a), 22 * Math.sin(a)); x.rotate(a); x.drawImage(pet, -13, -6, 26, 12); x.restore(); }
+  paintBall(x, 14, "#6a4020"); x.fillStyle = "rgba(40,20,5,0.6)"; for (let k = 0; k < 30; k++) { const r = 12 * Math.sqrt(k / 30), a = k * 2.39996; x.beginPath(); x.arc(r * Math.cos(a), r * Math.sin(a), 1, 0, 6.2832); x.fill(); }   // seeds in a spiral
+}
+// soil: dark, crumbly and a little lighter at the top, with stones; paler and cracked when dry
+function paintSoil(x, w, h, dry) {
+  const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, dry ? "#9a7a48" : "#5a4020"); g.addColorStop(1, dry ? "#6a5030" : "#2a1c0c"); x.fillStyle = g; x.fillRect(0, 0, w, h);
+  const r = K.rng(17); for (let k = 0; k < w * h / 900; k++) { const px = r() * w, py = r() * h, rr = 1 + r() * 3; x.fillStyle = r() < 0.5 ? "rgba(0,0,0,0.25)" : "rgba(255,230,190,0.10)"; x.beginPath(); x.ellipse(px, py, rr, rr * 0.7, r() * 3, 0, 6.2832); x.fill(); }
+  if (dry) { x.strokeStyle = "rgba(60,40,20,0.5)"; x.lineWidth = 1; for (let k = 0; k < w / 40; k++) { let px = r() * w, py = r() * h * 0.4; x.beginPath(); x.moveTo(px, py); for (let j = 0; j < 4; j++) { px += (r() - 0.5) * 18; py += r() * 10; x.lineTo(px, py); } x.stroke(); } }
+  x.fillStyle = "rgba(0,0,0,0.35)"; x.fillRect(0, 0, w, 3);
+  for (let k = 0; k < w / 9; k++) { const px = k * 9 + r() * 6, hh = 4 + r() * 8; x.strokeStyle = dry ? "#a89a50" : "#4f9a3f"; x.lineWidth = 1.2; x.beginPath(); x.moveTo(px, 1); x.quadraticCurveTo(px + 2, -hh / 2, px + (r() - 0.5) * 6, -hh); x.stroke(); }   // grass along the surface
+}
+// a stem or root as a round tube: dark edge, coloured middle, thin shine down one side
+function tube(c, path, wd, col) { c.lineCap = "round"; c.strokeStyle = mixCol(col, "#000000", 0.45); c.lineWidth = wd + 2; c.stroke(path); c.strokeStyle = col; c.lineWidth = wd; c.stroke(path); c.strokeStyle = "rgba(255,255,255,0.3)"; c.lineWidth = Math.max(1, wd * 0.22); c.save(); c.translate(-wd * 0.22, 0); c.stroke(path); c.restore(); c.lineWidth = 1; }
 function draw(t) {
   const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv";
   if (P.view === "plant") {
     const W = weather(hr % 24), sun = W.L / 100, sky = c.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, `rgb(${20 + 80 * sun},${30 + 120 * sun},${60 + 160 * sun})`); sky.addColorStop(1, "#1a1408"); c.fillStyle = sky; c.fillRect(0, 0, w, h);
-    const gy = h * 0.66; c.fillStyle = P.soil < 0.35 ? "#8a6a3a" : "#4a3418"; c.fillRect(0, gy, w, h - gy);
-    if (sun > 0) { c.fillStyle = "#ffe08a"; c.beginPath(); c.arc(w * (0.1 + 0.8 * ((hr % 24) - 6) / 12), 60 + 80 * (1 - sun), 22, 0, 6.3); c.fill(); }
+    const gy = h * 0.66, dry = P.soil < 0.35;
+    if (sun > 0) { const sx2 = w * (0.1 + 0.8 * ((hr % 24) - 6) / 12), sy2 = 60 + 80 * (1 - sun); c.globalCompositeOperation = "lighter"; K.fx.stamp(c, K.fx.glow("#ffd76a", 22, { halo: 3.5, core: 0.7 }), sx2, sy2, 0.8); c.globalCompositeOperation = "source-over"; c.fillStyle = "#ffe08a"; c.beginPath(); c.arc(sx2, sy2, 22, 0, 6.3); c.fill(); }    // the sun, with a soft glow
+    c.drawImage(K.fx.sprite("soil|" + w + "x" + Math.round(h - gy) + "|" + dry, w, h - gy + 14, (x, a, b) => { x.translate(0, 14); paintSoil(x, a, b - 14, dry); }), 0, gy - 14, w, h - gy + 14);
     const cx = w * 0.35, wilt = P.soil < 0.35 ? 0.6 : 0, rate = plantRate(hr % 24);
     // stem with xylem (blue, up) and phloem (orange, both ways)
-    c.strokeStyle = "#3f8f3f"; c.lineWidth = 12; c.beginPath(); c.moveTo(cx, gy); c.quadraticCurveTo(cx + wilt * 40, gy - 150, cx + wilt * 80, gy - 240 + wilt * 60); c.stroke(); c.lineWidth = 1;
-    for (let i = 0; i < 12; i++) { const f = ((t * rate / 15 + i / 12) % 1); c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(cx - 3 + wilt * 40 * f * f, gy - f * (240 - wilt * 60), 2.5, 0, 6.3); c.fill(); const f2 = ((t * 0.4 + i / 12) % 1); c.fillStyle = "#ffb454"; c.beginPath(); c.arc(cx + 3 + wilt * 40 * (1 - f2) ** 2, gy - (i % 2 ? f2 : 1 - f2) * (200 - wilt * 60) * 0.9 - 20, 2.5, 0, 6.3); c.fill(); }
+    // roots first (behind), then the stem as a shaded tube
+    const rootP = new Path2D(); for (let i = 0; i < 9; i++) { rootP.moveTo(cx, gy); rootP.quadraticCurveTo(cx + (i - 4) * 18, gy + 40, cx + (i - 4) * 30, gy + 90 + (i % 3) * 15); }
+    tube(c, rootP, 2.2, "#d8c8a0"); c.strokeStyle = "rgba(232,220,190,0.45)"; c.lineWidth = 0.6; c.beginPath(); for (let i = 0; i < 9; i++) { const ex = cx + (i - 4) * 30, ey = gy + 90 + (i % 3) * 15; for (let k = 0; k < 5; k++) { const hx = ex - (i - 4) * 3 * k, hy = ey - 8 * k; c.moveTo(hx, hy); c.lineTo(hx + 4, hy + 3); c.moveTo(hx, hy); c.lineTo(hx - 4, hy + 3); } } c.stroke();     // root hairs: a huge surface for taking in water
+    const stemP = new Path2D(); stemP.moveTo(cx, gy); stemP.quadraticCurveTo(cx + wilt * 40, gy - 150, cx + wilt * 80, gy - 240 + wilt * 60); tube(c, stemP, 12, "#3f8f3f");
+    for (let i = 0; i < 12; i++) { const f = ((t * rate / 15 + i / 12) % 1); K.fx.stamp(c, K.fx.ball("#5ad1ff", 2.6, { shadow: 0 }), cx - 3 + wilt * 40 * f * f, gy - f * (240 - wilt * 60)); const f2 = ((t * 0.4 + i / 12) % 1); K.fx.stamp(c, K.fx.ball("#ffb454", 2.6, { shadow: 0 }), cx + 3 + wilt * 40 * (1 - f2) ** 2, gy - (i % 2 ? f2 : 1 - f2) * (200 - wilt * 60) * 0.9 - 20); }
     // leaves, flower and roots
-    for (const [dx, dy, s] of [[-1, 90, 1], [1, 140, 1], [-1, 190, 0.8]]) { c.fillStyle = "#4caf50"; c.beginPath(); c.ellipse(cx + dx * 42 + wilt * 30, gy - dy + wilt * dy * 0.2, 40 * s, 14 * s, dx * (0.35 + wilt), 0, 6.3); c.fill(); }
-    c.fillStyle = "#ffd23a"; for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283; c.beginPath(); c.ellipse(cx + wilt * 80 + 22 * Math.cos(a), gy - 250 + wilt * 60 + 22 * Math.sin(a), 12, 5, a, 0, 6.3); c.fill(); } c.fillStyle = "#6a4020"; c.beginPath(); c.arc(cx + wilt * 80, gy - 250 + wilt * 60, 14, 0, 6.3); c.fill();
-    c.strokeStyle = "#d8c8a0"; for (let i = 0; i < 9; i++) { c.beginPath(); c.moveTo(cx, gy); c.quadraticCurveTo(cx + (i - 4) * 18, gy + 40, cx + (i - 4) * 30, gy + 90 + (i % 3) * 15); c.stroke(); }
+    const lf = leafSprite(dry), sh = ART.get("shadow", 90, paintShadow, 34);
+    for (const [dx, dy, s] of [[-1, 90, 1], [1, 140, 1], [-1, 190, 0.8]]) { const lx = cx + dx * 42 + wilt * 30, ly = gy - dy + wilt * dy * 0.2, a = dx * (0.35 + wilt) + (dx < 0 ? Math.PI : 0); ART.put(c, sh, lx + 4, ly + 6, a, s); ART.put(c, lf, lx, ly, a, s); }
+    ART.put(c, ART.get("flower", 64, paintFlower), cx + wilt * 80, gy - 250 + wilt * 60, wilt * 0.6);
     // water vapour leaving the leaves
-    for (let i = 0; i < Math.round(rate); i++) { const f = ((t * 0.6 + i * 0.137) % 1); c.fillStyle = `rgba(200,230,255,${0.6 * (1 - f)})`; c.beginPath(); c.arc(cx + (i % 2 ? 60 : -60) + Math.sin(i) * 20, gy - 120 - f * 80, 2, 0, 6.3); c.fill(); }
+    for (let i = 0; i < Math.round(rate); i++) { const f = ((t * 0.6 + i * 0.137) % 1); K.fx.stamp(c, K.fx.glow("#c8e6ff", 1.6, { halo: 3 }), cx + (i % 2 ? 60 : -60) + Math.sin(i) * 20, gy - 120 - f * 80, 0.8 * (1 - f)); }      // water vapour: soft white wisps
     TX(c, `${String(Math.floor(hr % 24)).padStart(2, "0")}:${String(Math.floor((hr % 1) * 60)).padStart(2, "0")} · light ${W.L.toFixed(0)}% · ${W.T.toFixed(0)} °C · humidity ${(W.RH * 100).toFixed(0)}%`, 14, 24, "#eef2f8", "left", "600 13.5px");
     TX(c, "blue: water in the xylem (up) · orange: sucrose in the phloem (to the flower and the roots) · white: water vapour", 14, h - 12, "#cfd8ea", "left", "11px");
     if (P.soil < 0.35) TX(c, "Dry soil: the stomata close and the plant wilts", 14, 46, "#ff8a70", "left", "600 12.5px");
   } else if (P.view === "pot") {
     c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); const v = E(P.L, P.RH, P.wind, P.T) * (0.5 / P.rad) ** 2;
     // the shoot in a sealed tube, the capillary with a bubble and a scale
-    const sx = w * 0.18, sy = h * 0.5; c.strokeStyle = "#3f8f3f"; c.lineWidth = 6; c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx, sy - 160); c.stroke(); c.lineWidth = 1; for (const [dx, dy] of [[-1, 60], [1, 100], [-1, 140]]) { c.fillStyle = "#4caf50"; c.beginPath(); c.ellipse(sx + dx * 34, sy - dy, 34, 11, dx * 0.4, 0, 6.3); c.fill(); }
+    const sx = w * 0.18, sy = h * 0.5; const shoot = new Path2D(); shoot.moveTo(sx, sy); shoot.lineTo(sx, sy - 160); tube(c, shoot, 6, "#3f8f3f"); for (const [dx, dy] of [[-1, 60], [1, 100], [-1, 140]]) ART.put(c, leafSprite(false), sx + dx * 34, sy - dy, dx * 0.4 + (dx < 0 ? Math.PI : 0), 0.85);
     c.fillStyle = "rgba(160,200,255,.3)"; c.fillRect(sx - 14, sy, 28, 70); c.fillRect(sx + 14, sy + 52, w * 0.62, Math.max(3, P.rad * 6)); c.strokeStyle = "rgba(255,255,255,.5)"; c.strokeRect(sx + 14, sy + 52, w * 0.62, Math.max(3, P.rad * 6));
     for (let mm = 0; mm <= 200; mm += 10) { const x = sx + 30 + mm / 200 * (w * 0.58); c.strokeStyle = "#aab6cc"; c.beginPath(); c.moveTo(x, sy + 70); c.lineTo(x, sy + (mm % 50 ? 76 : 82)); c.stroke(); if (!(mm % 50)) TX(c, mm + " mm", x, sy + 96, "#aab6cc", "center", "10px"); }
-    const bx = sx + 30 + (bubble % 200) / 200 * (w * 0.58); c.fillStyle = "#fff"; c.beginPath(); c.ellipse(bx, sy + 52 + Math.max(3, P.rad * 6) / 2, 6, Math.max(2, P.rad * 3), 0, 0, 6.3); c.fill(); TX(c, "air bubble", bx, sy + 40, "#fff", "center", "11px");
+    const bx = sx + 30 + (bubble % 200) / 200 * (w * 0.58); const by2 = sy + 52 + Math.max(3, P.rad * 6) / 2, br = Math.max(2, P.rad * 3), bg2 = c.createRadialGradient(bx - 2, by2 - br * 0.4, 0.5, bx, by2, 6); bg2.addColorStop(0, "#ffffff"); bg2.addColorStop(1, "rgba(210,230,255,0.75)"); c.fillStyle = bg2; c.beginPath(); c.ellipse(bx, by2, 6, br, 0, 0, 6.3); c.fill();      // the air bubble, shiny TX(c, "air bubble", bx, sy + 40, "#fff", "center", "11px");
     if (P.wind > 0) for (let i = 0; i < 6; i++) { const x = ((t * 80 * P.wind + i * 60) % (w * 0.3)); c.strokeStyle = "rgba(200,230,255,.4)"; c.beginPath(); c.moveTo(sx - 120 + x, sy - 140 + i * 18); c.lineTo(sx - 100 + x, sy - 140 + i * 18); c.stroke(); }
     TX(c, `Potometer: the bubble moves ${v.toFixed(1)} mm per minute (capillary radius ${P.rad} mm) → water uptake ${(Math.PI * P.rad ** 2 * v).toFixed(1)} mm³/min`, 14, 28, "#eef2f8", "left", "600 13.5px");
     TX(c, `stomata ${(stoma(P.L) * 100).toFixed(0)}% open · humidity ${(P.RH * 100).toFixed(0)}% · wind ${P.wind} m/s · ${P.T} °C`, 14, 50, "#aab6cc", "left", "12.5px");
@@ -147,16 +195,18 @@ function draw(t) {
   } else if (P.view === "leaf") {
     c.fillStyle = "#0b1610"; c.fillRect(0, 0, w, h); const v = E(P.L, P.RH, P.wind, P.T), op = stoma(P.L);
     c.fillStyle = "#c8e6a0"; c.fillRect(40, 40, w - 80, 14); TX(c, "waxy cuticle and upper epidermis", w / 2, 36, "#c8e6a0", "center", "11px");
-    for (let i = 0; i < 10; i++) { c.fillStyle = "#4caf50"; c.fillRect(50 + i * (w - 100) / 10, 58, (w - 100) / 10 - 6, 70); } TX(c, "palisade mesophyll", 52, 146, "#9be09b", "left", "11px");
-    for (let i = 0; i < 14; i++) { c.fillStyle = "#3e8e3e"; c.beginPath(); c.ellipse(70 + i * (w - 140) / 13, 200 + (i % 2) * 30, 26, 18, 0, 0, 6.3); c.fill(); } TX(c, "spongy mesophyll: water evaporates from the cell walls into the air spaces", 52, 268, "#9be09b", "left", "11px");
+    const pw2 = (w - 100) / 10 - 6, palS = ART.get("pal" + Math.round(pw2), pw2, (x) => { const g = x.createLinearGradient(-pw2 / 2, 0, pw2 / 2, 0); g.addColorStop(0, "#7fd07f"); g.addColorStop(0.5, "#4caf50"); g.addColorStop(1, "#2d7a30"); x.fillStyle = g; x.beginPath(); x.roundRect(-pw2 / 2, -35, pw2, 70, 6); x.fill(); for (let k = 0; k < 8; k++) { x.save(); x.translate((k % 2 ? 1 : -1) * pw2 * 0.22, -28 + k * 8); x.scale(1, 0.6); paintBall(x, 3.4, "#1f7a33"); x.restore(); } }, 70);
+    for (let i = 0; i < 10; i++) c.drawImage(palS, 50 + i * (w - 100) / 10, 58, pw2, 70);       // palisade cells, packed with chloroplasts TX(c, "palisade mesophyll", 52, 146, "#9be09b", "left", "11px");
+    const spS = ART.get("spg", 54, (x) => { const g = x.createRadialGradient(-8, -6, 2, 0, 0, 27); g.addColorStop(0, "#6fbf6f"); g.addColorStop(1, "#2a6e2a"); x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, 26, 18, 0, 0, 6.2832); x.fill(); x.strokeStyle = "rgba(200,255,200,0.35)"; x.lineWidth = 1; x.stroke(); for (const [a, b] of [[-8, 0], [6, 4], [2, -7]]) { x.save(); x.translate(a, b); x.scale(1, 0.6); paintBall(x, 3, "#1f6a2a"); x.restore(); } }, 38);
+    for (let i = 0; i < 14; i++) c.drawImage(spS, 70 + i * (w - 140) / 13 - 27, 200 + (i % 2) * 30 - 19, 54, 38);    // spongy cells, with air spaces between TX(c, "spongy mesophyll: water evaporates from the cell walls into the air spaces", 52, 268, "#9be09b", "left", "11px");
     c.fillStyle = "#c8e6a0"; c.fillRect(40, 290, w - 80, 12); const sx = w * 0.6; c.fillStyle = "#0b1610"; c.fillRect(sx - 10 * op, 288, 20 * op, 16); c.fillStyle = "#7aa83a"; c.beginPath(); c.ellipse(sx - 10 * op - 7, 296, 8, 10, 0, 0, 6.3); c.ellipse(sx + 10 * op + 7, 296, 8, 10, 0, 0, 6.3); c.fill(); TX(c, `stoma ${(op * 100).toFixed(0)}% open (guard cells)`, sx, 324, "#cfd8ea", "center", "11px");
-    for (let i = 0; i < Math.round(v / 2); i++) { const f = ((t * 0.5 + i * 0.11) % 1); c.fillStyle = "rgba(160,210,255,.8)"; c.beginPath(); c.arc(sx + Math.sin(i * 3) * 30 * f, 240 + f * 120, 2.5, 0, 6.3); c.fill(); }
+    for (let i = 0; i < Math.round(v / 2); i++) { const f = ((t * 0.5 + i * 0.11) % 1); K.fx.stamp(c, K.fx.ball("#a0d2ff", 2.6, { shadow: 0 }), sx + Math.sin(i * 3) * 30 * f, 240 + f * 120); }
     c.fillStyle = "#3a6aaa"; c.fillRect(w * 0.2, 150, 40, 120); TX(c, "xylem", w * 0.2 + 20, 145, "#7fb8ff", "center", "11px"); for (let i = 0; i < 6; i++) { const f = ((t * 0.3 + i / 6) % 1); c.fillStyle = "#9fd0ff"; c.beginPath(); c.arc(w * 0.2 + 20, 270 - f * 110, 3, 0, 6.3); c.fill(); }
     TX(c, "Evaporation lowers the water potential in the leaf; water is pulled from the xylem (cohesion–tension)", 14, h - 30, adv ? "#c9a0ff" : "#7d8aa5", "left", "12px"); if (!adv) TX(c, "Cohesion–tension is A level: switch to Advanced", 14, h - 10, "#8fa0bf", "left", "11px");
   } else {
     c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); const cx = w * 0.4, gy = h * 0.6, ang = (P.gravity ? 0 : bend(P.lightSide, tropT)) * Math.PI / 180, gAng = P.gravity ? Math.min(85, tropT * 20) * Math.PI / 180 : 0;
     if (P.lightSide > 0) { const lg = c.createLinearGradient(w, 0, cx, 0); lg.addColorStop(0, `rgba(255,230,140,${0.4 * P.lightSide / 100})`); lg.addColorStop(1, "rgba(255,230,140,0)"); c.fillStyle = lg; c.fillRect(cx, 0, w - cx, h); TX(c, "💡 light", w - 70, 40, "#ffe08a", "left", "14px"); }
-    c.fillStyle = "#4a3418"; c.fillRect(0, gy, w, h - gy);
+    c.drawImage(K.fx.sprite("soil|" + w + "x" + Math.round(h - gy) + "|false", w, h - gy + 14, (x, a, b) => { x.translate(0, 14); paintSoil(x, a, b - 14, false); }), 0, gy - 14, w, h - gy + 14);
     // shoot: bends towards the light (or up, if laid sideways); auxin (purple dots) collects on the shaded / lower side
     c.strokeStyle = "#4caf50"; c.lineWidth = 8; c.beginPath(); let x = cx, y = gy, a = P.gravity ? Math.PI / 2 - gAng : 0; c.moveTo(x, y);
     for (let i = 1; i <= 20; i++) { const k = i / 20; const aa = P.gravity ? Math.PI / 2 - gAng * k : ang * k; x += 8 * Math.sin(aa); y -= 8 * Math.cos(aa); c.lineTo(x, y); }
@@ -167,6 +217,7 @@ function draw(t) {
     TX(c, P.gravity ? `Laid on its side for ${tropT.toFixed(1)} h: shoot grows up (negative geotropism), root down (positive geotropism)` : `Light from one side for ${tropT.toFixed(1)} h: bend ${bend(P.lightSide, tropT).toFixed(0)}° towards the light (phototropism)`, 14, 28, "#eef2f8", "left", "600 13px");
     TX(c, "purple: auxin, on the shaded / lower side", 14, h - 12, "#c9a0ff", "left", "11.5px");
   }
+  K.fx.vignette(c, w, h, 0.3);
 }
 
 // ---------------- Charts and readings ----------------
