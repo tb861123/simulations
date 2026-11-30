@@ -212,7 +212,19 @@ function set(o) {
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. T() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 const depthCol = d => d < 70 ? "#ffd166" : d < 300 ? "#ff8a3d" : "#ff5d6c";
 let geoW = null, dragEpi = false;
 // ---------------- Artwork helpers (look only: none of this changes the model) ----------------
@@ -233,7 +245,7 @@ function blockFaces(c, w, h, L, top, type, X, Y) {
   c.fillStyle = "rgba(0,0,0,0.35)"; c.beginPath(); c.moveTo(sx, ty); c.lineTo(sx + BD, ty - BDY); c.lineTo(sx + BD, h - 30 - BDY); c.lineTo(sx, h - 30); c.fill();
   c.strokeStyle = "rgba(255,255,255,0.18)"; c.beginPath(); c.moveTo(L, ty); c.lineTo(L + BD, ty - BDY); c.lineTo(sx + BD, ty - BDY); c.lineTo(sx + BD, h - 30 - BDY); c.lineTo(sx, h - 30); c.stroke();
 }
-function outlined(c, s, x, y, col, al, f) { c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.lineJoin = "round"; c.strokeStyle = "rgba(5,8,16,0.75)"; c.lineWidth = 3; c.strokeText(s, x, y); c.lineWidth = 1; c.fillStyle = col; c.fillText(s, x, y); }
+function outlined(c, s, x, y, col, al, f) { if (c === cv.ctx) return T(c, s, x, y, col, al, f);   /* on the stage: a sharp label (labels carry their own dark edge) */ c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.lineJoin = "round"; c.strokeStyle = "rgba(5,8,16,0.75)"; c.lineWidth = 3; c.strokeText(s, x, y); c.lineWidth = 1; c.fillStyle = col; c.fillText(s, x, y); }
 function drawBound(c, w, h) {
   const L = 40, top = 90, sx = (w - 2 * L) / 1200, sy = (h - top - 30) / 720, X = km => L + (km + X0) * sx, Y = d => top + d * sy, type = P.type;
   if (type === "consv") return drawFault(c, w, h);
@@ -272,7 +284,7 @@ function drawBound(c, w, h) {
   }
   // earthquakes, coloured by depth, fading with age
   for (const q of quakes) K.fx.stamp(c, K.fx.glow(depthCol(q.d), 1.2 + (q.M - 4) * 1.3, { halo: 2.2 }), X(q.x), Y(q.d), Math.max(0.15, 1 - (yr - q.yr) / 400));
-  c.fillStyle = "#aab6cc"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "right"; for (const d of [100, 300, 500, 700]) c.fillText(d + " km", L - 4, Y(d) + 4);
+  for (const d of [100, 300, 500, 700]) T(c, d + " km", L - 4, Y(d) + 4, "#aab6cc", "right", "11px");
   let kx = L; for (const [col, t] of [["#ffd166", "shallow (< 70 km)"], ["#ff8a3d", "70–300 km"], ["#ff5d6c", "> 300 km deep"]]) { c.fillStyle = col; c.beginPath(); c.arc(kx + 5, h - 12, 5, 0, 6.3); c.fill(); T(c, t, kx + 14, h - 8); kx += 130; }
 }
 function drawFault(c, w, h) {
@@ -347,7 +359,7 @@ function drawRisk(c, w, h) {
   T(c, `risk = ${H.toFixed(2)} × ${P.V.toFixed(2)} ÷ ${P.C.toFixed(2)} = ${(H * P.V / P.C).toFixed(2)}`, bx, 70, "#eef2f8", "left", "600 13px");
   if (show >= 1) T(c, `about ${K.sig(q.deaths, 2).replace(/e\+?(\d+)/, "×10^$1")} deaths`, bx, h - 40, "#ff5d6c", "left", "700 18px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h); ({ bound: drawBound, waves: drawWaves, tsunami: drawTsunami, risk: drawRisk })[P.mode](c, w, h); K.fx.vignette(c, w, h, 0.25); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; lab.begin(); c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h); ({ bound: drawBound, waves: drawWaves, tsunami: drawTsunami, risk: drawRisk })[P.mode](c, w, h); K.fx.vignette(c, w, h, 0.25); lab.end(); }
 K.pointer(cv.el, {
   down(p) { if (P.mode === "waves" && geoW) { const x = (p.x - geoW.ox) / geoW.sc, y = (p.y - geoW.oy) / geoW.sc; if (Math.hypot(x - P.ex, y - P.ey) < 40) dragEpi = true; } },
   drag(p) { if (dragEpi) { P.ex = K.clamp((p.x - geoW.ox) / geoW.sc, 0, 600); P.ey = K.clamp((p.y - geoW.oy) / geoW.sc, 0, 400); wt = 0; } }, up() { dragEpi = false; }
