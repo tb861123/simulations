@@ -193,9 +193,30 @@ function set(o) {
 }
 
 // ---------------- Drawing ----------------
-const cv = ui.canvas(() => { });
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
+const cv = ui.canvas(() => { }); stageLabels(cv);   // sharp text labels over the stage (K.labels)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; putText(c, s, x, y); };   // words on the stage become sharp labels (see putText)
 let nodePos = {};
 K.pointer(cv.el, { down: (x, y) => { if (P.view !== "web") return; for (const n of WEB) { const p = nodePos[n.id]; if (p && Math.hypot(x - p[0], y - p[1]) < 30) { removed.has(n.id) ? removed.delete(n.id) : removed.add(n.id); return; } } } });
 function effectOf(id) {
@@ -235,7 +256,9 @@ function drawQuadrat(c, w, h) {
 }
 function drawSucc(c, w, h) {
   const G = SG, cs = Math.min((w - 40) / G.nx, (h - 80) / G.ny), ox = (w - G.nx * cs) / 2, oy = 40;
-  for (let j = 0; j < G.ny; j++) for (let i = 0; i < G.nx; i++) { const s = G.st[j * G.nx + i]; c.fillStyle = SCOL[s]; c.fillRect(ox + i * cs, oy + j * cs, cs - 0.5, cs - 0.5); }
+  // each square fades from last year's stage to this year's (blended drawing between whole-year steps)
+  const pv = succPrev && succPrev.G === G ? succPrev.st : null, a = succClock.alpha;
+  for (let j = 0; j < G.ny; j++) for (let i = 0; i < G.nx; i++) { const k = j * G.nx + i, s = G.st[k], x = ox + i * cs, y = oy + j * cs; if (pv && pv[k] !== s) { c.fillStyle = SCOL[pv[k]]; c.fillRect(x, y, cs - 0.5, cs - 0.5); c.globalAlpha = a; } c.fillStyle = SCOL[s]; c.fillRect(x, y, cs - 0.5, cs - 0.5); c.globalAlpha = 1; }
   let lx = ox; STAGE.forEach((s, k) => { c.fillStyle = SCOL[k]; c.fillRect(lx, oy + G.ny * cs + 12, 12, 12); TX(c, s, lx + 16, oy + G.ny * cs + 22, "#aab6cc", "left", "11px"); lx += c.measureText(s).width + 36; });
   TX(c, `Year ${G.year}`, ox, 26, "#eef2f8", "left", "600 13px");
 }
@@ -248,7 +271,8 @@ function drawLake(c, w, h) {
   TX(c, `Day ${s.t.toFixed(0)} · oxygen ${s.O.toFixed(1)} mg/L${s.O < 3 ? " (fish suffocating)" : ""}`, lx, 40, "#eef2f8", "left", "600 13px");
   TX(c, "algae at the surface · rooted plants on the bottom · fish", lx, h - 50, "#aab6cc", "left", "11.5px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ web: drawWeb, nitrogen: drawNitrogen, quadrat: drawQuadrat, succ: drawSucc, lake: drawLake })[P.view](c, w, h); }
+function draw() { labFrame(cv);   // a new frame of stage labels
+  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ web: drawWeb, nitrogen: drawNitrogen, quadrat: drawQuadrat, succ: drawSucc, lake: drawLake })[P.view](c, w, h); }
 
 // ---------------- Charts ----------------
 const PYR = { number: [1, 50000, 2000, 2], biomass: [5000, 50, 8, 0.4], energy: [] };
@@ -303,11 +327,16 @@ function charts() {
 
 // ---------------- The loop ----------------
 let frame = 0, acc = 0;
+// Succession steps one whole year at a time. K.fixed takes exactly the years a plain "while (acc >= 1)" loop would, and
+// keeps last year's grid so the picture can fade each changed square from its old stage to its new one between years.
+let succPrev = null;
+const succClock = K.fixed(1, () => { succStep(SG, P, rnd); const cnt = STAGE.map((_, k) => 0); for (const s of SG.st) cnt[s]++; SG.hist.push([SG.year, cnt.map(n => n / SG.st.length * 100), SG.soil.reduce((a, b) => a + b, 0) / SG.soil.length]); },
+  { save: () => { succPrev = { G: SG, st: SG.st.slice() }; } });
 ui.run(dt => {
   if (!(dt > 0)) return; tNow += dt;
   if (P.view === "web") { if (Math.random() < dt * 8) { const n = WEB[2 + Math.floor(Math.random() * 10)]; const e = n.eats && n.eats.filter(x => !removed.has(x)); if (e && e.length && !removed.has(n.id)) { const a = nodePos[e[0]], b = nodePos[n.id]; if (a && b) packets.push({ x: a[0], y: a[1], tx: b[0], ty: b[1], t: 0 }); } } for (const p of packets) { p.t += dt; p.x += (p.tx - p.x) * dt * 2; p.y += (p.ty - p.y) * dt * 2; } packets = packets.filter(p => p.t < 1.2).slice(-80); }
   if (P.view === "nitrogen") { const months = dt * 6 * speed; nStep(NS, P, months); acc += months; if (acc > 0.5) { acc = 0; const yr = (nHist.length ? nHist[nHist.length - 1][0] : 0) + 0.5 / 12; nHist.push([yr, NS.org, NS.no3, NS.nh4]); if (nHist.length > 2000) nHist.shift(); } }
-  if (P.view === "succ") { acc += dt * speed * 4; while (acc >= 1) { acc--; succStep(SG, P, rnd); const cnt = STAGE.map((_, k) => 0); for (const s of SG.st) cnt[s]++; SG.hist.push([SG.year, cnt.map(n => n / SG.st.length * 100), SG.soil.reduce((a, b) => a + b, 0) / SG.soil.length]); } }
+  if (P.view === "succ") succClock.advance(dt * speed * 4);   // whole years of succession, at a fixed step (K.fixed)
   if (P.view === "lake" && lake.t < 150) { const days = dt * 4 * speed, n = Math.ceil(days / 0.1); for (let k = 0; k < n; k++) lakeStep(lake, P, days / n); lakeHist.push([lake.t, lake.A, lake.Pl, lake.O, lake.F]); }
 }, () => { draw(); if (frame++ % 5 === 0) charts(); });
 field = makeField(rnd);

@@ -201,6 +201,7 @@ function preset(k) {
 
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
+const lab = K.labels(cv);   // sharp text labels (K.labels): the scene's words are real web text, crisp at any zoom
 function spawn(kind, x, y, vy) { pk.push({ kind, x, y, vy, layer: -1 }); }
 const NL = 4;                  // drawn atmosphere layers
 function updatePackets(dt) {
@@ -310,7 +311,7 @@ function draw(dt) {
   const kind = P.planet === "venus" ? "venus" : P.planet === "mars" ? "mars" : P.planet === "none" ? "none" : cl.p.a > 0.5 ? "snow" : "earth";
   const key = [w, h, cv.dpr, kind].join();
   if (art.key !== key) { art.key = key; Object.assign(art, bakeWorld(w, h, top, ground, kind)); if (!art.mol) { art.mol = molSprites(); art.clouds = [0, 1, 2, 3].map(k => cloudSprite(110, 34, k * 5)); } }
-  art.t = (art.t || 0) + dt;
+  art.t = (art.t || 0) + dt; lab.begin();
   c.drawImage(art.sky, 0, 0, w, h);
   // greenhouse gas molecules: more of them for a thicker blanket
   const want = Math.round(Math.min(160, 14 * Math.log(1 + 6 * tau) + (tau > 0 ? 4 : 0)));
@@ -333,15 +334,19 @@ function draw(dt) {
   const Tc = C(cl.T), warm = K.clamp((Tc + 30) / 60, 0, 1);
   if (kind === "earth") { c.fillStyle = `rgba(${Math.round(200 * warm)},${Math.round(80 - 40 * warm)},${Math.round(160 * (1 - warm))},0.22)`; c.fillRect(0, ground - 14, w, h - ground + 14); }
   c.drawImage(art.vig, 0, 0, w, h);
-  c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(PLANET[cl.p.planet].name + (P.hist ? "  ·  " + Math.floor(yr) : ""), 14, 24);
-  c.font = "11.5px Segoe UI,sans-serif"; c.fillStyle = "#aab6cc"; c.fillText("space", 14, top + 4); c.textAlign = "right"; c.fillText("yellow: sunlight · red: infrared · molecules: CO₂, water vapour, methane", w - 14, ground - 30);
+  lab.put(14, 24, PLANET[cl.p.planet].name + (P.hist ? "  ·  " + Math.floor(yr) : ""), { color: "#eef2f8", size: 13, weight: 600, key: "planet" });
+  lab.put(14, top + 4, "space", { color: "#aab6cc", size: 11.5, key: "space" });
+  lab.put(w - 14, ground - 30, "yellow: sunlight · red: infrared · molecules: CO₂, water vapour, methane", { align: "right", color: "#aab6cc", size: 11.5, key: "key" });
   // a dark rounded label so the temperature reads clearly over the scenery
-  c.textAlign = "left"; c.fillStyle = "rgba(8,12,22,0.6)"; c.beginPath(); c.roundRect(8, ground + 14, 200, 50, 8); c.fill();
-  c.fillStyle = "#fff"; c.font = "700 22px Segoe UI,sans-serif"; c.fillText(Tc.toFixed(1) + " °C", 16, ground + 40); c.font = "12px Segoe UI,sans-serif"; c.fillText("average surface temperature", 16, ground + 58);
-  // energy budget bars on the right
+  c.fillStyle = "rgba(8,12,22,0.6)"; c.beginPath(); c.roundRect(8, ground + 14, 200, 50, 8); c.fill();
+  lab.put(16, ground + 40, Tc.toFixed(1) + " °C", { color: "#fff", size: 22, weight: 700, key: "T" }); lab.put(16, ground + 58, "average surface temperature", { color: "#fff", size: 12, key: "Tcap" });
+  // energy budget bars on the right. The bars glide to a new height (K.ease.follow) when a setting jumps;
+  // the numbers under them are always the exact values.
   const inn = absorbed(Object.assign({}, cl.p, { aer: cl.volc })), out = olr(cl.p, cl.T), sc = 150 / Math.max(240, inn, out), bx = w - 130, by = ground + 52;
+  art.bIn = K.ease.follow(art.bIn ?? inn, inn, dt, 0.35); art.bOut = K.ease.follow(art.bOut ?? out, out, dt, 0.35);
   c.fillStyle = "rgba(8,12,22,0.6)"; c.beginPath(); c.roundRect(bx - 8, ground + 4, 112, 64, 8); c.fill();
-  c.font = "11px Segoe UI,sans-serif"; for (const [v, col, lab, k] of [[inn, "#ffd84d", "in", 0], [out, "#ff5d4d", "out", 1]]) { c.fillStyle = col; c.fillRect(bx + k * 52, by - v * sc * 0.25, 38, v * sc * 0.25); c.fillStyle = "#fff"; c.fillText(lab + " " + v.toFixed(0), bx + k * 52, by + 12); }
+  for (const [v, b, col, name, k] of [[inn, art.bIn, "#ffd84d", "in", 0], [out, art.bOut, "#ff5d4d", "out", 1]]) { c.fillStyle = col; c.fillRect(bx + k * 52, by - b * sc * 0.25, 38, b * sc * 0.25); lab.put(bx + k * 52, by + 12, name + " " + v.toFixed(0), { color: "#fff", size: 11, key: "bar" + k }); }
+  lab.end();
 }
 
 const chT = K.chart(ui.dock, { title: "Temperature", xLabel: "years", yLabel: "°C" });

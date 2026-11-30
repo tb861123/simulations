@@ -176,6 +176,7 @@ function sprites(list, fall, additive) {   // list of [x, y, size, r, g, b, a] i
   wgl.spr.set({ uView: [cv.w, cv.h], uDpr: gv.dpr, uFall: fall }); wgl.pts.draw(wgl.spr, n); gl.disable(gl.BLEND);
 }
 const cv = ui.canvas(); let vr = { s: 1, ox: 0, oy: 0 }, dirty = true;
+const lab = K.labels(cv);   // sharp text labels (K.labels): the wind compass's words are real web text, crisp at any zoom
 function paint() {
   const { s, h, shade, age } = land;
   for (let i = 0, j = 0; i < NC; i++, j += 4) {
@@ -208,7 +209,7 @@ function drawGL(sc, ox, oy) {
   }
   sprites(glow, 2.4, true);
   // embers thrown ahead of the front
-  const em = []; for (const sp of land.sparks) { const u = Math.min(1, sp.t), x = ox + (sp.x0 + (sp.x1 - sp.x0) * u + .5) * sc, y = oy + (sp.y0 + (sp.y1 - sp.y0) * u + .5) * sc - Math.sin(u * Math.PI) * 14; em.push([x, y, 16, 1, 0.6, 0.2, 0.55], [x, y, 5, 1, 0.95, 0.7, 1]); }
+  const em = []; for (const sp of land.sparks) { const u = emberT(sp), x = ox + (sp.x0 + (sp.x1 - sp.x0) * u + .5) * sc, y = oy + (sp.y0 + (sp.y1 - sp.y0) * u + .5) * sc - Math.sin(u * Math.PI) * 14; em.push([x, y, 16, 1, 0.6, 0.2, 0.55], [x, y, 5, 1, 0.95, 0.7, 1]); }
   sprites(em, 3, true);
   // smoke drifts with the wind
   const wx = Math.cos(land.o.windDir) * land.o.wind, wy = Math.sin(land.o.windDir) * land.o.wind; if (smoke.length > 500) smoke.splice(0, smoke.length - 500);
@@ -228,8 +229,12 @@ function vignette(c, sc, ox, oy) {
     vig.img = o; }
   c.drawImage(vig.img, 0, 0, w, h);
 }
+/* Smoother motion: the model moves each ember 0.2 of its flight per step, and a step comes only every few frames,
+   so embers would hop. The drawing places each ember part-way to its next step (clock.alpha is how far the clock has
+   got towards the next step), so it flies smoothly. The model itself still moves in whole steps. */
+const emberT = sp => Math.min(1, sp.t + (sp.t < 1 ? 0.2 * clock.alpha : 0));
 function draw() {
-  paint(); const c = cv.ctx, sc = Math.min(cv.w / GW, cv.h / GH), ox = (cv.w - GW * sc) / 2, oy = (cv.h - GH * sc) / 2; vr = { s: sc, ox, oy };
+  paint(); lab.begin(); const c = cv.ctx, sc = Math.min(cv.w / GW, cv.h / GH), ox = (cv.w - GW * sc) / 2, oy = (cv.h - GH * sc) / 2; vr = { s: sc, ox, oy };
   if (wgl.on) { drawGL(sc, ox, oy); c.clearRect(0, 0, cv.w, cv.h); vignette(c, sc, ox, oy); } else {
   c.fillStyle = "#05070c"; c.fillRect(0, 0, cv.w, cv.h); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high"; c.drawImage(img, ox, oy, GW * sc, GH * sc);
   // glow over the fire front
@@ -237,7 +242,7 @@ function draw() {
   for (let k = 0; k < B.length; k += stepB) { const i = B[k], x = ox + (i % GW + .5) * sc, y = oy + ((i / GW | 0) + .5) * sc, rr = sc * 4.5; const gr = c.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, "rgba(255,150,40,.34)"); gr.addColorStop(1, "rgba(255,80,0,0)"); c.fillStyle = gr; c.fillRect(x - rr, y - rr, rr * 2, rr * 2);
     if (ui.playing && Math.random() < 0.05 * stepB) smoke.push({ x, y, t: 1, r: sc * (2 + Math.random() * 3) }); }
   c.globalCompositeOperation = "source-over";
-  for (const sp of land.sparks) { const t = Math.min(1, sp.t), x = ox + (sp.x0 + (sp.x1 - sp.x0) * t + .5) * sc, y = oy + (sp.y0 + (sp.y1 - sp.y0) * t + .5) * sc - Math.sin(t * Math.PI) * 14; c.fillStyle = "#ffe9a8"; c.beginPath(); c.arc(x, y, 2.2, 0, 6.3); c.fill(); }
+  for (const sp of land.sparks) { const t = emberT(sp), x = ox + (sp.x0 + (sp.x1 - sp.x0) * t + .5) * sc, y = oy + (sp.y0 + (sp.y1 - sp.y0) * t + .5) * sc - Math.sin(t * Math.PI) * 14; c.fillStyle = "#ffe9a8"; c.beginPath(); c.arc(x, y, 2.2, 0, 6.3); c.fill(); }
   // smoke drifts with the wind
   const wx = Math.cos(land.o.windDir) * land.o.wind, wy = Math.sin(land.o.windDir) * land.o.wind; if (smoke.length > 500) smoke.splice(0, smoke.length - 500);
   smoke = smoke.filter(q => q.t > 0); for (const q of smoke) { if (ui.playing) { q.x += wx * 2.2 + .15; q.y += wy * 2.2 - .35; q.t -= 0.012; q.r *= 1.012; } c.fillStyle = `rgba(150,150,160,${q.t * .07})`; c.beginPath(); c.arc(q.x, q.y, q.r, 0, 6.3); c.fill(); }
@@ -245,8 +250,9 @@ function draw() {
   if (!wgl.on) vignette(c, sc, ox, oy);
   // wind compass
   const cx = ox + 54, cy = oy + 54; c.fillStyle = "rgba(8,14,26,.72)"; c.strokeStyle = "#2b3a5c"; c.beginPath(); c.arc(cx, cy, 38, 0, 6.3); c.fill(); c.stroke();
-  c.fillStyle = "#8fa0bf"; c.font = "10px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("N", cx, cy - 26); c.fillText("WIND", cx, cy + 33);
-  if (land.o.wind > 0 && !land.o.pure) { const a = land.o.windDir, len = 8 + land.o.wind * 11; c.save(); c.translate(cx, cy); c.rotate(a); c.strokeStyle = "#5ad1ff"; c.fillStyle = "#5ad1ff"; c.lineWidth = 3; c.beginPath(); c.moveTo(-len, 0); c.lineTo(len - 4, 0); c.stroke(); c.beginPath(); c.moveTo(len + 3, 0); c.lineTo(len - 6, -6); c.lineTo(len - 6, 6); c.fill(); c.restore(); } else { c.fillStyle = "#5ad1ff"; c.fillText(land.o.pure ? "ignored" : "calm", cx, cy + 4); }
+  const cw = { align: "center", color: "#8fa0bf", size: 10 }; lab.put(cx, cy - 26, "N", Object.assign({ key: "N" }, cw)); lab.put(cx, cy + 33, "WIND", Object.assign({ key: "W" }, cw));
+  if (land.o.wind > 0 && !land.o.pure) { const a = land.o.windDir, len = 8 + land.o.wind * 11; c.save(); c.translate(cx, cy); c.rotate(a); c.strokeStyle = "#5ad1ff"; c.fillStyle = "#5ad1ff"; c.lineWidth = 3; c.beginPath(); c.moveTo(-len, 0); c.lineTo(len - 4, 0); c.stroke(); c.beginPath(); c.moveTo(len + 3, 0); c.lineTo(len - 6, -6); c.lineTo(len - 6, 6); c.fill(); c.restore(); } else lab.put(cx, cy + 4, land.o.pure ? "ignored" : "calm", { key: "calm", align: "center", color: "#5ad1ff", size: 10 });
+  lab.end();
   ui.hud(budget > 0 || land.houses + land.housesLost > 0 ? `<b>Firebreak left: ${Math.max(0, budget)} cells</b><br>houses standing: ${land.houses}` : `${(land.fracBurnt() * 100).toFixed(0)}% of trees burnt`);
 }
 // ---- Pointer tools ----
@@ -266,10 +272,12 @@ K.pointer(cv.el, {
 cv.el.style.cursor = "crosshair";
 const chA = K.chart(ui.dock, { title: "Area burnt", xLabel: "time (steps ≈ minutes)", yLabel: "% of trees", yMin: 0 });
 const chF = K.chart(ui.dock, { title: "Size of the fire front", xLabel: "time (steps ≈ minutes)", yLabel: "cells on fire", yMin: 0 });
-let frame = 0, tick = 0;
+let frame = 0;
+// K.fixed takes the model's whole steps exactly as the old "tick += speed / 8; while (tick >= 1)" loop did, and tells the
+// drawing how far it is towards the next one (clock.alpha), for the gliding embers
+const clock = K.fixed(1, () => { land.step(); hist.push([land.t, land.fracBurnt() * 100, land.burning.length]); if (hist.length > 1500) hist.shift(); });
 ui.run(() => {
-  if (land.done()) return; tick += speed / 8;
-  while (tick >= 1) { tick--; land.step(); hist.push([land.t, land.fracBurnt() * 100, land.burning.length]); if (hist.length > 1500) hist.shift(); }
+  if (land.done()) return; clock.advance(speed / 8);
 }, () => {
   draw(); if (frame++ % 4) return;
   chA.draw([{ pts: hist.map(p => [p[0], p[1]]), type: "area", color: "#ff7b54" }]); chF.draw([{ pts: hist.map(p => [p[0], p[2]]), color: "#ffb454" }]);
