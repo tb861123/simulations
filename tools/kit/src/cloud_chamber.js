@@ -315,7 +315,48 @@ function showMeasures() { const v = measures.map(m => m.v), last = measures[meas
 
 // ---------------- The graphics card ----------------
 const glv = K.gl.create(ui.stage, { dprMax: 2 });
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(() => { });
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const gl = glv.gl, ok = glv.ok, CAP = 1 << 18;   // up to 262 144 droplets at once
 let quad, prDrop, prDriz, prBlur, prComp, scene, blurA, blurB, dropBuf, drizBuf, dropData = new Float32Array(CAP * 8), wp = 0, newFrom = 0, newCount = 0, NDRIZ = 9000;
 const HASH = `float h1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }`;
@@ -397,7 +438,11 @@ function drawPoints(pr, buf, n, layout) { pr.use(); gl.bindBuffer(gl.ARRAY_BUFFE
 
 // ---------------- Camera and measuring ----------------
 function fitView() { const s = Math.min(cv.w, cv.h) / 31.5; view.s = s; view.x = 0; view.y = -0.3; }
-const toScr = (x, y) => [cv.w / 2 + (x - view.x) * view.s, cv.h / 2 - (y - view.y) * view.s];
+// Smoother motion: the picture is drawn with "vw", a copy of the view that glides (K.tween) to the real one when you
+// zoom with the wheel or press Fit view. Clicks, the ruler and the circle tool use the exact view; while you drag to
+// pan, vw follows exactly so the picture never lags behind the mouse.
+const vwTw = K.tween({ x: 0, y: -0.3, s: 1 }, { time: 0.25 }); let vw = { x: 0, y: -0.3, s: 1 }, vwSize = "";
+const toScr = (x, y) => [cv.w / 2 + (x - vw.x) * vw.s, cv.h / 2 - (y - vw.y) * vw.s];
 const toWorld = (sx, sy) => [view.x + (sx - cv.w / 2) / view.s, view.y - (sy - cv.h / 2) / view.s];
 let drag = null, pend = [], hoverPt = null;
 K.pointer(cv.el, {
@@ -436,12 +481,13 @@ function step(dtReal) {
 let lastFit = "";
 function draw() {
   const key = cv.w + "x" + cv.h; if (view.fit || key !== lastFit) { if (view.fit) fitView(); lastFit = key; }
+  const tgt = { x: view.x, y: view.y, s: view.s }; if ((drag && tool === "look") || key !== vwSize) { vwTw.set(tgt); vwSize = key; } else vwTw.to(tgt); vw = vwTw.value;
   const c = cv.ctx; c.clearRect(0, 0, cv.w, cv.h);
   if (ok) {
     makeTargets(); uploadDroplets();
-    const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, d = glv.dpr, common = { uView: [view.x, view.y], uHalf: [W / 2, H / 2], uPx: view.s * d };
+    const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, d = glv.dpr, common = { uView: [vw.x, vw.y], uHalf: [W / 2, H / 2], uPx: vw.s * d };
     K.gl.bindTarget(gl, scene); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    const ds = Math.max(1.5, Math.min(5, view.s * d * 0.085));
+    const ds = Math.max(1.5, Math.min(5, vw.s * d * 0.085));
     prDriz.set(Object.assign({ uTime: simT, uSize: ds * 0.8 }, common)); drawPoints(prDriz, drizBuf, NDRIZ, [["aA", 4, 0, 16]]);
     prDrop.set(Object.assign({ uTime: simT, uLife: LIFE, uSize: ds, uColour: colourBy ? 1 : 0 }, common)); drawPoints(prDrop, dropBuf, CAP, [["aA", 4, 0, 32], ["aB", 4, 16, 32]]);
     gl.disable(gl.BLEND);
@@ -449,36 +495,36 @@ function draw() {
     prBlur.set({ uSrc: blurA, uStep: [0, 1 / blurA.h] }); quad.draw(prBlur, blurB);
     prBlur.set({ uSrc: blurB, uStep: [1 / blurB.w * 2, 0] }); quad.draw(prBlur, blurA);
     prBlur.set({ uSrc: blurA, uStep: [0, 2 / blurA.h] }); quad.draw(prBlur, blurB);
-    prComp.set({ uScene: scene, uBloom: blurB, uView: [view.x, view.y], uHalf: [W / 2, H / 2], uPx: view.s * d, uLight: 1 }); quad.draw(prComp, null);
+    prComp.set({ uScene: scene, uBloom: blurB, uView: [vw.x, vw.y], uHalf: [W / 2, H / 2], uPx: vw.s * d, uLight: 1 }); quad.draw(prComp, null);
   }
   overlay(c);
 }
 function overlay(c) {
-  const k = view.s, s = srcNow();
+  const k = vw.s, s = srcNow();
   // the source holder: a metal rod through the wall, with the source on its tip
   if (s !== "none" && s !== "rn") { const [x0, y0] = toScr(-RCH - 2, 0), [x1] = toScr(SRC.x, 0), hh = Math.max(3, 0.28 * k);
     const gr = c.createLinearGradient(0, y0 - hh, 0, y0 + hh); gr.addColorStop(0, "#9aa3ad"); gr.addColorStop(0.5, "#5d646c"); gr.addColorStop(1, "#2c3036"); c.fillStyle = gr; c.fillRect(x0, y0 - hh, x1 - x0, 2 * hh);
     c.fillStyle = "#c9b27a"; c.beginPath(); c.arc(x1, y0, hh * 1.1, 0, 7); c.fill();
-    c.font = "12px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(220,226,235,.75)"; c.textAlign = "left"; c.textBaseline = "bottom"; c.fillText(src === "mys" ? "mystery source" : SOURCES[s].short, x0 + 6, y0 - hh - 4); }
+    c.font = "12px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(220,226,235,.75)"; c.textAlign = "left"; c.textBaseline = "bottom"; sharp.text(c, src === "mys" ? "mystery source" : SOURCES[s].short, x0 + 6, y0 - hh - 4); }
   // scale bar
   { const step = k > 60 ? 1 : 5, x0 = 18, y0 = cv.h - 18, L = step * k; c.strokeStyle = "rgba(220,226,235,.8)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0 + L, y0);
     for (let i = 0; i <= step * (step === 1 ? 10 : 1); i++) { const x = x0 + i * L / (step === 1 ? 10 : step), tall = step === 1 ? (i % 5 ? 3 : 6) : 6; c.moveTo(x, y0); c.lineTo(x, y0 - tall); } c.stroke();
-    c.fillStyle = "rgba(220,226,235,.85)"; c.font = "12px Segoe UI,system-ui,sans-serif"; c.textAlign = "left"; c.textBaseline = "bottom"; c.fillText(step + " cm", x0 + L + 6, y0 + 4); }
+    c.fillStyle = "rgba(220,226,235,.85)"; c.font = "12px Segoe UI,system-ui,sans-serif"; c.textAlign = "left"; c.textBaseline = "bottom"; sharp.text(c, step + " cm", x0 + L + 6, y0 + 4); }
   // field direction
   if (env.B) { const [x, y] = [cv.w - 34, cv.h - 34]; c.strokeStyle = c.fillStyle = "rgba(220,226,235,.85)"; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 11, 0, 7); c.stroke();
     if (env.B > 0) { c.beginPath(); c.arc(x, y, 3, 0, 7); c.fill(); } else { c.beginPath(); c.moveTo(x - 6, y - 6); c.lineTo(x + 6, y + 6); c.moveTo(x + 6, y - 6); c.lineTo(x - 6, y + 6); c.stroke(); }
-    c.textAlign = "right"; c.textBaseline = "middle"; c.font = "12px Segoe UI,system-ui,sans-serif"; c.fillText(`B = ${Math.abs(env.B).toFixed(2)} T ${env.B > 0 ? "out of" : "into"} the floor`, x - 18, y); }
+    c.textAlign = "right"; c.textBaseline = "middle"; c.font = "12px Segoe UI,system-ui,sans-serif"; sharp.text(c, `B = ${Math.abs(env.B).toFixed(2)} T ${env.B > 0 ? "out of" : "into"} the floor`, x - 18, y); }
   // labels on fresh tracks
   if (labels) { c.font = "11px Segoe UI,system-ui,sans-serif"; c.textBaseline = "middle"; c.textAlign = "left";
     for (const L of live) { const age = simT - L.born; if (age < 0 || age > 2) continue; const t = L.t; let i = t.vis.indexOf(1); if (i < 0) continue; const j = Math.min(t.x.length - 1, i + Math.floor(t.x.length * 0.35));
-      const [x, y] = toScr(t.x[j], t.y[j]); c.globalAlpha = Math.min(1, 2 - age); c.fillStyle = t.kind === "a" ? "#ffb08a" : t.kind === "e" ? "#8fdcff" : "#a6ff9a"; c.fillText(t.label, x + 6, y - 8); }
+      const [x, y] = toScr(t.x[j], t.y[j]); c.globalAlpha = Math.min(1, 2 - age); c.fillStyle = t.kind === "a" ? "#ffb08a" : t.kind === "e" ? "#8fdcff" : "#a6ff9a"; sharp.text(c, t.label, x + 6, y - 8); }
     c.globalAlpha = 1; }
   // measurements: the last few rulers and circles
   c.lineWidth = 1.5; c.font = "12px Segoe UI,system-ui,sans-serif";
   const ms = measures.slice(Math.max(shownFrom, measures.length - 4));   // drawn only since the last set-up; all stay in the log if (drag && drag.a) ms.push({ type: "length", v: Math.hypot(drag.b[0] - drag.a[0], drag.b[1] - drag.a[1]), a: drag.a, b: drag.b, now: true });
   for (const m of ms) { c.strokeStyle = c.fillStyle = m.now ? "#ffe066" : "rgba(255,224,102,.55)";
-    if (m.type === "length") { const [ax, ay] = toScr(...m.a), [bx, by] = toScr(...m.b); c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); const n = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / n * 5, ny = (bx - ax) / n * 5; c.beginPath(); c.moveTo(ax - nx, ay - ny); c.lineTo(ax + nx, ay + ny); c.moveTo(bx - nx, by - ny); c.lineTo(bx + nx, by + ny); c.stroke(); c.textAlign = "left"; c.textBaseline = "bottom"; c.fillText(m.v.toFixed(2) + " cm", bx + 6, by - 4); }
-    else if (m.c) { const [cx, cy] = toScr(m.c.x, m.c.y); c.setLineDash([5, 4]); c.beginPath(); c.arc(cx, cy, m.v * k, 0, 7); c.stroke(); c.setLineDash([]); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText("r = " + m.v.toFixed(2) + " cm", cx, cy - 4); } }
+    if (m.type === "length") { const [ax, ay] = toScr(...m.a), [bx, by] = toScr(...m.b); c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); const n = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / n * 5, ny = (bx - ax) / n * 5; c.beginPath(); c.moveTo(ax - nx, ay - ny); c.lineTo(ax + nx, ay + ny); c.moveTo(bx - nx, by - ny); c.lineTo(bx + nx, by + ny); c.stroke(); c.textAlign = "left"; c.textBaseline = "bottom"; sharp.text(c, m.v.toFixed(2) + " cm", bx + 6, by - 4); }
+    else if (m.c) { const [cx, cy] = toScr(m.c.x, m.c.y); c.setLineDash([5, 4]); c.beginPath(); c.arc(cx, cy, m.v * k, 0, 7); c.stroke(); c.setLineDash([]); c.textAlign = "center"; c.textBaseline = "bottom"; sharp.text(c, "r = " + m.v.toFixed(2) + " cm", cx, cy - 4); } }
   if (tool === "circle") { c.fillStyle = "#ffe066"; for (const q of pend) { const [x, y] = toScr(...q); c.beginPath(); c.arc(x, y, 3.5, 0, 7); c.fill(); }
     if (pend.length === 2 && hoverPt) { const rr = circleThrough(pend[0], pend[1], hoverPt); if (isFinite(rr.r) && rr.r < 200) { const [cx, cy] = toScr(rr.x, rr.y); c.strokeStyle = "rgba(255,224,102,.5)"; c.setLineDash([4, 4]); c.beginPath(); c.arc(cx, cy, rr.r * k, 0, 7); c.stroke(); c.setLineDash([]); } } }
   cv.el.style.cursor = tool === "look" ? (drag ? "grabbing" : "grab") : "crosshair";

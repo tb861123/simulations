@@ -402,7 +402,48 @@ const riverDepth = () => Math.max(6, (lv.low || 0) + 3, lv.span * 0.3);
 
 // ---------------------------------------------------------------- camera (world in metres, y up)
 const cam = { x: 12, y: 0, s: 20 };
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(() => { if (!cam.fitted) requestAnimationFrame(fitView); });
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 function fitView() {
   if (cv.w < 10) return; cam.fitted = true;
   const x0 = -7, x1 = lv.span + 7, y0 = -riverDepth() - 1.5, y1 = Math.max(lv.tower + 3, 9);
@@ -610,7 +651,19 @@ function vehicleArt(veh, s) {
 }
 // lighten (f > 0) or darken (f < 0) a #rrggbb colour
 function tintHex(hex, f) { const n = parseInt(hex.slice(1), 16), m = v => Math.round(f > 0 ? v + (255 - v) * f : v * (1 + f)); return `rgb(${m(n >> 16)},${m(n >> 8 & 255)},${m(n & 255)})`; }
+// Smoother motion: the wheel, panning and fitting the view set "cam", the real camera that clicks use. The picture is
+// drawn with camShown, which glides after it (K.ease.follow, about a quarter of a second), so zooming eases in
+// instead of jumping a notch per click; while you pan with the mouse it follows exactly.
+let camShown = null, camT = 0;
 function drawOverlay() {
+  const real = { x: cam.x, y: cam.y, s: cam.s }, now = performance.now(), dt = Math.min(0.1, (now - camT) / 1000); camT = now;
+  const panning = typeof drag !== "undefined" && drag && drag.type === "pan";
+  if (!camShown || panning) camShown = { ...real };
+  else for (const k of ["x", "y", "s"]) camShown[k] = K.ease.follow(camShown[k], real[k], dt, 0.25);
+  Object.assign(cam, camShown);
+  try { drawOverlayNow(); } finally { Object.assign(cam, real); }   // put the real camera back for clicks and the model
+}
+function drawOverlayNow() {
   const c = cv.ctx, W = cv.w, H = cv.h; c.clearRect(0, 0, W, H);
   if (glOn && gv.ok) glDraw(); else draw2DScene(c);
   // anchors: a small hatched base under each fixed joint
@@ -621,14 +674,14 @@ function drawOverlay() {
   c.font = "11px Segoe UI,system-ui,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
   if (showF && res && res.ok && mode !== "collapse") members.forEach((m, k) => {
     if (m.broken) return; const [ax, ay] = drawPos(m.a), [bx, by] = drawPos(m.b), N = res.N[k] / 1000, txt = (Math.abs(N) < 0.5 ? "0" : Math.abs(N).toFixed(0)) + (N > 0.5 ? " T" : N < -0.5 ? " C" : "");
-    const x = SX((ax + bx) / 2), y = SY((ay + by) / 2); c.fillStyle = "rgba(10,14,24,.72)"; const w = c.measureText(txt).width + 8; c.fillRect(x - w / 2, y - 8, w, 16); c.fillStyle = N > 0.5 ? "#9fd0ff" : N < -0.5 ? "#ffb3a8" : "#ddd"; c.fillText(txt, x, y);
+    const x = SX((ax + bx) / 2), y = SY((ay + by) / 2); c.fillStyle = "rgba(10,14,24,.72)"; const w = c.measureText(txt).width + 8; c.fillRect(x - w / 2, y - 8, w, 16); c.fillStyle = N > 0.5 ? "#9fd0ff" : N < -0.5 ? "#ffb3a8" : "#ddd"; sharp.text(c, txt, x, y);
   });
   // the member being drawn
   if (drag && drag.type === "new") {
     const A = nodes[drag.a], [tx, ty] = drag.to, L = Math.hypot(tx - A.x, ty - A.y), ok = L <= MATS[mat].maxL + 1e-9 && L > 0.1;
     c.strokeStyle = ok ? "rgba(126,231,135,.95)" : "rgba(255,107,129,.95)"; c.setLineDash([6, 4]); c.lineWidth = 3; c.beginPath(); c.moveTo(SX(A.x), SY(A.y)); c.lineTo(SX(tx), SY(ty)); c.stroke(); c.setLineDash([]);
     c.fillStyle = ok ? "#7ee787" : "#ff6b81"; c.beginPath(); c.arc(SX(tx), SY(ty), 5, 0, 6.3); c.fill();
-    c.fillStyle = "#fff"; c.textAlign = "left"; c.fillText(`${L.toFixed(1)} m · £${Math.round(L * MATS[mat].cost)}${ok ? "" : " · too long"}`, SX(tx) + 10, SY(ty) - 12); c.textAlign = "center";
+    c.fillStyle = "#fff"; c.textAlign = "left"; sharp.text(c, `${L.toFixed(1)} m · £${Math.round(L * MATS[mat].cost)}${ok ? "" : " · too long"}`, SX(tx) + 10, SY(ty) - 12); c.textAlign = "center";
   }
   // tooltip for the member under the mouse
   if (hover && hover.member != null && !drag && res && res.ok && mode !== "collapse") {
@@ -638,7 +691,7 @@ function drawOverlay() {
         `can take ${(cap.T / 1000).toFixed(0)} kN pulling, ${cap.C ? (cap.C / 1000).toFixed(0) + " kN pushing" + (cap.C < cap.T - 1 ? " (buckling)" : "") : "0 pushing"}`, `${(u * 100).toFixed(0)}% of its limit`];
       c.font = "12px Segoe UI,system-ui,sans-serif"; const w = Math.max(...lines.map(t => c.measureText(t).width)) + 16, x = Math.min(W - w - 6, hover.px + 14), y = Math.max(6, hover.py - 70);
       c.fillStyle = "rgba(8,12,24,.88)"; c.beginPath(); c.roundRect(x, y, w, lines.length * 17 + 10, 6); c.fill(); c.textAlign = "left"; c.textBaseline = "top";
-      lines.forEach((t, i) => { c.fillStyle = i === 1 ? (N > 0 ? "#9fd0ff" : "#ffb3a8") : i === 3 ? (u > 1 ? "#ff6b81" : u > 0.8 ? "#ffd166" : "#cfe") : "#e8edf6"; c.fillText(t, x + 8, y + 6 + i * 17); });
+      lines.forEach((t, i) => { c.fillStyle = i === 1 ? (N > 0 ? "#9fd0ff" : "#ffb3a8") : i === 3 ? (u > 1 ? "#ff6b81" : u > 0.8 ? "#ffd166" : "#cfe") : "#e8edf6"; sharp.text(c, t, x + 8, y + 6 + i * 17); });
       c.textBaseline = "middle"; c.textAlign = "center";
     }
   }
