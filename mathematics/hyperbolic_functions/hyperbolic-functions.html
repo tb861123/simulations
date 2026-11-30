@@ -1039,6 +1039,64 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    A chain hanging under its own weight takes the shape of y = a cosh(x/a):
    a CATENARY (not a parabola).
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 const cosh = Math.cosh, sinh = Math.sinh, tanh = Math.tanh;
 const asinh = x => Math.log(x + Math.sqrt(x * x + 1)), acosh = x => Math.log(x + Math.sqrt(x * x - 1)), atanh = x => 0.5 * Math.log((1 + x) / (1 - x));
 // arc length of y = a cosh(x/a) from −s to s is 2a sinh(s/a); sag = a cosh(s/a) − a
@@ -1119,7 +1177,7 @@ function draw(dt) {
     if (P.parts && P.fn !== "tanh") { curve(c, x => Math.exp(x) / 2, "rgba(255,123,156,.7)", 1.5, [5, 4]); curve(c, x => (P.fn === "sinh" ? -1 : 1) * Math.exp(-x) / 2, "rgba(196,161,255,.8)", 1.5, [5, 4]); TX(c, "½eˣ", SX(1.8), SY(Math.exp(1.8) / 2) - 6, "#ff7b9c"); TX(c, P.fn === "sinh" ? "−½e⁻ˣ" : "½e⁻ˣ", SX(-2.2), SY((P.fn === "sinh" ? -1 : 1) * Math.exp(2.2) / 2) - 6, "#c4a1ff", "right"); }
     if (list.includes("tanh")) for (const y of [1, -1]) { c.strokeStyle = "rgba(126,231,135,.4)"; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(0, SY(y)); c.lineTo(w, SY(y)); c.stroke(); c.setLineDash([]); }
     for (const k of list) { const [f, col, nm, inv, lo] = F[k]; curve(c, f, col, 3); TX(c, nm, SX(1.5) + 6, SY(f(1.5)) + (k === "tanh" ? 16 : 0), col, "left", "600 13px"); if (P.inv && ui.level === "adv") { curve(c, x => inv(x), col, 2, [8, 4], k === "cosh" ? 1 : k === "tanh" ? -0.999 : null, k === "tanh" ? 0.999 : null); curve(c, x => x, "rgba(255,255,255,.25)", 1, [2, 4]); TX(c, "ar" + nm.replace(" x", "") + " x", SX(3) + 4, SY(inv(3) || 0) - 6, col, "left", "12px"); } }
-    const x = 2.5 * Math.sin(tA * 0.5); for (const k of list) { const [f, col] = F[k]; c.fillStyle = col; c.beginPath(); c.arc(SX(x), SY(f(x)), 5, 0, 6.3); c.fill(); }
+    const x = 2.5 * Math.sin(tA * 0.5); for (const k of list) { const [f, col] = F[k]; LOOK.ball(c, SX(x), SY(f(x)), 5, col); }
     ui.hud(`x = ${x.toFixed(2)}<br>cosh x = ${cosh(x).toFixed(3)}, sinh x = ${sinh(x).toFixed(3)}<br>cosh² − sinh² = ${(cosh(x) ** 2 - sinh(x) ** 2).toFixed(6)}`);
   } else if (P.mode === "hyper") {
     V = { u: Math.min(w / 14, h / 9), ox: w / 2 - w * 0.08, oy: h / 2 }; grid(c, w, h);
@@ -1129,17 +1187,17 @@ function draw(dt) {
     const t = P.tc = P.t; // shaded hyperbolic sector: O → (1,0) → along the hyperbola to (cosh t, sinh t) → O
     c.fillStyle = "rgba(255,180,84,.25)"; c.beginPath(); c.moveTo(V.ox, V.oy); for (let k = 0; k <= 60; k++) { const u = t * k / 60; c.lineTo(SX(cosh(u)), SY(sinh(u))); } c.closePath(); c.fill();
     c.fillStyle = "rgba(90,209,255,.25)"; c.beginPath(); c.moveTo(V.ox, V.oy); c.arc(V.ox, V.oy, V.u, 0, -t, t > 0); c.closePath(); c.fill();
-    const [hx, hy] = [cosh(t), sinh(t)]; c.fillStyle = "#ffb454"; c.beginPath(); c.arc(SX(hx), SY(hy), 6, 0, 6.3); c.fill(); TX(c, `(cosh t, sinh t) = (${hx.toFixed(2)}, ${hy.toFixed(2)})`, SX(hx) + 10, SY(hy) - 8, "#ffb454", "left", "600 12px");
-    c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(SX(Math.cos(t)), SY(Math.sin(t)), 6, 0, 6.3); c.fill(); TX(c, `(cos t, sin t)`, SX(Math.cos(t)) - 10, SY(Math.sin(t)) - 10, "#5ad1ff", "right", "600 12px");
+    const [hx, hy] = [cosh(t), sinh(t)]; LOOK.ball(c, SX(hx), SY(hy), 6, "#ffb454"); TX(c, `(cosh t, sinh t) = (${hx.toFixed(2)}, ${hy.toFixed(2)})`, SX(hx) + 10, SY(hy) - 8, "#ffb454", "left", "600 12px");
+    LOOK.ball(c, SX(Math.cos(t)), SY(Math.sin(t)), 6, "#5ad1ff"); TX(c, `(cos t, sin t)`, SX(Math.cos(t)) - 10, SY(Math.sin(t)) - 10, "#5ad1ff", "right", "600 12px");
     TX(c, "x² − y² = 1", SX(3.2), SY(3.1), "#ffb454", "left", "13px"); TX(c, "x² + y² = 1", SX(-0.7), SY(1.2), "#5ad1ff", "right", "13px");
     ui.hud(`t = ${t.toFixed(2)}<br>both shaded areas = t/2 = ${(t / 2).toFixed(3)}`);
   } else {
     const s = P.span / 2, a = catA(P.L, s), sag = catSag(a, s), sc = Math.min((w - 140) / P.span, (h - 120) / Math.max(sag, 1)), ox = w / 2, top = 60, Y = y => top + (a + sag - y) * sc;
-    c.fillStyle = "#13301f"; c.fillRect(0, h - 30, w, 30);
-    for (const sx of [-s, s]) { c.fillStyle = "#5d6e93"; c.fillRect(ox + sx * sc - 4, Y(a + sag) - 4, 8, h - 30 - Y(a + sag) + 4); }
+    { const gg = c.createLinearGradient(0, h - 30, 0, h); gg.addColorStop(0, "#1f4a2e"); gg.addColorStop(1, "#0d2016"); c.fillStyle = gg; } c.fillRect(0, h - 30, w, 30);
+    for (const sx of [-s, s]) { { const pg = c.createLinearGradient(ox + sx * sc - 4, 0, ox + sx * sc + 4, 0); pg.addColorStop(0, "#9aa6ba"); pg.addColorStop(1, "#4a556a"); c.fillStyle = pg; } c.fillRect(ox + sx * sc - 4, Y(a + sag) - 4, 8, h - 30 - Y(a + sag) + 4); }   /* round metal posts */
     if (P.para) { c.strokeStyle = "rgba(126,231,135,.8)"; c.setLineDash([6, 4]); c.lineWidth = 2; c.beginPath(); for (let i = 0; i <= 100; i++) { const x = -s + 2 * s * i / 100, y = a + sag * (x / s) ** 2; i ? c.lineTo(ox + x * sc, Y(y)) : c.moveTo(ox + x * sc, Y(y)); } c.stroke(); c.setLineDash([]); c.lineWidth = 1; TX(c, "parabola (same ends and lowest point)", ox, Y(a) + 34, "#7ee787", "center", "12px"); }
     c.strokeStyle = "#ffb454"; c.lineWidth = 4; c.beginPath(); for (let i = 0; i <= 200; i++) { const x = -s + 2 * s * i / 200, y = a * cosh(x / a); i ? c.lineTo(ox + x * sc, Y(y)) : c.moveTo(ox + x * sc, Y(y)); } c.stroke(); c.lineWidth = 1;
-    for (let i = 0; i <= 40; i++) { const x = -s + 2 * s * i / 40; c.fillStyle = "#ffd9a0"; c.beginPath(); c.arc(ox + x * sc, Y(a * cosh(x / a)), 2.5, 0, 6.3); c.fill(); }
+    for (let i = 0; i <= 40; i++) { const x = -s + 2 * s * i / 40; LOOK.ball(c, ox + x * sc, Y(a * cosh(x / a)), 2.5, "#ffd9a0"); }
     c.strokeStyle = "#c9d4ea"; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(ox, Y(a + sag)); c.lineTo(ox, Y(a)); c.stroke(); c.setLineDash([]); TX(c, `sag ${sag.toFixed(2)} m`, ox + 8, (Y(a + sag) + Y(a)) / 2, "#c9d4ea");
     ui.hud(`catenary y = a cosh(x/a), a = ${a.toFixed(3)} m<br>length 2a sinh(${s}/a) = ${catLen(a, s).toFixed(3)} m`);
   }
