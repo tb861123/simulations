@@ -279,6 +279,8 @@ function draw() {
     c.fillStyle = "#04060c"; c.fillRect(0, 0, w, h); const stepN = Math.max(1, Math.round(sim.n / 30000));
     for (let i = 0; i < sim.n; i += stepN) { const q = proj(sim.p[3 * i], sim.p[3 * i + 1], sim.p[3 * i + 2]); if (!q) continue; c.fillStyle = colourMode ? (sim.gal[i] ? "rgba(255,150,70,.7)" : "rgba(110,170,255,.7)") : sim.burst[i] > .5 ? "#ff8ac0" : "rgba(235,235,255,.65)"; c.fillRect(q[0], q[1], 1.5, 1.5); }
   }
+  // look only: a soft dark vignette on the 2D overlay draws the eye to the middle of the WebGL picture
+  K.fx.vignette(c, w, h, 0.4);
   // the paths of the two cores, and their labels
   for (const [tr, col, G0, name] of [[sim.trA, "rgba(120,180,255,.55)", A, P.custom ? "Milky Way" : "main galaxy"], [sim.trB, "rgba(255,170,90,.55)", B, P.custom ? "Andromeda" : "visitor"]]) {
     c.strokeStyle = col; c.lineWidth = 1.2; c.setLineDash([2, 5]); c.beginPath(); let pen = false; for (const q of tr) { const s = proj(q[0], q[1], q[2]); if (!s) { pen = false; continue; } pen ? c.lineTo(s[0], s[1]) : c.moveTo(s[0], s[1]); pen = true; } c.stroke(); c.setLineDash([]);

@@ -134,20 +134,33 @@ function makeStars() { stars = []; for (let i = 0; i < 1400; i++) { const bulge 
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// A deep-sky background and a lumpy, faint halo picture are painted ONCE with K.fx.sprite. Stars are
+// stamped as tiny glows and added together ("lighter"), so crowded regions glow brighter, as in a photo.
+const hashX = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+function skyArt(w, h) { return K.fx.sprite("dm-sky|" + w + "|" + h, w, h, g => { g.fillStyle = "#03050b"; g.fillRect(0, 0, w, h);
+  for (const [x, y, r, col] of [[0.25, 0.3, 0.45, "80,60,150"], [0.8, 0.75, 0.4, "40,90,150"]]) { const n = g.createRadialGradient(x * w, y * h, 0, x * w, y * h, r * Math.max(w, h)); n.addColorStop(0, `rgba(${col},0.12)`); n.addColorStop(1, `rgba(${col},0)`); g.fillStyle = n; g.fillRect(0, 0, w, h); }
+  for (let i = 0; i < 320; i++) { g.fillStyle = `rgba(${215 + 40 * hashX(i)},225,255,${(0.12 + 0.5 * hashX(i * 7)).toFixed(2)})`; g.beginPath(); g.arc(hashX(i * 3) * w, hashX(i * 11) * h, hashX(i * 5) > 0.95 ? 1.3 : 0.6, 0, 6.3); g.fill(); } }); }
+const haloArt = K.fx.sprite("dm-halo", 300, 300, g => { const gr = g.createRadialGradient(150, 150, 0, 150, 150, 150); gr.addColorStop(0, "rgba(120,90,200,0.28)"); gr.addColorStop(1, "rgba(120,90,200,0)"); g.fillStyle = gr; g.fillRect(0, 0, 300, 300);
+  for (let i = 0; i < 50; i++) { const a = hashX(i) * 6.283, d = 140 * Math.sqrt(hashX(i + 3)), r = 15 + 25 * hashX(i + 5), n = g.createRadialGradient(150 + d * Math.cos(a), 150 + d * Math.sin(a), 0, 150 + d * Math.cos(a), 150 + d * Math.sin(a), r); n.addColorStop(0, "rgba(150,110,230,0.06)"); n.addColorStop(1, "rgba(150,110,230,0)"); g.fillStyle = n; g.fillRect(0, 0, 300, 300); } });
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#05070f"; c.fillRect(0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(skyArt(w, h), 0, 0, w, h);
   const cx = w * 0.3, cy = h * 0.45, sc = Math.min(w * 0.27, h * 0.4) / Math.max(10, Gx.rmax * 0.6);
-  if (Gx.halo.on && !P.mond) { const gr = c.createRadialGradient(cx, cy, 0, cx, cy, Gx.rmax * sc * 1.2); gr.addColorStop(0, "rgba(120,90,200,0.25)"); gr.addColorStop(1, "rgba(120,90,200,0)"); c.fillStyle = gr; c.beginPath(); c.arc(cx, cy, Gx.rmax * sc * 1.2, 0, 6.3); c.fill(); TX(c, "dark halo (invisible: shown faintly)", cx, cy + Gx.rmax * sc * 1.2 - 6, "#9b7fe0", "center", "11px"); }
-  for (const s of stars) { const x = cx + s.x * sc, y = cy + s.y * sc; if (x < -5 || x > w * 0.62 || y < -5 || y > h) continue; const R = Math.hypot(s.x, s.y); c.fillStyle = R < Gx.ba * 1.5 ? "rgba(255,220,170,0.8)" : "rgba(180,200,255,0.7)"; c.fillRect(x, y, 1.6, 1.6); }
-  c.fillStyle = "#fff6d0"; c.beginPath(); c.arc(cx, cy, 4, 0, 6.3); c.fill();
+  if (Gx.halo.on && !P.mond) { const hr = Gx.rmax * sc * 1.2; c.drawImage(haloArt, cx - hr, cy - hr, 2 * hr, 2 * hr); TX(c, "dark halo (invisible: shown faintly)", cx, cy + Gx.rmax * sc * 1.2 - 6, "#9b7fe0", "center", "11px"); }
+  // the bulge's warm glow, then every star as a small glow (old yellow stars in the bulge, young blue ones in the disc)
+  K.fx.stamp(c, K.fx.glow("#ffd9a0", Math.max(4, Gx.ba * sc * 0.8), { halo: 3, core: 0.5 }), cx, cy, 0.8);
+  const gY = K.fx.glow("#ffdcaa", 1, { halo: 2.5 }), gB = K.fx.glow("#b4c8ff", 1, { halo: 2.5 }); c.globalCompositeOperation = "lighter";
+  for (const s of stars) { const x = cx + s.x * sc, y = cy + s.y * sc; if (x < -5 || x > w * 0.62 || y < -5 || y > h) continue; const R = Math.hypot(s.x, s.y); K.fx.stamp(c, R < Gx.ba * 1.5 ? gY : gB, x, y, 0.75); }
+  c.globalCompositeOperation = "source-over";
+  K.fx.stamp(c, K.fx.glow("#fff6d0", 3.5), cx, cy);
   TX(c, `${Gx.name} · face-on · ${P.motion === "model" ? "stars move with the model's gravity" : P.motion === "visible" ? "visible gravity only: the outer stars lag" : "observed speeds, visible gravity only: the stars fly off"}`, 14, 22, "#eef2f8", "left", "600 13px");
   c.fillStyle = "#eef2f8"; c.fillRect(20, h - 30, 10 * sc, 3); TX(c, "10 kpc", 20, h - 36, "#eef2f8", "left", "11px");
   // edge-on view with Doppler colours and the slit spectrum
   const ex = w * 0.66, ew = w * 0.31, ey = h * 0.2, es = ew / (2 * Gx.rmax);
   for (let i = -40; i <= 40; i++) { const R = Gx.rmax * i / 40, v = Math.sign(R) * vModel(Math.abs(R) + 0.01, Gx), u = Math.max(-1, Math.min(1, v / 260)); c.fillStyle = u > 0 ? `rgba(255,${Math.round(160 - 120 * u)},${Math.round(150 - 130 * u)},0.9)` : `rgba(${Math.round(150 + 100 * u)},${Math.round(170 + 50 * u)},255,0.9)`; const th = 10 * Math.exp(-Math.abs(R) / (Gx.dR * 2)) + 2; c.fillRect(ex + ew / 2 + R * es - 2, ey - th, 4.5, th * 2); }
   TX(c, "edge-on: blue coming towards us, red going away", ex, ey - 26, "#aab6cc", "left", "11px");
-  const sy = ey + 50, sh = h * 0.42; c.fillStyle = "#111a30"; c.fillRect(ex, sy, ew, sh);
-  for (let i = -40; i <= 40; i++) { const R = Gx.rmax * i / 40, v = Math.sign(R) * vModel(Math.abs(R) + 0.01, Gx), dl = 656.3 * v / 3e5, y = sy + sh / 2 - dl / 1.0 * sh / 2; c.fillStyle = "#ff5d6c"; c.fillRect(ex + ew / 2 + R * es - 2, y - 1.5, 4.5, 3); }
+  const sy = ey + 50, sh = h * 0.42; { const pg = c.createLinearGradient(0, sy, 0, sy + sh); pg.addColorStop(0, "#0c1426"); pg.addColorStop(0.5, "#16223e"); pg.addColorStop(1, "#0c1426"); c.fillStyle = pg; } c.fillRect(ex, sy, ew, sh); c.strokeStyle = "rgba(255,255,255,0.15)"; c.strokeRect(ex + 0.5, sy + 0.5, ew - 1, sh - 1);
+  for (let i = -40; i <= 40; i++) { const R = Gx.rmax * i / 40, v = Math.sign(R) * vModel(Math.abs(R) + 0.01, Gx), dl = 656.3 * v / 3e5, y = sy + sh / 2 - dl / 1.0 * sh / 2; K.fx.stamp(c, K.fx.glow("#ff5d6c", 1.8, { halo: 2.2 }), ex + ew / 2 + R * es, y); }
   c.strokeStyle = "rgba(255,255,255,0.25)"; c.beginPath(); c.moveTo(ex, sy + sh / 2); c.lineTo(ex + ew, sy + sh / 2); c.stroke();
   TX(c, "slit spectrum: Hα (656.3 nm),", ex, sy + sh + 16, "#aab6cc", "left", "11px"); TX(c, "shifted by Δλ = λv/c (±1 nm shown)", ex, sy + sh + 30, "#aab6cc", "left", "11px");
 }
