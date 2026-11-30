@@ -118,7 +118,19 @@ function step(dt) {
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 // ---------------- Artwork (look only: none of this changes the model) ----------------
 // A stormy evening sky and a globe seen from above the North Pole are painted ONCE per size
 // with K.fx.sprite, then copied each frame. Trails and glowing dots use the shared K.fx helpers.
@@ -153,7 +165,7 @@ function globeArt(R) {
 }
 function panel(c, x, y, w, h) { c.fillStyle = "rgba(6,10,22,0.62)"; c.beginPath(); c.roundRect(x, y, w, h, 10); c.fill(); c.strokeStyle = "rgba(255,255,255,0.08)"; c.stroke(); }
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; if (ui.playing) skyT += 1 / 60;
+  const c = cv.ctx, w = cv.w, h = cv.h; if (ui.playing) skyT += 1 / 60; lab.begin();
   c.drawImage(skyArt(w, h), 0, 0, w, h);
   for (const [L, sp, y] of [[0, 4, h * 0.02], [1, 10, h * 0.5]]) { const b = cloudBand(w, h, L), off = (skyT * sp) % w; c.drawImage(b, off, y, w, h * 0.45); c.drawImage(b, off - w, y, w, h * 0.45); }
   if (P.view === "l63") {
@@ -178,7 +190,7 @@ function draw() {
     const hx = w * 0.52, hw = w * 0.44, hh = h - 80, rows = hov.slice(-200); panel(c, hx - 8, 88, hw + 16, hh - 72 + 32); TX(c, "error at each station (across) over time (down): red +, blue −", hx, 104, "#cfd8ea", "left", "11.5px");
     rows.forEach((rw, j) => { for (let k = 0; k < N; k++) { const e = Math.max(-1, Math.min(1, rw[k] / 2)); c.fillStyle = e > 0 ? `rgba(255,107,129,${Math.min(1, Math.abs(e) + (Math.abs(rw[k]) > 1e-4 ? 0.1 : 0))})` : `rgba(90,140,255,${Math.min(1, Math.abs(e) + (Math.abs(rw[k]) > 1e-4 ? 0.1 : 0))})`; c.fillRect(hx + k * hw / N, 112 + j * (hh - 72) / 200, hw / N + 0.5, (hh - 72) / 200 + 0.5); } });
   }
-  K.fx.vignette(c, w, h, 0.4);
+  K.fx.vignette(c, w, h, 0.4); lab.end();
 }
 
 // ---------------- Charts and readings ----------------
