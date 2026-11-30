@@ -215,43 +215,74 @@ const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const depthCol = d => d < 70 ? "#ffd166" : d < 300 ? "#ff8a3d" : "#ff5d6c";
 let geoW = null, dragEpi = false;
+// ---------------- Artwork helpers (look only: none of this changes the model) ----------------
+const hash = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+function vGrad(c, y0, y1, a, b) { const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, a); g.addColorStop(1, b); return g; }
+// The cross-section is drawn as a "block diagram": the front face is the slice through the Earth, and a thin
+// top face (the surface seen from slightly above) and right-hand side face give it depth, as in a textbook.
+const BD = 22, BDY = 13;   // how far back the block reaches on screen (x and y), in pixels
+function blockFaces(c, w, h, L, top, type, X, Y) {
+  // top face: sea or land, seen in perspective
+  const ty = top - 30, seg = (x0, x1, col) => { c.fillStyle = col; c.beginPath(); c.moveTo(x0, ty); c.lineTo(x1, ty); c.lineTo(x1 + BD, ty - BDY); c.lineTo(x0 + BD, ty - BDY); c.fill(); };
+  if (type === "cons") seg(L, w - L, "#2b5f92");
+  else if (type === "dest") { seg(L, X(0), "#2b5f92"); seg(X(0), w - L, "#7d6a48"); }
+  else seg(L, w - L, "#2b5f92");
+  // right side face: the same layers as at the right-hand edge of the slice, shaded darker
+  const sx = w - L, side = (y0, y1, col) => { c.fillStyle = col; c.beginPath(); c.moveTo(sx, y0); c.lineTo(sx + BD, y0 - BDY); c.lineTo(sx + BD, y1 - BDY); c.lineTo(sx, y1); c.fill(); };
+  side(ty, top, type === "dest" ? "#4a3c28" : "#173a5c"); side(top, h - 30, "#2a140c");
+  c.fillStyle = "rgba(0,0,0,0.35)"; c.beginPath(); c.moveTo(sx, ty); c.lineTo(sx + BD, ty - BDY); c.lineTo(sx + BD, h - 30 - BDY); c.lineTo(sx, h - 30); c.fill();
+  c.strokeStyle = "rgba(255,255,255,0.18)"; c.beginPath(); c.moveTo(L, ty); c.lineTo(L + BD, ty - BDY); c.lineTo(sx + BD, ty - BDY); c.lineTo(sx + BD, h - 30 - BDY); c.lineTo(sx, h - 30); c.stroke();
+}
+function outlined(c, s, x, y, col, al, f) { c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.lineJoin = "round"; c.strokeStyle = "rgba(5,8,16,0.75)"; c.lineWidth = 3; c.strokeText(s, x, y); c.lineWidth = 1; c.fillStyle = col; c.fillText(s, x, y); }
 function drawBound(c, w, h) {
   const L = 40, top = 90, sx = (w - 2 * L) / 1200, sy = (h - top - 30) / 720, X = km => L + (km + X0) * sx, Y = d => top + d * sy, type = P.type;
   if (type === "consv") return drawFault(c, w, h);
-  c.fillStyle = "#3a1d12"; c.fillRect(L, top, w - 2 * L, h - top - 30);          // mantle
-  // convection arrows in the mantle
-  c.strokeStyle = "rgba(255,138,61,0.25)"; c.lineWidth = 3; for (const s of [-1, 1]) { c.beginPath(); c.ellipse(X(s * 300), Y(420), 250 * sx, 220 * sy, 0, 0, 6.3); c.stroke(); }
-  c.fillStyle = "#0e2a4a"; c.fillRect(L, top - 30, w - 2 * L, 30);                // sea
+  // the sky behind the block, then the mantle: hotter (brighter) deeper down
+  c.fillStyle = vGrad(c, 0, top, "#0a1228", "#1a2a48"); c.fillRect(0, 0, w, top);
+  blockFaces(c, w, h, L, top, type, X, Y);
+  c.fillStyle = vGrad(c, top, h - 30, "#3a1d12", "#6a2c14"); c.fillRect(L, top, w - 2 * L, h - top - 30);          // mantle
+  // convection currents in the mantle: dashes slide round the loops (they only move while the model runs)
+  c.strokeStyle = "rgba(255,150,70,0.35)"; c.lineWidth = 3; c.setLineDash([14, 12]); c.lineDashOffset = -yr * 0.6; for (const s of [-1, 1]) { c.beginPath(); c.ellipse(X(s * 300), Y(420), 250 * sx, 220 * sy, 0, 0, 6.3, s > 0); c.stroke(); } c.setLineDash([]); c.lineDashOffset = 0;
+  c.fillStyle = vGrad(c, top - 30, top, "#1f4f80", "#0b2240"); c.fillRect(L, top - 30, w - 2 * L, 30);                // sea
   const tg = Math.tan(P.angle * Math.PI / 180);
   if (type === "cons") {
     // two oceanic plates moving apart; magma rising at the ridge; stripes of alternating magnetism moving away
-    stripeT += 0; for (const s of [-1, 1]) { c.fillStyle = "#2c3e58"; c.fillRect(s < 0 ? L : X(0), Y(0), s < 0 ? X(0) - L : w - L - X(0), 70 * sy); }
+    stripeT += 0; for (const s of [-1, 1]) { c.fillStyle = vGrad(c, Y(0), Y(70), "#3a5070", "#22324a"); c.fillRect(s < 0 ? L : X(0), Y(0), s < 0 ? X(0) - L : w - L - X(0), 70 * sy); }
     for (let k = 0; k < 14; k++) { const d = ((k * 40 + yr * P.speed * 0.4) % 560); for (const s of [-1, 1]) { c.fillStyle = k % 2 ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.25)"; c.fillRect(X(s * d) - (s < 0 ? 20 * sx : 0), Y(0), 20 * sx, 12 * sy); } }
-    c.fillStyle = "#ff8a3d"; c.beginPath(); c.moveTo(X(-25), Y(70)); c.lineTo(X(0), Y(0)); c.lineTo(X(25), Y(70)); c.fill(); c.fillStyle = "rgba(255,138,61,0.5)"; c.fillRect(X(-40), Y(70), 80 * sx, 200 * sy);
+    c.fillStyle = "#ff8a3d"; c.beginPath(); c.moveTo(X(-25), Y(70)); c.lineTo(X(0), Y(0)); c.lineTo(X(25), Y(70)); c.fill(); c.fillStyle = vGrad(c, Y(70), Y(270), "rgba(255,160,70,0.6)", "rgba(255,120,50,0.1)"); c.fillRect(X(-40), Y(70), 80 * sx, 200 * sy);
+    K.fx.stamp(c, K.fx.glow("#ff9a40", 6), X(0), Y(4), 0.9);   // glowing magma at the ridge
     T(c, "← plates move apart →", X(0), top - 40, "#eef2f8", "center", "600 13px"); T(c, "ridge: magma rises, new crust forms", X(0), top - 56, "#ff8a3d", "center");
   } else if (type === "dest") {
     // oceanic plate sinks under the continent along a slab at the chosen angle
-    c.fillStyle = "#2c3e58"; c.fillRect(L, Y(0), X(0) - L, 70 * sy); c.beginPath(); c.moveTo(X(0), Y(0)); c.lineTo(X(700 / tg), Y(700)); c.lineTo(X(700 / tg) - 70 * sx / Math.sin(P.angle * Math.PI / 180), Y(700)); c.lineTo(X(0) - 70 * sx / Math.sin(P.angle * Math.PI / 180) * 0, Y(70)); c.lineTo(L, Y(70)); c.lineTo(L, Y(0)); c.fill();
-    c.fillStyle = "#6b5a3e"; c.beginPath(); c.moveTo(X(0), Y(0)); c.lineTo(w - L, Y(0)); c.lineTo(w - L, Y(60)); c.lineTo(X(60 / tg), Y(60)); c.fill();
-    const vx = 100 / tg; c.fillStyle = "#8a7550"; c.beginPath(); c.moveTo(X(vx - 80), Y(0)); c.lineTo(X(vx), Y(0) - 45); c.lineTo(X(vx + 80), Y(0)); c.fill(); c.fillStyle = "#ff5d6c"; c.beginPath(); c.arc(X(vx), Y(0) - 47, 5, 0, 6.3); c.fill();
+    c.fillStyle = vGrad(c, Y(0), Y(700), "#3a5070", "#1a2638"); c.fillRect(L, Y(0), X(0) - L, 70 * sy); c.beginPath(); c.moveTo(X(0), Y(0)); c.lineTo(X(700 / tg), Y(700)); c.lineTo(X(700 / tg) - 70 * sx / Math.sin(P.angle * Math.PI / 180), Y(700)); c.lineTo(X(0) - 70 * sx / Math.sin(P.angle * Math.PI / 180) * 0, Y(70)); c.lineTo(L, Y(70)); c.lineTo(L, Y(0)); c.fill();
+    c.fillStyle = vGrad(c, Y(0), Y(60), "#7d6a48", "#4a3c28"); c.beginPath(); c.moveTo(X(0), Y(0)); c.lineTo(w - L, Y(0)); c.lineTo(w - L, Y(60)); c.lineTo(X(60 / tg), Y(60)); c.fill();
+    c.strokeStyle = "rgba(0,0,0,0.2)"; for (let k = 1; k < 4; k++) { c.beginPath(); c.moveTo(X(k * 15 / tg), Y(k * 15)); c.lineTo(w - L, Y(k * 15)); c.stroke(); }   // rock layers in the continent
+    const vx = 100 / tg; { const vg = c.createLinearGradient(X(vx - 80), 0, X(vx + 80), 0); vg.addColorStop(0, "#a08a60"); vg.addColorStop(0.5, "#8a7550"); vg.addColorStop(1, "#5a4a32"); c.fillStyle = vg; } c.beginPath(); c.moveTo(X(vx - 80), Y(0)); c.lineTo(X(vx), Y(0) - 45); c.lineTo(X(vx + 80), Y(0)); c.fill();
+    c.fillStyle = "#ff5d6c"; c.beginPath(); c.moveTo(X(vx) - 4, Y(0) - 44); c.lineTo(X(vx) - 10, Y(0) - 22); c.lineTo(X(vx) - 2, Y(0) - 30); c.fill();   // a lava flow down the side
+    K.fx.stamp(c, K.fx.glow("#ff5d3c", 5), X(vx), Y(0) - 47);
+    { const tt = performance.now() / 1000; for (let k = 0; k < 5; k++) { const u = (tt * 0.25 + k / 5) % 1; c.fillStyle = `rgba(150,140,140,${(0.4 * (1 - u)).toFixed(3)})`; c.beginPath(); c.arc(X(vx) + u * 26, Y(0) - 52 - u * 40, 4 + u * 10, 0, 6.3); c.fill(); } }   // an ash plume
     c.strokeStyle = "rgba(255,93,108,0.6)"; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(X(vx), Y(100)); c.lineTo(X(vx), Y(0) - 40); c.stroke(); c.setLineDash([]); T(c, "melting at ~100 km → volcanoes", X(vx) + 8, Y(100) + 4, "#ff8a70", "left", "11px");
     T(c, "trench", X(0), top - 6, "#aab6cc", "center", "11px"); T(c, "oceanic plate →", X(-350), top - 40, "#eef2f8", "center", "600 13px"); T(c, "← continental plate", X(350), top - 40, "#eef2f8", "center", "600 13px");
     if (ui.level === "adv") { T(c, "slab pull ↘", X(400 / tg), Y(400), "#7fe3a0", "left", "600 12px"); T(c, `slab angle ${P.angle}°`, X(250 / tg) + 10, Y(250), "#aab6cc", "left", "11px"); }
   } else {
     // collision: two continental plates crumple and thicken into mountains
-    c.fillStyle = "#6b5a3e"; c.fillRect(L, Y(0), w - 2 * L, 40 * sy); c.beginPath(); c.moveTo(X(-250), Y(0)); for (let x = -250; x <= 250; x += 10) c.lineTo(X(x), Y(0) - (70 + 25 * Math.sin(x / 13)) * Math.exp(-x * x / 30000)); c.lineTo(X(250), Y(0)); c.fill();
+    c.fillStyle = vGrad(c, Y(0) - 90, Y(120), "#9a8460", "#4a3c28"); c.fillRect(L, Y(0), w - 2 * L, 40 * sy); c.beginPath(); c.moveTo(X(-250), Y(0)); for (let x = -250; x <= 250; x += 10) c.lineTo(X(x), Y(0) - (70 + 25 * Math.sin(x / 13)) * Math.exp(-x * x / 30000)); c.lineTo(X(250), Y(0)); c.fill();
     c.beginPath(); c.moveTo(X(-200), Y(40)); c.quadraticCurveTo(X(0), Y(120), X(200), Y(40)); c.fill();
     T(c, "→ plates push together ←", X(0), top - 56, "#eef2f8", "center", "600 13px"); T(c, "fold mountains (no volcanoes: neither plate sinks far)", X(0), top - 40, "#c9a96a", "center");
   }
   // earthquakes, coloured by depth, fading with age
-  for (const q of quakes) { c.globalAlpha = Math.max(0.15, 1 - (yr - q.yr) / 400); c.fillStyle = depthCol(q.d); c.beginPath(); c.arc(X(q.x), Y(q.d), 1.5 + (q.M - 4) * 1.6, 0, 6.3); c.fill(); } c.globalAlpha = 1;
+  for (const q of quakes) K.fx.stamp(c, K.fx.glow(depthCol(q.d), 1.2 + (q.M - 4) * 1.3, { halo: 2.2 }), X(q.x), Y(q.d), Math.max(0.15, 1 - (yr - q.yr) / 400));
   c.fillStyle = "#aab6cc"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "right"; for (const d of [100, 300, 500, 700]) c.fillText(d + " km", L - 4, Y(d) + 4);
   let kx = L; for (const [col, t] of [["#ffd166", "shallow (< 70 km)"], ["#ff8a3d", "70–300 km"], ["#ff5d6c", "> 300 km deep"]]) { c.fillStyle = col; c.beginPath(); c.arc(kx + 5, h - 12, 5, 0, 6.3); c.fill(); T(c, t, kx + 14, h - 8); kx += 130; }
 }
 function drawFault(c, w, h) {
   // plan view: the fault runs across the middle; fences cross it; the far side moves right, the near side left
   const fy = h / 2 + 20, off = 2 * Math.min(1, strain), slip = rebound;
-  c.fillStyle = "#2a3a24"; c.fillRect(30, 70, w - 60, h - 110); c.strokeStyle = "#ff8a70"; c.lineWidth = 2; c.setLineDash([8, 5]); c.beginPath(); c.moveTo(30, fy); c.lineTo(w - 30, fy); c.stroke(); c.setLineDash([]);
+  // fields seen from above, painted once per size: the fences and fault are drawn over them
+  c.drawImage(K.fx.sprite("th-fields|" + w + "|" + h, w - 60, h - 110, (g, W, H) => { g.fillStyle = "#2a3a24"; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 50; i++) { g.fillStyle = `hsla(${80 + 30 * hash(i)},30%,${18 + 10 * hash(i + 1)}%,0.8)`; g.fillRect(hash(i * 3) * W, hash(i * 5) * H, 50 + 80 * hash(i * 7), 30 + 50 * hash(i * 9)); }
+    for (let i = 0; i < 60; i++) K.fx.stamp(g, K.fx.ball("#2f6a32", 3 + 3 * hash(i)), hash(i * 11) * W, hash(i * 13) * H); }), 30, 70, w - 60, h - 110);
+  c.strokeStyle = "#ff8a70"; c.lineWidth = 2; c.setLineDash([8, 5]); c.beginPath(); c.moveTo(30, fy); c.lineTo(w - 30, fy); c.stroke(); c.setLineDash([]);
   T(c, "plate moving →", w - 40, 92, "#eef2f8", "right", "600 13px"); T(c, "← plate moving", 40, h - 50, "#eef2f8", "left", "600 13px"); T(c, "fault: locked", w / 2, fy - 8, "#ff8a70", "center", "600 12px");
   for (let k = 0; k < 7; k++) { const x0 = 80 + k * (w - 160) / 6, sh = 18 * off, total = (slip % 4) * 30; c.strokeStyle = "#e8dcc0"; c.lineWidth = 3;
     c.beginPath(); for (let y = 75; y <= fy; y += 5) { const f = Math.exp(-(fy - y) / 80); const x = x0 + total / 2 + sh * (1 - f) ; y === 75 ? c.moveTo(x + sh * 0, y) : c.lineTo(x, y); } c.stroke();
@@ -263,7 +294,11 @@ function drawFault(c, w, h) {
 let lastBig = -100;
 function drawWaves(c, w, h) {
   const mw = Math.min(w - 40, (h - 60) * 1.5), sc = mw / 600, ox = 20, oy = 40, X = x => ox + x * sc, Y = y => oy + y * sc; geoW = { sc, ox, oy };
-  c.fillStyle = "#1c2a1f"; c.fillRect(ox, oy, 600 * sc, 400 * sc); c.strokeStyle = "rgba(255,255,255,0.05)"; for (let x = 0; x <= 600; x += 100) { c.beginPath(); c.moveTo(X(x), oy); c.lineTo(X(x), Y(400)); c.stroke(); }
+  // a relief map painted once: hills lit from the north-west (light on their upper-left, shade lower-right)
+  c.drawImage(K.fx.sprite("th-map|" + Math.round(sc * 100), 600 * sc, 400 * sc, (g, W, H) => { g.fillStyle = "#24382a"; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 40; i++) { const x = hash(i) * W, y = hash(i + 50) * H, r = 20 + 60 * hash(i + 99), gr = g.createRadialGradient(x - r * 0.3, y - r * 0.3, 1, x, y, r); gr.addColorStop(0, "rgba(160,170,120,0.25)"); gr.addColorStop(0.6, "rgba(60,80,50,0.1)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill();
+      const sh = g.createRadialGradient(x + r * 0.35, y + r * 0.35, 1, x + r * 0.2, y + r * 0.2, r); sh.addColorStop(0, "rgba(0,0,0,0.18)"); sh.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = sh; g.beginPath(); g.arc(x + r * 0.2, y + r * 0.2, r, 0, 6.3); g.fill(); } }), ox, oy, 600 * sc, 400 * sc);
+  c.strokeStyle = "rgba(255,255,255,0.05)"; for (let x = 0; x <= 600; x += 100) { c.beginPath(); c.moveTo(X(x), oy); c.lineTo(X(x), Y(400)); c.stroke(); }
   c.save(); c.beginPath(); c.rect(ox, oy, 600 * sc, 400 * sc); c.clip();   // keep the shading and waves on the map
   // intensity shading around the epicentre
   for (let rr = 300; rr >= 10; rr -= 20) { const I = mmi(P.eqM, Math.hypot(rr, P.eqD)); c.fillStyle = `rgba(255,${Math.round(220 - 18 * I)},80,${Math.max(0, (I - 3) / 25)})`; c.beginPath(); c.arc(X(P.ex), Y(P.ey), rr * sc, 0, 6.3); c.fill(); }
@@ -282,10 +317,12 @@ function drawWaves(c, w, h) {
 }
 function drawTsunami(c, w, h) {
   const s = ocean, L = 40, R = w - 30, top = 110, sea = 160, base = h - 40, n = s.n, X = i => L + (i + 0.5) / n * (R - L), maxD = Math.max(...s.h), Yd = d => sea + (d / maxD) * (base - sea - 10), etaS = 30 / Math.max(0.5, s.amp);
-  c.fillStyle = "#0e2a4a"; c.beginPath(); c.moveTo(L, sea); for (let i = 0; i < n; i++) c.lineTo(X(i), Yd(s.h[i])); c.lineTo(R, sea); c.fill();
-  c.fillStyle = "#6b5a3e"; c.beginPath(); c.moveTo(L, base + 10); for (let i = 0; i < n; i++) c.lineTo(X(i), Yd(s.h[i])); c.lineTo(R, sea - 30); c.lineTo(w, sea - 30); c.lineTo(w, base + 10); c.fill();
+  c.fillStyle = vGrad(c, 0, sea, "#0a1228", "#1d3558"); c.fillRect(0, 0, w, sea);   // sky
+  c.fillStyle = vGrad(c, sea, base, "#1f5a90", "#06182e"); c.beginPath(); c.moveTo(L, sea); for (let i = 0; i < n; i++) c.lineTo(X(i), Yd(s.h[i])); c.lineTo(R, sea); c.fill();
+  c.fillStyle = vGrad(c, sea - 30, base, "#7d6a48", "#3a2e20"); c.beginPath(); c.moveTo(L, base + 10); for (let i = 0; i < n; i++) c.lineTo(X(i), Yd(s.h[i])); c.lineTo(R, sea - 30); c.lineTo(w, sea - 30); c.lineTo(w, base + 10); c.fill();
   // the sea surface, exaggerated vertically
-  c.strokeStyle = "#5ab0ff"; c.lineWidth = 2.5; c.beginPath(); for (let i = 0; i < n; i++) { const y = sea - s.eta[i] * etaS; i ? c.lineTo(X(i), y) : c.moveTo(X(i), y); } c.stroke();
+  c.strokeStyle = "rgba(90,176,255,0.3)"; c.lineWidth = 7; c.lineJoin = "round"; c.beginPath(); for (let i = 0; i < n; i++) { const y = sea - s.eta[i] * etaS; i ? c.lineTo(X(i), y) : c.moveTo(X(i), y); } c.stroke();
+  c.strokeStyle = "#8cc8ff"; c.lineWidth = 2.5; c.stroke();
   c.strokeStyle = "rgba(255,93,108,0.5)"; c.setLineDash([3, 3]); c.lineWidth = 1; c.beginPath(); for (let i = 0; i < n; i++) { const y = sea - s.maxH[i] * etaS; i ? c.lineTo(X(i), y) : c.moveTo(X(i), y); } c.stroke(); c.setLineDash([]);
   c.fillStyle = "#eef2f8"; for (let k = 0; k < 5; k++) c.fillRect(R - 6 + k * 6, sea - 42 - (k % 2) * 6, 5, 12 + (k % 2) * 6); T(c, "coast", R, sea - 54, "#eef2f8", "right", "600 12px");
   T(c, "earthquake", X(Math.floor(n * Math.min(0.15, 60 / P.tL))), sea + 30, "#ffd166", "center", "600 12px");
@@ -298,7 +335,10 @@ function drawRisk(c, w, h) {
   const q = city, gw = Math.min(w * 0.55, 520), cw = gw / 8, ch = Math.min(cw * 0.8, (h - 140) / 5), x0 = 30, y0 = 90, show = Math.min(1, cityT / 2);
   c.fillStyle = "#3a5a8a"; c.beginPath(); c.moveTo(x0 + 5 * cw, y0 + 2 * ch); c.lineTo(x0 + 8 * cw, y0 + 2 * ch); c.lineTo(x0 + 8 * cw, y0 + 5 * ch); c.lineTo(x0 + 5 * cw, y0 + 5 * ch); c.fill();
   q.ds.forEach((d, k) => { const gx = k % 8, gy = Math.floor(k / 8), x = x0 + gx * cw, y = y0 + gy * ch, p = d.p * show, jig = show < 1 ? Math.sin(cityT * 40 + k) * 3 * (1 - show) * d.I / 6 : 0;
-    for (let b = 0; b < 4; b++) { const bx = x + 6 + (b % 2) * (cw / 2 - 2) + jig, by = y + 6 + Math.floor(b / 2) * (ch / 2 - 2), down = ((k * 7 + b * 13) % 100) / 100 < p; c.fillStyle = down ? "#ff5d6c" : `hsl(${120 - 120 * p},40%,55%)`; c.fillRect(bx, down ? by + ch / 4 : by, cw / 2 - 10, down ? ch / 4 - 6 : ch / 2 - 6); } });
+    for (let b = 0; b < 4; b++) { const bx = x + 6 + (b % 2) * (cw / 2 - 2) + jig, by = y + 6 + Math.floor(b / 2) * (ch / 2 - 2), down = ((k * 7 + b * 13) % 100) / 100 < p; const bw = cw / 2 - 10, bh = down ? ch / 4 - 6 : ch / 2 - 6, byy = down ? by + ch / 4 : by;
+      // each block drawn as a little box: front face, a darker side face and a lit roof (an isometric look)
+      c.fillStyle = "rgba(0,0,0,0.3)"; c.fillRect(bx + 3, byy + 3, bw, bh); c.fillStyle = down ? "#ff5d6c" : `hsl(${120 - 120 * p},40%,55%)`; c.fillRect(bx, byy, bw, bh);
+      c.fillStyle = "rgba(0,0,0,0.25)"; c.fillRect(bx + bw - 3, byy, 3, bh); c.fillStyle = "rgba(255,255,255,0.3)"; c.fillRect(bx, byy, bw, 2); } });
   T(c, "each district: 4 blocks; red = collapsed · blue = soft sediment", x0, y0 + 5 * ch + 18, "#aab6cc", "left", "11.5px");
   T(c, `${CASES_R[P.rcase].name}: magnitude ${P.M}, ${P.depth} km deep, ${P.dist} km away`, x0, 40, "#eef2f8", "left", "600 15px");
   // the risk equation as bars
@@ -307,7 +347,7 @@ function drawRisk(c, w, h) {
   T(c, `risk = ${H.toFixed(2)} × ${P.V.toFixed(2)} ÷ ${P.C.toFixed(2)} = ${(H * P.V / P.C).toFixed(2)}`, bx, 70, "#eef2f8", "left", "600 13px");
   if (show >= 1) T(c, `about ${K.sig(q.deaths, 2).replace(/e\+?(\d+)/, "×10^$1")} deaths`, bx, h - 40, "#ff5d6c", "left", "700 18px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h); ({ bound: drawBound, waves: drawWaves, tsunami: drawTsunami, risk: drawRisk })[P.mode](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h); ({ bound: drawBound, waves: drawWaves, tsunami: drawTsunami, risk: drawRisk })[P.mode](c, w, h); K.fx.vignette(c, w, h, 0.25); }
 K.pointer(cv.el, {
   down(p) { if (P.mode === "waves" && geoW) { const x = (p.x - geoW.ox) / geoW.sc, y = (p.y - geoW.oy) / geoW.sc; if (Math.hypot(x - P.ex, y - P.ey) < 40) dragEpi = true; } },
   drag(p) { if (dragEpi) { P.ex = K.clamp((p.x - geoW.ox) / geoW.sc, 0, 600); P.ey = K.clamp((p.y - geoW.oy) / geoW.sc, 0, 400); wt = 0; } }, up() { dragEpi = false; }

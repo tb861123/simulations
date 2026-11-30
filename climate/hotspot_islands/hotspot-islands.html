@@ -1336,19 +1336,32 @@ function xsGeom(w, h) {
   const dBot = 9 + avail / syL;
   return { sx, syU, syL, yBreak, top, bottom, dBot, zT, zB, veEff: syU / sx, lowerTrue: syL >= sx - 1e-9, X: x => (x - X_MIN) * sx, Y: z => z >= zB ? top + (zT - z) * syU : yBreak + (-z - 9) * syL };
 }
+// ---------------- Artwork helpers (look only: none of this changes the model) ----------------
+// Pictures that do not change are painted ONCE with K.fx.sprite (cached by size) and copied each frame.
+const hashA = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+function skyArt(w, hgt) { return K.fx.sprite("hs-sky|" + w + "|" + Math.round(hgt), w, Math.max(1, hgt), (g, W, H) => {
+  const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "#08101e"); gr.addColorStop(1, "#24466e"); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(230,236,255,${(0.2 + 0.5 * hashA(i)).toFixed(2)})`; g.fillRect(hashA(i * 3) * W, hashA(i * 7) * H * 0.6, 1, 1); }
+  for (let k = 0; k < 6; k++) { const cx = hashA(k + 20) * W, cy = H * (0.45 + 0.3 * hashA(k + 30)); for (let j = 0; j < 5; j++) { const r = 6 + 8 * hashA(k * 5 + j), x = cx + j * 10, cg = g.createRadialGradient(x, cy - r * 0.3, 1, x, cy, r); cg.addColorStop(0, "rgba(220,230,245,0.25)"); cg.addColorStop(1, "rgba(200,215,235,0)"); g.fillStyle = cg; g.beginPath(); g.arc(x, cy, r, 0, 6.3); g.fill(); } }
+}); }
+// rock texture for the moving plate: speckles and faint layering, used as a repeating pattern
+const plateTex = K.fx.sprite("hs-plate", 200, 120, g => { g.fillStyle = "#45454d"; g.fillRect(0, 0, 200, 120);
+  for (let i = 0; i < 220; i++) { g.fillStyle = hashA(i) > 0.5 ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.16)"; g.beginPath(); g.ellipse(hashA(i * 3) * 200, hashA(i * 5) * 120, 1.5 + 3 * hashA(i * 7), 1 + 1.5 * hashA(i * 9), 0, 0, 6.3); g.fill(); }
+  g.strokeStyle = "rgba(0,0,0,0.15)"; for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(0, k * 20 + 6); g.lineTo(200, k * 20 + 6 + 4 * hashA(k)); g.stroke(); } });
 function drawXS(ctx, w, h) {
   const gm = xsGeom(w, h), X = gm.X, Y = gm.Y, vols = S.vols, xs = vols.map(volcX), y0 = Y(0), yB = gm.yBreak, yL = Y(-100), yBot = gm.bottom;
-  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, w, y0);
+  ctx.drawImage(skyArt(w, y0), 0, 0, w, y0);
   let gr = ctx.createLinearGradient(0, y0, 0, yB); gr.addColorStop(0, "#1d5a86"); gr.addColorStop(1, "#0c2742"); ctx.fillStyle = gr; ctx.fillRect(0, y0, w, yB - y0);
-  ctx.fillStyle = "#45454d"; ctx.fillRect(0, yB, w, yL - yB);
+  // the rock texture slides left with the plate (S.disp is how far the plate has moved, in km)
+  { const pat = ctx.createPattern(plateTex, "repeat"), off = ((-S.disp * gm.sx) % 200 + 200) % 200; ctx.save(); ctx.translate(off, 0); ctx.fillStyle = pat; ctx.fillRect(-off, yB, w, yL - yB); ctx.restore(); }
   gr = ctx.createLinearGradient(0, yL, 0, h); gr.addColorStop(0, "#6a2f1d"); gr.addColorStop(1, "#3b1a12"); ctx.fillStyle = gr; ctx.fillRect(0, yL, w, h - yL);
   // the plume (fixed), clipped to the mantle, with rising particles
   ctx.save(); ctx.beginPath(); ctx.rect(0, yL, w, h - yL); ctx.clip();
   ctx.beginPath(); ctx.moveTo(X(-50), h + 5); ctx.lineTo(X(-50), Y(-185)); ctx.bezierCurveTo(X(-110), Y(-160), X(-300), Y(-140), X(-430), Y(-102)); ctx.lineTo(X(170), Y(-102)); ctx.bezierCurveTo(X(130), Y(-135), X(70), Y(-165), X(50), Y(-185)); ctx.lineTo(X(50), h + 5); ctx.closePath();
   gr = ctx.createLinearGradient(0, yL, 0, h); gr.addColorStop(0, C_PLUME); gr.addColorStop(1, "rgba(210,70,20,0.7)"); ctx.fillStyle = gr; ctx.fill();
   ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(255,190,120,0.8)"; ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = "rgba(255,228,180,0.9)";
-  for (const p of PARTICLES) { const ph = (p.ph + anim.phase * 0.08 * p.sp) % 1; let x, d; if (ph < 0.75) { x = p.off * 42; d = gm.dBot - (gm.dBot - 140) * (ph / 0.75); } else { const u = (ph - 0.75) / 0.25; x = p.off * 42 + p.dir * u * p.len * (p.dir < 0 ? 1 : 0.45); d = 140 - u * 32; } ctx.fillRect(X(x) - 1.2, Y(-d) - 1.2, 2.4, 2.4); }
+  const pg = K.fx.glow("#ffe4b4", 1.4, { halo: 2.5 });
+  for (const p of PARTICLES) { const ph = (p.ph + anim.phase * 0.08 * p.sp) % 1; let x, d; if (ph < 0.75) { x = p.off * 42; d = gm.dBot - (gm.dBot - 140) * (ph / 0.75); } else { const u = (ph - 0.75) / 0.25; x = p.off * 42 + p.dir * u * p.len * (p.dir < 0 ? 1 : 0.45); d = 140 - u * 32; } K.fx.stamp(ctx, pg, X(x), Y(-d), 0.9); }
   ctx.restore();
   // melting zone
   const mx = X(-20), my = Y(-125), mrx = 85 * gm.sx, mry = 22 * gm.syL;
@@ -1361,8 +1374,13 @@ function drawXS(ctx, w, h) {
   // sea floor with moats, and the volcanoes
   const terr = [];
   for (let px = 0; px <= w + 2; px += 2) { const xk = X_MIN + px / gm.sx; let z = floorZ(xk, xs); for (let i = 0; i < vols.length; i++) { const zz = vSurface(vols[i], xk - xs[i]); if (zz > z) z = zz; } terr.push([px, Y(Math.max(z, gm.zB))]); }
-  ctx.beginPath(); ctx.moveTo(0, yB); for (const p of terr) ctx.lineTo(p[0], p[1]); ctx.lineTo(w, yB); ctx.closePath(); ctx.fillStyle = "#3e3833"; ctx.fill();
-  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, y0); ctx.clip(); ctx.beginPath(); ctx.moveTo(0, yB); for (const p of terr) ctx.lineTo(p[0], p[1]); ctx.lineTo(w, yB); ctx.closePath(); ctx.fillStyle = "#5d6a3c"; ctx.fill(); ctx.restore();
+  ctx.beginPath(); ctx.moveTo(0, yB); for (const p of terr) ctx.lineTo(p[0], p[1]); ctx.lineTo(w, yB); ctx.closePath(); gr = ctx.createLinearGradient(0, Y(2), 0, yB); gr.addColorStop(0, "#5a5048"); gr.addColorStop(1, "#2a2622"); ctx.fillStyle = gr; ctx.fill();
+  // the land above sea level: green forest on top, a sandy rim near the shore, a lit outline
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, y0); ctx.clip(); ctx.beginPath(); ctx.moveTo(0, yB); for (const p of terr) ctx.lineTo(p[0], p[1]); ctx.lineTo(w, yB); ctx.closePath();
+  gr = ctx.createLinearGradient(0, Y(4.5), 0, y0); gr.addColorStop(0, "#6f8a48"); gr.addColorStop(0.75, "#4f6a34"); gr.addColorStop(1, "#c8b27a"); ctx.fillStyle = gr; ctx.fill();
+  ctx.strokeStyle = "rgba(220,240,180,0.5)"; ctx.lineWidth = 1.2; ctx.beginPath(); terr.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); ctx.restore();
+  // sunlight fading with depth just under the sea surface
+  gr = ctx.createLinearGradient(0, y0, 0, y0 + 40); gr.addColorStop(0, "rgba(160,210,255,0.18)"); gr.addColorStop(1, "rgba(160,210,255,0)"); ctx.fillStyle = gr; ctx.fillRect(0, y0, w, 40);
   // reefs
   for (let i = 0; i < vols.length; i++) {
     const v = vols[i]; if (v.reef < 0.005) continue;
@@ -1376,7 +1394,7 @@ function drawXS(ctx, w, h) {
     const v = vols[i]; if (v.gr < 0.05) continue; if (v.gr >= M.GROW_ACTIVE) anyActive = true;
     ctx.strokeStyle = "rgba(255,159,28," + K.clamp(v.gr / 3, 0.15, 1) + ")"; ctx.lineWidth = 1 + 3 * K.clamp(v.gr / 12, 0, 1); ctx.setLineDash([7, 5]); ctx.lineDashOffset = -anim.phase * 30;
     ctx.beginPath(); ctx.moveTo(X(-20), Y(-105)); ctx.quadraticCurveTo(X(xs[i] * 0.5 - 10), Y(-55), X(xs[i]), yB); ctx.lineTo(X(xs[i]), Y(Math.max(zTop(v) - 0.2, -M.D0 - v.sub))); ctx.stroke();
-    if (v.gr >= M.GROW_ACTIVE && zTop(v) > 0) { const gx = X(xs[i]), gy = Y(zTop(v)), rg = ctx.createRadialGradient(gx, gy, 0, gx, gy, 14); rg.addColorStop(0, "rgba(255,170,60,0.9)"); rg.addColorStop(1, "rgba(255,120,30,0)"); ctx.setLineDash([]); ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(gx, gy, 14, 0, Math.PI * 2); ctx.fill(); }
+    if (v.gr >= M.GROW_ACTIVE && zTop(v) > 0) { ctx.setLineDash([]); K.fx.stamp(ctx, K.fx.glow("#ffaa3c", 4.5), X(xs[i]), Y(zTop(v))); }
   }
   ctx.setLineDash([]); ctx.lineDashOffset = 0;
   // volcano outlines and labels
@@ -1426,7 +1444,9 @@ function drawXS(ctx, w, h) {
 }
 function drawMap(ctx, w, h) {
   const sx = w / VIEW_W, X = x => (x - X_MIN) * sx, yc = h * 0.5;
-  ctx.fillStyle = "#0f2a44"; ctx.fillRect(0, 0, w, h);
+  // the open ocean seen from above, painted once per size: deeper blue away from the chain, faint swell lines
+  ctx.drawImage(K.fx.sprite("hs-ocean|" + w + "|" + h, w, h, (g, W, H) => { const og = g.createLinearGradient(0, 0, 0, H); og.addColorStop(0, "#0c2440"); og.addColorStop(0.5, "#143a60"); og.addColorStop(1, "#0c2440"); g.fillStyle = og; g.fillRect(0, 0, W, H);
+    g.strokeStyle = "rgba(200,225,255,0.07)"; for (let k = 0; k < 60; k++) { const x = hashA(k) * W, y = hashA(k + 9) * H; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 14, y - 2, x + 28, y); g.stroke(); } }), 0, 0, w, h);
   ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.setLineDash([3, 6]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, yc); ctx.lineTo(w, yc); ctx.stroke(); ctx.setLineDash([]);
   tag(ctx, `t = ${fmt(S.t, 2)} / ${P.loop} Myr${hold > 0 ? " (starting again)" : ""}`, 8, 12, "#ffffff", "left", 13);
   tag(ctx, "Map view (from above), same horizontal scale as the cross-section", 160, 12, "#c9d1d9", "left", 11);
@@ -1441,7 +1461,10 @@ function drawMap(ctx, w, h) {
   for (const v of S.vols) {
     if (v.Hpeak < 0.05) continue; const px = X(volcX(v)); if (px < -40 || px > w + 40) continue;
     const zv = zVolc(v), z = zTop(v), col = vCol(v.id), sel = v.id === selId; let rad;
-    if (zv > 0) { rad = Math.max(2.5, seaHalf(v) * sx); ctx.fillStyle = col; ctx.globalAlpha = 0.55; ctx.beginPath(); ctx.arc(px, yc, rad, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
+    if (zv > 0) { rad = Math.max(2.5, seaHalf(v) * sx);
+      // an island seen from above: pale shallow water round it, a sandy shore, forest, and a lit summit; its own colour as a ring
+      ctx.drawImage(K.fx.sprite("hs-isl", 64, 64, g => { const ig = g.createRadialGradient(26, 26, 2, 32, 32, 32); ig.addColorStop(0, "#9ab06a"); ig.addColorStop(0.55, "#4f7a3a"); ig.addColorStop(0.78, "#d8c48a"); ig.addColorStop(0.86, "rgba(120,200,220,0.7)"); ig.addColorStop(1, "rgba(120,200,220,0)"); g.fillStyle = ig; g.fillRect(0, 0, 64, 64); }), px - rad * 1.2, yc - rad * 1.2, rad * 2.4, rad * 2.4);
+      ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, yc, rad, 0, Math.PI * 2); ctx.stroke(); }
     else if (v.reef > 0.02 && z > -0.02) { rad = Math.max(4, flatHalf(v) * sx); ctx.strokeStyle = C_REEF; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(px, yc, rad, 0, Math.PI * 2); ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(px, yc, rad + 3, 0, Math.PI * 2); ctx.stroke(); }
     else { rad = Math.max(4, 0.3 * vWidth(v) * sx); ctx.strokeStyle = col; ctx.globalAlpha = 0.7; ctx.setLineDash([3, 3]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px, yc, rad, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
     if (sel) { ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.arc(px, yc, rad + 7, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); }
@@ -1460,6 +1483,7 @@ function draw() {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, mh); ctx.clip(); drawMap(ctx, w, mh); ctx.restore();
   ctx.fillStyle = "#2b3440"; ctx.fillRect(0, mh, w, 1);
   ctx.save(); ctx.translate(0, mh + 1); ctx.beginPath(); ctx.rect(0, 0, w, h - mh - 1); ctx.clip(); drawXS(ctx, w, h - mh - 1); ctx.restore();
+  K.fx.vignette(ctx, w, h, 0.22);
 }
 K.pointer(cv.el, {
   down(p) {
