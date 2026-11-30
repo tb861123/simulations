@@ -1281,17 +1281,22 @@ function load(p, keep) {
 }
 function makeTwin() { twin = new System(sys.b.map(q => Object.assign({}, q))); twin.t = sys.t; twin.b[0].x += delta; twin.acc(); twin.merge = sys.merge; }
 function flux() { const p = sys.b.find(q => q.planet); if (!p) return null; let f = 0; for (const q of sys.b) if (q.m > 0.05) f += Math.pow(q.m, 3.5) / ((q.x - p.x) ** 2 + (q.y - p.y) ** 2 + 1e-4); return f; }
-function fit(snap) { // aim the camera at the centre of mass and zoom to keep the bodies in view (ignoring any that have escaped)
+function fit(snap, dt = 1 / 60) { // aim the camera at the centre of mass and zoom to keep the bodies in view (ignoring any that have escaped)
   const c = sys.com(); let R = 0.6; for (const q of sys.b) { const d = Math.hypot(q.x - c.x, q.y - c.y); if (d < 14 && d > R) R = d; }
-  const s = Math.min(cv.w, cv.h) / (2.5 * R), k = snap ? 1 : 0.03; cam.x += (c.x - cam.x) * k; cam.y += (c.y - cam.y) * k; cam.s += (s - cam.s) * k;
+  const s = Math.min(cv.w, cv.h) / (2.5 * R);
+  // K.ease.follow glides the camera the same amount per second on any screen (it used to move 3% of the way each frame)
+  if (snap) { cam.x = c.x; cam.y = c.y; cam.s = s; } else { cam.x = K.ease.follow(cam.x, c.x, dt, 1.6); cam.y = K.ease.follow(cam.y, c.y, dt, 1.6); cam.s = K.ease.follow(cam.s, s, dt, 1.6); }
 }
 // ---- Drawing ----
 const cv = ui.canvas(); let stars = [];
 { const r = K.rng(42); for (let i = 0; i < 260; i++) stars.push([r(), r(), r() * 1.3 + .3, r()]); }
 const SX = x => cv.w / 2 + (x - cam.x) * cam.s * cam.zoom, SY = y => cv.h / 2 - (y - cam.y) * cam.s * cam.zoom, WX = px => cam.x + (px - cv.w / 2) / (cam.s * cam.zoom), WY = py => cam.y - (py - cv.h / 2) / (cam.s * cam.zoom);
 const drawR = q => Math.max(2.5, 5 + 2.2 * Math.log10(q.m * 1000 + 1) + (q.m >= 0.1 ? 4 : 0));
+let lastDraw = 0; const zoomGlide = K.tween(1, { time: 0.25, ease: K.ease.out });
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; if (S.auto.value && !drag) fit(false);
+  const now = performance.now(), fdt = lastDraw ? Math.min(0.1, (now - lastDraw) / 1000) : 1 / 60; lastDraw = now;
+  cam.zoom = zoomGlide.value;   // the mouse-wheel zoom glides (K.tween) to its new value
+  const c = cv.ctx, w = cv.w, h = cv.h; if (S.auto.value && !drag) fit(false, fdt);
   const bg = c.createRadialGradient(w * .5, h * .5, 0, w * .5, h * .5, w * .75); bg.addColorStop(0, "#0b1026"); bg.addColorStop(1, "#02030a"); c.fillStyle = bg; c.fillRect(0, 0, w, h);
   // two layers of background stars: the nearer (brighter) layer shifts more as the camera moves (parallax)
   for (const [x, y, r, a] of stars) { const k = a > 0.6 ? 14 : 4; c.fillStyle = `rgba(255,255,255,${.25 + a * .6})`; c.fillRect(((x * w - cam.x * k) % w + w) % w, ((y * h + cam.y * k) % h + h) % h, r, r); }
@@ -1335,7 +1340,7 @@ K.pointer(cv.el, {
     sys.acc(); makeTwin(); e0 = sys.energy().e; hist.gap = []; drag = null;
   },
 });
-cv.el.addEventListener("wheel", e => { e.preventDefault(); cam.zoom = K.clamp(cam.zoom * (e.deltaY < 0 ? 1.15 : 0.87), 0.15, 12); }, { passive: false });
+cv.el.addEventListener("wheel", e => { e.preventDefault(); zoomGlide.to(K.clamp(zoomGlide.target * (e.deltaY < 0 ? 1.15 : 0.87), 0.15, 12)); }, { passive: false });
 const chG = K.chart(ui.dock, { title: "Twin universes: how far apart?", xLabel: "time", yLabel: "log₁₀ (gap)" });
 const chE = K.chart(ui.dock, { title: "Energy", xLabel: "time", yLabel: "energy" });
 let frame = 0, lyap = null;
