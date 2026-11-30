@@ -23,6 +23,58 @@
       it each day. Without light cues (Siffre's cave) the sleep–wake cycle
       drifts; after a flight the clock needs days to re-entrain (jet lag).
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
 
 // ---------------- 1. The synapse: a 'leaky integrate-and-fire' neuron ----------------
 // V is the postsynaptic membrane potential at the axon hillock (mV). Each synapse s has a transmitter level N[s] in its cleft.
@@ -205,31 +257,40 @@ const TX = (c, s, x, y, col = "#c9d4ea", al = "left", f = "12px") => { c.fillSty
 function drawSynapse(c, w, h) {
   // three presynaptic terminals on the left, each with a cleft full of transmitter, onto one postsynaptic neuron
   const px = w * 0.62, py = h * 0.5, R = Math.min(w, h) * 0.17;
-  c.fillStyle = "#1d2b4a"; c.beginPath(); c.arc(px, py, R, 0, 6.3); c.fill(); c.strokeStyle = "#5d6e93"; c.stroke();
+  LOOK.blob(c, px + R * 0.1, py + R * 0.95, R * 0.9, R * 0.18, 0.4); LOOK.ball(c, px, py, R, "#2a3d66"); c.strokeStyle = "#5d6e93"; c.beginPath(); c.arc(px, py, R, 0, 6.2832); c.stroke();   /* the cell body: a shaded sphere */
   TX(c, "postsynaptic neuron", px, py - R - 10, "#c9d4ea", "center", "600 12px");
   // axon hillock and axon leaving to the right; flashes when the neuron fires
   const fired = N.spikes.length && N.t - N.spikes[N.spikes.length - 1] < 2.5;
-  c.strokeStyle = fired ? "#ffd166" : "#5d6e93"; c.lineWidth = fired ? 8 : 6; c.beginPath(); c.moveTo(px + R, py); c.lineTo(w - 20, py); c.stroke(); c.lineWidth = 1;
+  c.lineCap = "round"; c.strokeStyle = "rgba(0,0,0,.35)"; c.lineWidth = 10; c.beginPath(); c.moveTo(px + R, py + 3); c.lineTo(w - 20, py + 3); c.stroke(); c.strokeStyle = fired ? "#ffd166" : "#5d6e93"; c.lineWidth = fired ? 8 : 6; c.beginPath(); c.moveTo(px + R, py); c.lineTo(w - 20, py); c.stroke(); c.strokeStyle = "rgba(255,255,255,.25)"; c.lineWidth = 2; c.beginPath(); c.moveTo(px + R, py - 2); c.lineTo(w - 20, py - 2); c.stroke(); c.lineWidth = 1; c.lineCap = "butt";   /* the axon, with a shadow and a highlight */
   TX(c, fired ? "ACTION POTENTIAL →" : "axon", w - 24, py - 14, fired ? "#ffd166" : "#8fa0bf", "right", "600 12px");
   // the membrane potential as a colour inside the cell
   const f = Math.max(0, Math.min(1, (N.V - VREST + 10) / 25)); c.fillStyle = `rgba(${Math.round(90 + 165 * f)},${Math.round(120 + 60 * f)},${Math.round(255 - 180 * f)},0.35)`; c.beginPath(); c.arc(px, py, R - 4, 0, 6.3); c.fill();
   TX(c, `${N.V.toFixed(1)} mV`, px, py + 6, "#fff", "center", "700 18px"); TX(c, `threshold −55 mV`, px, py + 26, "#8fa0bf", "center", "11px");
   for (let s = 0; s < 3; s++) {
     const ang = Math.PI * (0.78 + 0.22 * (s - 1)), tx = px + (R + 26) * Math.cos(ang), ty = py + (R + 26) * Math.sin(ang), sx = 30, sy = py + (s - 1) * h * 0.3;
-    c.strokeStyle = SYN[s].col; c.lineWidth = 4; c.beginPath(); c.moveTo(sx, sy); c.quadraticCurveTo((sx + tx) / 2, sy, tx, ty); c.stroke(); c.lineWidth = 1;
-    c.fillStyle = SYN[s].col; c.beginPath(); c.arc(tx, ty, 14, 0, 6.3); c.fill();   // presynaptic terminal (bouton)
+    c.lineCap = "round"; c.strokeStyle = LOOK.shade(SYN[s].col, -0.45); c.lineWidth = 7; c.beginPath(); c.moveTo(sx, sy); c.quadraticCurveTo((sx + tx) / 2, sy, tx, ty); c.stroke(); c.strokeStyle = SYN[s].col; c.lineWidth = 4; c.stroke(); c.lineWidth = 1; c.lineCap = "butt";
+    LOOK.ball(c, tx, ty, 14, SYN[s].col);   // presynaptic terminal (bouton)
     TX(c, SYN[s].name + (SYN[s].ex ? " excitatory" : " inhibitory"), sx, sy - 10, SYN[s].col, "left", "600 12px");
     // transmitter molecules in the cleft: more dots = more transmitter
     const n = Math.min(40, Math.round(N.N[s] * 14)), mx = (tx + px + (R) * Math.cos(ang)) / 2, my = (ty + py + R * Math.sin(ang)) / 2;
-    for (let i = 0; i < n; i++) { const a = i * 2.39, rr = 3 + 2.2 * Math.sqrt(i); c.fillStyle = SYN[s].ex ? "#ffd166" : "#ff9aa9"; c.beginPath(); c.arc(mx + rr * Math.cos(a), my + rr * Math.sin(a), 1.8, 0, 6.3); c.fill(); }
+    for (let i = 0; i < n; i++) { const a = i * 2.39, rr = 3 + 2.2 * Math.sqrt(i); LOOK.ball(c, mx + rr * Math.cos(a), my + rr * Math.sin(a), 2, SYN[s].ex ? "#ffd166" : "#ff9aa9"); }
   }
   TX(c, "dots in each gap = neurotransmitter in the synaptic cleft", 20, h - 14, "#8fa0bf", "left", "12px");
   ui.hud(`${N.out} action potentials · t = ${N.t.toFixed(0)} ms`);
 }
+/* A soft body silhouette (head, torso, arms and legs), drawn once for each stage height so the glowing organs sit inside it */
+function silhouette(h, top) { return LOOK.sprite(`body${Math.round(h)}`, 220, h, g => { const cx = 110;
+  const gr = g.createLinearGradient(cx - 80, 0, cx + 80, 0); gr.addColorStop(0, "#2a3a5e"); gr.addColorStop(0.45, "#3a4e78"); gr.addColorStop(1, "#1e2a46"); g.fillStyle = gr; g.strokeStyle = gr; g.lineCap = "round"; g.lineJoin = "round";
+  g.beginPath(); g.arc(cx, top + 50, 42, 0, 6.2832); g.fill(); g.fillRect(cx - 13, top + 88, 26, 22);                                   /* head and neck */
+  LOOK.rr(g, cx - 58, top + 104, 116, h - 120 - top - 104 + 30, 30); g.fill();                                                          /* torso */
+  g.lineWidth = 24; g.beginPath(); g.moveTo(cx - 52, top + 122); g.lineTo(cx - 82, h * 0.55); g.lineTo(cx - 88, h * 0.72); g.moveTo(cx + 52, top + 122); g.lineTo(cx + 82, h * 0.55); g.lineTo(cx + 88, h * 0.72); g.stroke();   /* arms */
+  g.lineWidth = 32; g.beginPath(); g.moveTo(cx - 28, h - 110); g.lineTo(cx - 42, h - 26); g.moveTo(cx + 28, h - 110); g.lineTo(cx + 42, h - 26); g.stroke();   /* legs */
+  g.globalCompositeOperation = "source-atop"; const hl = g.createRadialGradient(cx - 30, top + 30, 5, cx, h * 0.4, h * 0.7); hl.addColorStop(0, "rgba(255,255,255,.12)"); hl.addColorStop(1, "rgba(0,0,0,.25)"); g.fillStyle = hl; g.fillRect(0, 0, 220, h);
+}); }
 function drawBody(c, w, h) {
   // a simple figure with the two pathways: SAM (left, fast) and HPA (right, slow)
-  const cx = w * 0.3, top = 30, glow = (x, y, r, k, col, lab, al = "center") => { c.fillStyle = col; c.globalAlpha = 0.25 + 0.75 * Math.min(1, k); c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); c.globalAlpha = 1; if (lab) TX(c, lab, x + (al === "left" ? r + 6 : al === "right" ? -r - 6 : 0), y + (al === "center" ? r + 14 : 4), "#c9d4ea", al, "12px"); };
-  c.strokeStyle = "#3a4a6c"; c.lineWidth = 2; c.beginPath(); c.arc(cx, top + 50, 45, 0, 6.3); c.stroke(); c.beginPath(); c.moveTo(cx, top + 95); c.lineTo(cx, h - 120); c.moveTo(cx - 70, top + 140); c.lineTo(cx + 70, top + 140); c.moveTo(cx, h - 120); c.lineTo(cx - 50, h - 30); c.moveTo(cx, h - 120); c.lineTo(cx + 50, h - 30); c.stroke(); c.lineWidth = 1;
+  const cx = w * 0.3, top = 30, glow = (x, y, r, k, col, lab, al = "center") => { const a = 0.25 + 0.75 * Math.max(0, Math.min(1, k)); K.fx.stamp(c, K.fx.glow(col, r, { halo: 2.2 }), x, y, a * a); c.globalAlpha = a; LOOK.ball(c, x, y, r, col); c.globalAlpha = 1;   /* an organ: a shaded ball that glows when active */ if (lab) TX(c, lab, x + (al === "left" ? r + 6 : al === "right" ? -r - 6 : 0), y + (al === "center" ? r + 14 : 4), "#c9d4ea", al, "12px"); };
+  c.drawImage(silhouette(h, top), cx - 110, 0, 220, h);
   glow(cx, top + 48, 10, B.s, "#ffd166", "hypothalamus", "right"); glow(cx + 14, top + 66, 7, B.acth * 2, "#b388ff", "pituitary (ACTH)", "left");
   const hrB = heartRate(B, P), beat = 0.5 + 0.5 * Math.sin(performance.now() / 1000 * hrB / 60 * 2 * Math.PI);   // beats in real time
   glow(cx - 14, top + 165, 12 + 3 * beat, (hrB - 68) / 70, "#ff6b81", `heart ${hrB.toFixed(0)} bpm`, "right");

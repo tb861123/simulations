@@ -10,6 +10,58 @@
    The wave travels at the speed of sound v (about 343 m/s in air at 20 °C):
         v = f λ        (λ = wavelength, the distance between compressions)
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
 const whole = f => v => Math.abs(v - Math.round(v)) < 0.01 ? f(v) : "";
 // harmonic amplitudes (first 16) for each waveform: sine 1; square 1/n (odd); triangle ±1/n² (odd); sawtooth ±1/n (all)
 const SHAPES = { sine: "sine", square: "square", triangle: "triangle", saw: "sawtooth" };
@@ -122,20 +174,24 @@ async function play() { try { await audioOn(); stopSound(); playPartials(amps().
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// a loudspeaker cone seen side-on (inline SVG, decoded once)
+const SPEAKER = LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="52" height="168" viewBox="0 0 26 84"><defs><linearGradient id="c" x1="0" x2="1"><stop offset="0" stop-color="#3a4258"/><stop offset="1" stop-color="#8a93a8"/></linearGradient></defs><rect x="0" y="34" width="8" height="16" rx="2" fill="#555e72"/><path d="M8 32 L24 4 L24 80 L8 52Z" fill="url(#c)"/><rect x="22" y="2" width="4" height="80" rx="2" fill="#2a2f3c"/><ellipse cx="11" cy="42" rx="3" ry="8" fill="#20242e"/></svg>`);
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); const a = amps(), v = MEDIA[P.medium].v(P.T), lam = v / P.f;
   // the picture shows 3 wavelengths across the screen whatever the frequency, so the slowed-down time runs one cycle every 2 s
   const lamPx = (w - 80) / 3, ph = T0 * Math.PI, sc = SCALE[P.shape];
   const y0 = 60, hh = P.scope ? h * 0.42 : h * 0.55, rows = 9, cols = Math.round((w - 80) / 9);
   // air particles: displaced along the line by the waveform (exaggerated)
-  for (let rI = 0; rI < rows; rI++) for (let cI = 0; cI < cols; cI++) { const x0 = 40 + cI * 9 + (rI % 2) * 4.5, th = 2 * Math.PI * (x0 - 40) / lamPx - ph, d = P.amp * 0.85 * lamPx / (2 * Math.PI) * sc * a.reduce((s, q, i) => s - q * Math.cos((i + 1) * th) / (i + 1), 0); c.fillStyle = cI === Math.round(cols / 3) && rI === 4 ? "#ff6b81" : "#7fb8ff"; c.beginPath(); c.arc(x0 + d, y0 + 20 + rI * (hh - 40) / rows, 2.2, 0, 6.3); c.fill(); }
+  for (let rI = 0; rI < rows; rI++) for (let cI = 0; cI < cols; cI++) { const x0 = 40 + cI * 9 + (rI % 2) * 4.5, th = 2 * Math.PI * (x0 - 40) / lamPx - ph, d = P.amp * 0.85 * lamPx / (2 * Math.PI) * sc * a.reduce((s, q, i) => s - q * Math.cos((i + 1) * th) / (i + 1), 0); LOOK.ball(c, x0 + d, y0 + 20 + rI * (hh - 40) / rows, 2.6, cI === Math.round(cols / 3) && rI === 4 ? "#ff6b81" : "#7fb8ff"); }
+  // the loudspeaker on the left: its cone moves with the air next to it
+  { const d0 = P.amp * 0.85 * lamPx / (2 * Math.PI) * sc * a.reduce((s2, q, i) => s2 - q * Math.cos((i + 1) * -ph) / (i + 1), 0); LOOK.card(c, 4, y0 + 4, 22, hh - 28, { r: 5, fill: "#2a3142" }); c.save(); c.translate(Math.max(-4, Math.min(4, d0 * 0.25)), 0); LOOK.pic(c, SPEAKER, 10, y0 + (hh - 40) / 2 - 42 + 20, 26, 84); c.restore(); }
   // pressure graph under the particles
   const gy = y0 + hh + 66, gh = 40; c.strokeStyle = "rgba(255,255,255,.2)"; c.beginPath(); c.moveTo(40, gy); c.lineTo(w - 40, gy); c.stroke(); c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.beginPath(); for (let x = 40; x <= w - 40; x += 2) { const th = 2 * Math.PI * (x - 40) / lamPx - ph, p = P.amp * wave(P.shape, th, a); x === 40 ? c.moveTo(x, gy - p * gh) : c.lineTo(x, gy - p * gh); } c.stroke(); c.lineWidth = 1;
   TX(c, "pressure along the line (compressions above, rarefactions below)", 40, gy + gh + 16, "#ffd166", "left", "11px");
   c.strokeStyle = "#7ee787"; c.beginPath(); c.moveTo(40, y0 + 8); c.lineTo(40 + lamPx, y0 + 8); c.stroke(); TX(c, `one wavelength λ = ${lam >= 1 ? lam.toFixed(2) + " m" : (lam * 100).toFixed(1) + " cm"}`, 40 + lamPx / 2, y0 + 2, "#7ee787", "center", "11.5px");
   TX(c, `${P.f} Hz ${SHAPES[P.shape]} wave in ${MEDIA[P.medium].name}, travelling at ${v.toFixed(0)} m/s`, 14, 24, "#eef2f8", "left", "600 13px"); TX(c, "particles vibrate back and forth (follow the red one); the bunched regions are compressions", 14, y0 + hh + 14, "#8fa0bf", "left", "11px");
   if (P.scope) {
-    const sx = 40, sy = gy + gh + 30, sw = w - 80, sh = h - sy - 14, nx = 10, ny = 6; c.fillStyle = "#06140a"; c.fillRect(sx, sy, sw, sh); c.strokeStyle = "rgba(126,231,135,.2)";
+    const sx = 40, sy = gy + gh + 30, sw = w - 80, sh = h - sy - 14, nx = 10, ny = 6; LOOK.card(c, sx - 8, sy - 8, sw + 16, sh + 16, { r: 10, fill: "#3a4252", stroke: "#5a6476" }); const sg = c.createRadialGradient(sx + sw / 2, sy + sh / 2, 10, sx + sw / 2, sy + sh / 2, sw * 0.6); sg.addColorStop(0, "#0b2414"); sg.addColorStop(1, "#040d07"); c.fillStyle = sg; c.fillRect(sx, sy, sw, sh);   /* the oscilloscope: a metal case round a glowing green screen */ c.strokeStyle = "rgba(126,231,135,.2)";
     for (let i = 0; i <= nx; i++) { c.beginPath(); c.moveTo(sx + i * sw / nx, sy); c.lineTo(sx + i * sw / nx, sy + sh); c.stroke(); } for (let j = 0; j <= ny; j++) { c.beginPath(); c.moveTo(sx, sy + j * sh / ny); c.lineTo(sx + sw, sy + j * sh / ny); c.stroke(); }
     const volts = P.amp * 1.0; c.strokeStyle = "#7ee787"; c.lineWidth = 2; c.beginPath(); for (let i = 0; i <= sw; i++) { const tms = i / sw * nx * P.tb, th = 2 * Math.PI * P.f * tms / 1000, y = sy + sh / 2 - volts * wave(P.shape, th, a) / P.vdiv * sh / ny; i ? c.lineTo(sx + i, Math.max(sy, Math.min(sy + sh, y))) : c.moveTo(sx, y); } c.stroke(); c.lineWidth = 1;
     TX(c, `oscilloscope: ${P.tb} ms per square across, ${P.vdiv} V per square up (peak ${volts.toFixed(2)} V)`, sx + 4, sy + 14, "#7ee787", "left", "11px");
