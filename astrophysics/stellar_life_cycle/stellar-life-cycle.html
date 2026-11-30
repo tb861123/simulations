@@ -1163,20 +1163,31 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const T2 = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const fmtYears = y => y < 1e3 ? y.toFixed(0) + " years" : y < 1e6 ? (y / 1e3).toFixed(0) + " thousand years" : y < 1e9 ? (y / 1e6).toFixed(y < 1e7 ? 1 : 0) + " million years" : (y / 1e9).toFixed(2) + " billion years";
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// Starfields (two layers drifting at different speeds, for depth), a coloured nebula and glows are painted
+// ONCE with K.fx.sprite and copied each frame; nothing fancy is rebuilt per frame.
+const hashS = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+let drift = 0;
+function starLayer(w, h, L) { return K.fx.sprite("sl-stars|" + w + "|" + h + "|" + L, w, h, g => {
+  if (L === 0) { g.fillStyle = "#03050b"; g.fillRect(0, 0, w, h);
+    for (const [x, y, r, col] of [[0.2, 0.3, 0.5, "90,60,150"], [0.8, 0.7, 0.45, "40,90,150"], [0.6, 0.15, 0.35, "150,60,90"]]) { const n = g.createRadialGradient(x * w, y * h, 0, x * w, y * h, r * Math.max(w, h)); n.addColorStop(0, `rgba(${col},0.16)`); n.addColorStop(1, `rgba(${col},0)`); g.fillStyle = n; g.fillRect(0, 0, w, h); } }
+  for (let i = 0; i < (L ? 70 : 300); i++) { const r = L ? 1.3 : 0.7; g.fillStyle = `rgba(${215 + 40 * hashS(i + L)},${220 + 35 * hashS(i * 2 + L)},255,${((L ? 0.5 : 0.25) + 0.45 * hashS(i * 7 + L)).toFixed(2)})`; g.beginPath(); g.arc(hashS(i * 3 + L * 17) * w, hashS(i * 13 + L * 5) * h, r, 0, 6.3); g.fill(); }
+}); }
+const nebulaArt = K.fx.sprite("sl-neb", 400, 400, g => { for (let i = 0; i < 60; i++) { const a = hashS(i) * 6.283, d = 40 + 140 * hashS(i + 3), x = 200 + d * Math.cos(a), y = 200 + d * Math.sin(a) * 0.8, r = 30 + 50 * hashS(i + 7), col = hashS(i + 11) > 0.5 ? "120,220,255" : "255,120,170", n = g.createRadialGradient(x, y, 0, x, y, r); n.addColorStop(0, `rgba(${col},0.16)`); n.addColorStop(1, `rgba(${col},0)`); g.fillStyle = n; g.fillRect(0, 0, 400, 400); } });
 function drawLife(c, w, h) {
   const S = stateNow(), cx = w * 0.36, cy = h * 0.45, maxR = Math.min(w * 0.3, h * 0.38), rpx = K.clamp(12 + 38 * Math.log10(Math.max(S.R, 1e-5) * 1e5) / 1.5 - 60, 2, maxR);
-  // stars in the background
-  c.fillStyle = "rgba(255,255,255,0.5)"; for (let i = 0; i < 80; i++) c.fillRect((i * 97) % w, (i * 53) % h, 1.5, 1.5);
-  if (/nebula/i.test(S.name)) { const gr = c.createRadialGradient(cx, cy, 10, cx, cy, maxR); gr.addColorStop(0, "rgba(120,220,255,0)"); gr.addColorStop(0.6, "rgba(120,220,255,0.35)"); gr.addColorStop(0.8, "rgba(255,120,160,0.4)"); gr.addColorStop(1, "rgba(255,120,160,0)"); c.fillStyle = gr; c.beginPath(); c.arc(cx, cy, maxR, 0, 6.3); c.fill(); }
-  if (/Supernova/.test(S.name)) { for (let k = 0; k < 40; k++) { const a = k * 0.157, rr2 = maxR * (0.6 + 0.4 * Math.sin(k * 7)); c.strokeStyle = "rgba(255,220,150,0.5)"; c.lineWidth = 3; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + rr2 * Math.cos(a), cy + rr2 * Math.sin(a)); c.stroke(); } }
-  if (/Protostar/.test(S.name)) { c.fillStyle = "rgba(160,120,90,0.25)"; c.beginPath(); c.ellipse(cx, cy, maxR, maxR * 0.35, 0.3, 0, 6.3); c.fill(); }
-  if (/Black/.test(S.name)) { c.strokeStyle = "rgba(255,180,90,0.7)"; c.lineWidth = 6; c.beginPath(); c.ellipse(cx, cy, 60, 16, 0.2, 0, 6.3); c.stroke(); c.fillStyle = "#000"; c.beginPath(); c.arc(cx, cy, 14, 0, 6.3); c.fill(); }
+  // stars in the background: a far layer and a nearer layer that drifts faster (parallax)
+  if (ui.playing) drift += 0.15; for (const [L, sp] of [[0, 0.3], [1, 1]]) { const off = (drift * sp) % w; c.drawImage(starLayer(w, h, L), -off, 0, w, h); c.drawImage(starLayer(w, h, L), w - off, 0, w, h); }
+  if (/nebula/i.test(S.name)) { c.drawImage(nebulaArt, cx - maxR * 1.1, cy - maxR * 1.1, maxR * 2.2, maxR * 2.2); const gr = c.createRadialGradient(cx, cy, 10, cx, cy, maxR); gr.addColorStop(0, "rgba(120,220,255,0)"); gr.addColorStop(0.6, "rgba(120,220,255,0.2)"); gr.addColorStop(0.8, "rgba(255,120,160,0.25)"); gr.addColorStop(1, "rgba(255,120,160,0)"); c.fillStyle = gr; c.beginPath(); c.arc(cx, cy, maxR, 0, 6.3); c.fill(); }
+  if (/Supernova/.test(S.name)) { c.drawImage(nebulaArt, cx - maxR, cy - maxR, maxR * 2, maxR * 2); for (let k = 0; k < 40; k++) { const a = k * 0.157, rr2 = maxR * (0.6 + 0.4 * Math.sin(k * 7)); c.strokeStyle = "rgba(255,220,150,0.35)"; c.lineWidth = 3; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + rr2 * Math.cos(a), cy + rr2 * Math.sin(a)); c.stroke(); } K.fx.stamp(c, K.fx.glow("#fff0c8", 14, { halo: 5 }), cx, cy); }
+  if (/Protostar/.test(S.name)) { const pg = c.createRadialGradient(cx, cy, 0, cx, cy, maxR); pg.addColorStop(0, "rgba(220,160,110,0.5)"); pg.addColorStop(1, "rgba(120,80,60,0)"); c.save(); c.translate(cx, cy); c.rotate(0.3); c.scale(1, 0.35); c.fillStyle = pg; c.beginPath(); c.arc(0, 0, maxR, 0, 6.3); c.fill(); c.restore(); }
+  if (/Black/.test(S.name)) { const ag = c.createLinearGradient(cx - 60, 0, cx + 60, 0); ag.addColorStop(0, "rgba(255,120,60,0.8)"); ag.addColorStop(0.5, "rgba(255,230,160,0.95)"); ag.addColorStop(1, "rgba(255,120,60,0.8)"); c.strokeStyle = ag; c.lineWidth = 6; c.beginPath(); c.ellipse(cx, cy, 60, 16, 0.2, 0, 6.3); c.stroke(); K.fx.stamp(c, K.fx.glow("#ffb45a", 10, { halo: 3 }), cx, cy, 0.5); c.fillStyle = "#000"; c.beginPath(); c.arc(cx, cy, 14, 0, 6.3); c.fill(); }
   else { const col = bbColour(S.T), gr = c.createRadialGradient(cx, cy, rpx * 0.1, cx, cy, rpx * 1.4); gr.addColorStop(0, "#fff"); gr.addColorStop(0.5, col); gr.addColorStop(1, "rgba(0,0,0,0)"); c.fillStyle = gr; c.beginPath(); c.arc(cx, cy, rpx * 1.4, 0, 6.3); c.fill(); }
   // the core (a cutaway label)
   T2(c, S.name, cx, 40, "#eef2f8", "center", "700 18px"); T2(c, S.core, cx, 62, "#ffd166", "center", "13px");
   T2(c, `drawn size: ${S.R < 0.1 ? "magnified (much smaller than the Sun)" : S.R > 50 ? "shrunk (much bigger than the Sun)" : "sizes on a log scale"}`, cx, h - 70, "#7d8aa5", "center", "11px");
   // timeline of stages
-  const tx = 30, tw = w - 60, ty = h - 40; K2.forEach((k, i) => { const x = tx + tw * i / (K2.length - 1); c.fillStyle = i <= P.s ? "#ffd166" : "#3a4560"; c.beginPath(); c.arc(x, ty, 5, 0, 6.3); c.fill(); }); c.strokeStyle = "#3a4560"; c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx + tw, ty); c.stroke(); c.strokeStyle = "#ffd166"; c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx + tw * P.s / (K2.length - 1), ty); c.stroke();
+  const tx = 30, tw = w - 60, ty = h - 40; K2.forEach((k, i) => { const x = tx + tw * i / (K2.length - 1); if (i <= P.s) K.fx.stamp(c, K.fx.glow("#ffd166", 4), x, ty); else { c.fillStyle = "#3a4560"; c.beginPath(); c.arc(x, ty, 5, 0, 6.3); c.fill(); } }); c.strokeStyle = "#3a4560"; c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx + tw, ty); c.stroke(); c.strokeStyle = "#ffd166"; c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx + tw * P.s / (K2.length - 1), ty); c.stroke();
   // side panel: numbers
   const x = w * 0.7; let y = 120; const L2 = (s, col = "#eef2f8", f = "13px") => { T2(c, s, x, y, col, "left", f); y += 22; };
   L2(`${P.M} × the Sun's mass`, "#eef2f8", "600 14px"); L2(`age ${fmtYears(S.age)}`); L2(`L = ${bigNum(S.L)} × the Sun`); L2(`T = ${Math.round(S.T).toLocaleString()} K`); L2(`R = ${K.sig(S.R, 3)} × the Sun`); y += 6; L2(`ends as: ${remnant(P.M)}`, "#c58cff", "600 13px");
@@ -1203,13 +1214,13 @@ function drawHR(c, w, h) {
   c.strokeStyle = "#7d8aa5"; c.lineWidth = 1; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0, y1); c.lineTo(x1, y1); c.stroke();
   for (const T of [30000, 10000, 6000, 4000, 3000]) T2(c, T.toLocaleString(), X(T), y1 + 16, "#7d8aa5", "center", "10.5px"); for (let e = -4; e <= 6; e += 2) T2(c, { "-4": "10⁻⁴", "-2": "10⁻²", "0": "1", "2": "10²", "4": "10⁴", "6": "10⁶" }[e], x0 - 6, Y(Math.pow(10, e)) + 4, "#7d8aa5", "right", "10.5px");
   T2(c, "surface temperature (K): hot on the left", (x0 + x1) / 2, y1 + 34, "#aab6cc", "center", "11.5px"); c.save(); c.translate(16, (y0 + y1) / 2); c.rotate(-Math.PI / 2); T2(c, "luminosity (× the Sun)", 0, 0, "#aab6cc", "center", "11.5px"); c.restore();
-  for (const [nm, L, T, cl] of CAT) { c.fillStyle = bbColour(T); c.beginPath(); c.arc(X(T), Y(L), 4.5, 0, 6.3); c.fill(); T2(c, nm, X(T) + 7, Y(L) + 4, "#aab6cc", "left", "10.5px"); }
+  for (const [nm, L, T, cl] of CAT) { K.fx.stamp(c, K.fx.glow(bbColour(T), 3.5), X(T), Y(L)); T2(c, nm, X(T) + 7, Y(L) + 4, "#aab6cc", "left", "10.5px"); }
   // tracks: kept ones faint, this star bright, up to the present stage
   const track = (k, upto, col, wd) => { c.strokeStyle = col; c.lineWidth = wd; c.beginPath(); let first = true; for (let s = 0; s <= upto; s += 0.05) { const i = Math.min(Math.floor(s), k.length - 2), f = s - i; if (i < 0 || !k[i + 1]) break; const a = k[i], b = k[i + 1]; if (/Neutron|Black|Supernova/.test(b[0])) break; const L = Math.pow(10, Math.log10(a[2]) + (Math.log10(b[2]) - Math.log10(a[2])) * f), T = Math.pow(10, Math.log10(a[3]) + (Math.log10(b[3]) - Math.log10(a[3])) * f); if (T > 40000 || T < 2500) { first = true; continue; } first ? c.moveTo(X(T), Y(L)) : c.lineTo(X(T), Y(L)); first = false; } c.stroke(); };
   kept.forEach((q, i) => track(q.k, q.k.length - 1, ["#7d8aa5", "#9a86c9", "#c98686", "#86b7c9"][i], 1.5)); track(K2, P.s, "#ffd166", 2.5);
-  const S = stateNow(); if (S.T <= 40000 && S.T >= 2500 && S.L > 1e-5) { c.fillStyle = "#fff"; c.beginPath(); c.arc(X(S.T), Y(S.L), 7, 0, 6.3); c.fill(); T2(c, S.name, X(S.T) + 10, Y(S.L) - 8, "#ffd166", "left", "600 12px"); }
+  const S = stateNow(); if (S.T <= 40000 && S.T >= 2500 && S.L > 1e-5) { K.fx.stamp(c, K.fx.glow("#ffffff", 6), X(S.T), Y(S.L)); T2(c, S.name, X(S.T) + 10, Y(S.L) - 8, "#ffd166", "left", "600 12px"); }
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#04060c"; c.fillRect(0, 0, w, h); ({ life: drawLife, spec: drawSpec, hr: drawHR })[P.mode](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#04060c"; c.fillRect(0, 0, w, h); if (P.mode === "hr") c.drawImage(starLayer(w, h, 0), 0, 0, w, h); ({ life: drawLife, spec: drawSpec, hr: drawHR })[P.mode](c, w, h); K.fx.vignette(c, w, h, 0.35); }
 
 // ---------------- The loop ----------------
 let frame = 0;

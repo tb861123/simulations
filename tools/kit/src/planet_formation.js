@@ -201,31 +201,49 @@ let geo = { cx: 0, cy: 0, R: 1, max: 16 };
 function rpx(a) { const { R, max } = geo; return P.view === "log" ? R * Math.max(0, Math.log(a / 0.25) / Math.log(max / 0.25)) : R * a / max; }
 function posOf(b) { const E = b.ph, rr = b.a * (1 - b.e * Math.cos(E)), nu = 2 * Math.atan2(Math.sqrt(1 + b.e) * Math.sin(E / 2), Math.sqrt(1 - b.e) * Math.cos(E / 2)) + b.pe, k = rpx(rr); return [geo.cx + k * Math.cos(nu), geo.cy + k * Math.sin(nu)]; }
 K.pointer(cv.el, { down: (x, y) => { let best = null, bd = 300; for (const b of sys.B) { const [px, py] = posOf(b), d = (px - x) ** 2 + (py - y) ** 2; if (d < bd) { bd = d; best = b; } } picked = best; } });
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// The starry background and a dusty, spiral-streaked disc texture are painted ONCE (K.fx.sprite) and
+// copied each frame; the disc picture turns slowly and fades as the gas disappears.
+const hashP = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+function starsArt(w, h) { return K.fx.sprite("pf-stars|" + w + "|" + h, w, h, g => {
+  g.fillStyle = "#03050b"; g.fillRect(0, 0, w, h);
+  // a faint band of the Milky Way across the background
+  g.save(); g.translate(w / 2, h / 2); g.rotate(-0.5); const mw = g.createLinearGradient(0, -h * 0.25, 0, h * 0.25); mw.addColorStop(0, "rgba(120,130,190,0)"); mw.addColorStop(0.5, "rgba(120,130,190,0.08)"); mw.addColorStop(1, "rgba(120,130,190,0)"); g.fillStyle = mw; g.fillRect(-w, -h * 0.25, 2 * w, h * 0.5); g.restore();
+  for (let i = 0; i < 420; i++) { const b = hashP(i * 5), r = b > 0.97 ? 1.6 : b > 0.85 ? 1.1 : 0.7; g.fillStyle = `rgba(${200 + 55 * hashP(i)},${210 + 40 * hashP(i + 1)},255,${(0.2 + 0.6 * hashP(i * 7)).toFixed(2)})`; g.beginPath(); g.arc(hashP(i * 3) * w, hashP(i * 11) * h, r, 0, 6.3); g.fill(); }
+}); }
+const discTex = K.fx.sprite("pf-disc", 512, 512, g => {
+  const gr = g.createRadialGradient(256, 256, 0, 256, 256, 256); gr.addColorStop(0, "rgba(255,200,140,0.85)"); gr.addColorStop(0.25, "rgba(230,150,100,0.45)"); gr.addColorStop(0.6, "rgba(170,100,110,0.2)"); gr.addColorStop(1, "rgba(100,60,90,0)"); g.fillStyle = gr; g.fillRect(0, 0, 512, 512);
+  // dark dust lanes winding out in spirals, and brighter clumps of dust
+  g.lineCap = "round"; for (let k = 0; k < 7; k++) { g.strokeStyle = `rgba(30,10,20,${(0.12 + 0.1 * hashP(k)).toFixed(2)})`; g.lineWidth = 4 + 8 * hashP(k + 3); g.beginPath(); for (let t = 0; t < 1; t += 0.02) { const r = 30 + 220 * t, a = k * 0.9 + t * 4; g.lineTo(256 + r * Math.cos(a), 256 + r * Math.sin(a)); } g.stroke(); }
+  for (let i = 0; i < 160; i++) { const r = 40 + 200 * Math.sqrt(hashP(i)), a = hashP(i + 9) * 6.283; g.fillStyle = `rgba(255,220,180,${(0.05 + 0.1 * hashP(i + 2)).toFixed(2)})`; g.beginPath(); g.arc(256 + r * Math.cos(a), 256 + r * Math.sin(a), 2 + 6 * hashP(i + 5), 0, 6.3); g.fill(); }
+});
+let discAng = 0;
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#04060d"; c.fillRect(0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(starsArt(w, h), 0, 0, w, h); if (ui.playing) discAng += 0.002;
   geo.cx = w * 0.5; geo.cy = h * 0.52; geo.R = Math.min(w * 0.47, h * 0.46); geo.max = P.view === "inner" ? 3 : P.rOut * 1.08;
   const gnow = gasNow(sys), sc = Math.sqrt(P.star ** 4);
   // the gas disc: a glow that fades as the gas disappears
-  if (gnow > 0.01) { const gr = c.createRadialGradient(geo.cx, geo.cy, 0, geo.cx, geo.cy, rpx(Math.min(GAS_OUT, geo.max * 1.5))); gr.addColorStop(0, `rgba(255,190,120,${0.35 * gnow})`); gr.addColorStop(0.5, `rgba(200,120,90,${0.16 * gnow})`); gr.addColorStop(1, "rgba(120,70,80,0)"); c.fillStyle = gr; c.beginPath(); c.arc(geo.cx, geo.cy, rpx(Math.min(GAS_OUT, geo.max * 1.5)), 0, 6.3); c.fill(); }
+  if (gnow > 0.01) { const rr = rpx(Math.min(GAS_OUT, geo.max * 1.5)); c.save(); c.translate(geo.cx, geo.cy); c.rotate(discAng); c.globalAlpha = Math.min(1, 0.75 * gnow); c.drawImage(discTex, -rr, -rr, 2 * rr, 2 * rr); c.restore(); c.globalAlpha = 1; }
   // habitable zone and frost line
   c.strokeStyle = "rgba(127,227,160,0.16)"; c.lineWidth = Math.max(2, rpx(1.4 * sc) - rpx(0.95 * sc)); c.beginPath(); c.arc(geo.cx, geo.cy, (rpx(1.4 * sc) + rpx(0.95 * sc)) / 2, 0, 6.3); c.stroke(); c.lineWidth = 1;
   c.setLineDash([6, 5]); c.strokeStyle = "#7fc8ff"; c.beginPath(); c.arc(geo.cx, geo.cy, rpx(sys.frost), 0, 6.3); c.stroke(); c.setLineDash([]);
   TX(c, `frost line ${sys.frost.toFixed(1)} AU`, geo.cx + rpx(sys.frost) * 0.71 + 4, geo.cy - rpx(sys.frost) * 0.71 - 4, "#7fc8ff", "left", "11px");
   TX(c, "habitable zone", geo.cx, geo.cy - rpx(1.17 * sc) - Math.max(3, (rpx(1.4 * sc) - rpx(0.95 * sc)) / 2) - 3, "#7fe3a0", "center", "10.5px");
   // the star
-  const sg = c.createRadialGradient(geo.cx, geo.cy, 0, geo.cx, geo.cy, 14); sg.addColorStop(0, "#fff"); sg.addColorStop(0.4, P.star < 0.7 ? "#ff9a5a" : P.star > 1.2 ? "#cfe0ff" : "#ffe08a"); sg.addColorStop(1, "rgba(255,200,120,0)"); c.fillStyle = sg; c.beginPath(); c.arc(geo.cx, geo.cy, 14, 0, 6.3); c.fill();
+  { const scol = P.star < 0.7 ? "#ff9a5a" : P.star > 1.2 ? "#cfe0ff" : "#ffe08a"; K.fx.stamp(c, K.fx.glow(scol, 6, { halo: 6 }), geo.cx, geo.cy); K.fx.stamp(c, K.fx.glow("#ffffff", 3.5, { halo: 2 }), geo.cx, geo.cy); }
   // orbits and bodies
   for (const b of sys.B) {
     const k = kindOf(b), col = COL[k];
     if (P.orbits && (b.m > 0.6 || b === picked) && b.a * (1 - b.e) < geo.max * 1.3) { c.strokeStyle = b === picked ? "#ffd166" : col + "44"; c.beginPath(); for (let i = 0; i <= 48; i++) { const E = i / 48 * 6.283, rr = b.a * (1 - b.e * Math.cos(E)), nu = 2 * Math.atan2(Math.sqrt(1 + b.e) * Math.sin(E / 2), Math.sqrt(1 - b.e) * Math.cos(E / 2)) + b.pe, kk = rpx(rr), x = geo.cx + kk * Math.cos(nu), y = geo.cy + kk * Math.sin(nu); i ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); }
     const [x, y] = posOf(b); if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
-    const rad = Math.min(15, 1.6 + 2.2 * Math.cbrt(b.m)); c.fillStyle = col; c.beginPath(); c.arc(x, y, rad, 0, 6.3); c.fill();
+    const rad = Math.min(15, 1.6 + 2.2 * Math.cbrt(b.m)); K.fx.stamp(c, K.fx.ball(col, rad, { shadow: 0 }), x, y);   /* a shaded ball, lit from the top left */
     if (k === "gas giant") { c.strokeStyle = "rgba(120,60,20,0.6)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x - rad * 0.9, y - rad * 0.3); c.lineTo(x + rad * 0.9, y - rad * 0.3); c.moveTo(x - rad * 0.9, y + rad * 0.35); c.lineTo(x + rad * 0.9, y + rad * 0.35); c.stroke(); c.lineWidth = 1; }
     if (b === picked) { c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.beginPath(); c.arc(x, y, rad + 4, 0, 6.3); c.stroke(); c.lineWidth = 1; }
     if (b.m > 3 || b === picked) TX(c, b.m >= 10 ? b.m.toFixed(0) + " M⊕" : b.m.toFixed(1) + " M⊕", x + rad + 3, y - rad - 1, "#cfd8ea", "left", "10.5px");
   }
   // collisions (flash) and ejections (streak outwards)
-  for (const f of flashes) { const al = 1 - f.age; if (al <= 0) continue; if (f.kind === "eject") { c.strokeStyle = `rgba(200,160,255,${al})`; c.beginPath(); c.moveTo(f.x, f.y); c.lineTo(f.x + (f.x - geo.cx) * f.age * 0.6, f.y + (f.y - geo.cy) * f.age * 0.6); c.stroke(); } else { c.strokeStyle = f.kind === "giant" ? `rgba(255,120,80,${al})` : `rgba(255,230,160,${al})`; c.lineWidth = 2; c.beginPath(); c.arc(f.x, f.y, 4 + f.age * (f.kind === "giant" ? 26 : 12), 0, 6.3); c.stroke(); c.lineWidth = 1; } }
+  for (const f of flashes) { const al = 1 - f.age; if (al <= 0) continue; if (f.kind === "eject") { c.strokeStyle = `rgba(200,160,255,${al})`; c.beginPath(); c.moveTo(f.x, f.y); c.lineTo(f.x + (f.x - geo.cx) * f.age * 0.6, f.y + (f.y - geo.cy) * f.age * 0.6); c.stroke(); } else { K.fx.stamp(c, K.fx.glow(f.kind === "giant" ? "#ff7850" : "#ffe6a0", f.kind === "giant" ? 5 : 3), f.x, f.y, al); c.strokeStyle = f.kind === "giant" ? `rgba(255,120,80,${al})` : `rgba(255,230,160,${al})`; c.lineWidth = 2; c.beginPath(); c.arc(f.x, f.y, 4 + f.age * (f.kind === "giant" ? 26 : 12), 0, 6.3); c.stroke(); c.lineWidth = 1; } }
+  K.fx.vignette(c, w, h, 0.35);
   // scale bar and key
   const bar = P.view === "log" ? null : (geo.max > 6 ? 5 : 1); if (bar) { c.strokeStyle = "#cfd8ea"; c.beginPath(); c.moveTo(16, h - 16); c.lineTo(16 + rpx(bar), h - 16); c.stroke(); TX(c, bar + " AU", 16, h - 22, "#cfd8ea", "left", "11px"); } else TX(c, "log scale: 0.3 · 1 · 3 · 10 AU rings", 16, h - 16, "#cfd8ea", "left", "11px");
   if (P.view === "log") for (const a of [1, 3, 10]) { c.strokeStyle = "rgba(255,255,255,0.08)"; c.beginPath(); c.arc(geo.cx, geo.cy, rpx(a), 0, 6.3); c.stroke(); }

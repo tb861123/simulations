@@ -131,24 +131,51 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// Sky, distant hills, cloud and building pictures are painted ONCE (K.fx.sprite, cached by size) and copied.
+const hashW = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+function skyArt(w, h, gy) { return K.fx.sprite("wi-sky|" + w + "|" + h, w, h, g => {
+  const sk = g.createLinearGradient(0, 0, 0, gy); sk.addColorStop(0, "#0c1832"); sk.addColorStop(1, "#3a5a80"); g.fillStyle = sk; g.fillRect(0, 0, w, h);
+  const sn = g.createRadialGradient(w * 0.86, 50, 4, w * 0.86, 50, 160); sn.addColorStop(0, "rgba(255,236,170,0.9)"); sn.addColorStop(0.08, "rgba(255,220,140,0.55)"); sn.addColorStop(0.4, "rgba(255,200,120,0.1)"); sn.addColorStop(1, "rgba(255,200,120,0)"); g.fillStyle = sn; g.fillRect(0, 0, w, h);
+  for (const [base, amp, col] of [[gy - 70, 40, "#2c4664"], [gy - 40, 28, "#2a4a48"]]) { g.fillStyle = col; g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 10) g.lineTo(x, base - amp * (0.5 + 0.5 * Math.sin(x / 90 + amp) * Math.cos(x / 37))); g.lineTo(w, h); g.fill(); }
+  const gd = g.createLinearGradient(0, gy, 0, h); gd.addColorStop(0, "#3a4a30"); gd.addColorStop(1, "#1c2418"); g.fillStyle = gd; g.fillRect(0, gy + 40, w, h);
+}); }
+const cloudW = K.fx.sprite("wi-cloud", 140, 60, g => {
+  // overlapping solid puffs, then shaded from a white top to a grey base (drawn only where the puffs are)
+  g.fillStyle = "#e4eaf3"; for (let k2 = 0; k2 < 8; k2++) { const x = 22 + 96 * hashW(k2), y = 36 + 6 * hashW(k2 + 4), r = 11 + 10 * hashW(k2 + 8); g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); }
+  for (let x = 30; x <= 110; x += 10) { g.beginPath(); g.arc(x, 42, 9, 0, 6.3); g.fill(); } g.globalCompositeOperation = "source-atop"; const sg = g.createLinearGradient(0, 14, 0, 52); sg.addColorStop(0, "#ffffff"); sg.addColorStop(1, "#8c98ac"); g.fillStyle = sg; g.fillRect(0, 0, 140, 60); g.globalCompositeOperation = "source-over";
+});
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); if (!run) return;
   const i = Math.min(run.m.length - 1, Math.floor(k)), M = run.m[i], yr = run.years[M.y];
-  // sky and rain
-  const rainy = Math.min(1, M.P / 120); c.fillStyle = `rgba(140,160,190,${0.15 + 0.5 * rainy})`; for (let n = 0; n < 5; n++) { c.beginPath(); c.ellipse(80 + n * 120, 60, 60, 22, 0, 0, 6.3); c.fill(); }
+  c.drawImage(skyArt(w, h, h * 0.55), 0, 0, w, h);
+  // sky and rain: the clouds thicken and darken the wetter the month
+  const rainy = Math.min(1, M.P / 120);
+  for (let n = 0; n < 5; n++) { c.globalAlpha = 0.25 + 0.6 * rainy; c.drawImage(cloudW, 10 + n * 120, 30, 140, 60); } c.globalAlpha = 1;
+  if (rainy > 0.4) { c.fillStyle = `rgba(20,26,40,${(0.35 * (rainy - 0.4)).toFixed(3)})`; c.fillRect(0, 0, w, h * 0.55); }
   c.strokeStyle = "rgba(120,180,255,.6)"; for (let n = 0; n < Math.round(rainy * 60); n++) { const x = 30 + ((n * 97 + i * 13) % (w * 0.6)), y = 85 + ((n * 41 + i * 29) % 80); c.beginPath(); c.moveTo(x, y); c.lineTo(x - 3, y + 9); c.stroke(); }
   // catchment hills with soil moisture colour, the river, the reservoir behind the dam, the city and farms
   const gy = h * 0.55, soilCol = `hsl(${30 + 90 * M.S / SOIL},45%,${25 + 10 * M.S / SOIL}%)`; c.fillStyle = soilCol; c.beginPath(); c.moveTo(0, gy); c.quadraticCurveTo(w * 0.18, gy - 90, w * 0.36, gy - 20); c.lineTo(w * 0.36, h); c.lineTo(0, h); c.fill();
+  // relief shading on the hill (lit from the upper right, towards the Sun) and a few trees on its crest
+  { const hg = c.createLinearGradient(0, gy - 90, w * 0.36, h); hg.addColorStop(0, "rgba(0,0,0,0.3)"); hg.addColorStop(0.45, "rgba(255,255,255,0.08)"); hg.addColorStop(1, "rgba(0,0,0,0.4)"); c.fillStyle = hg; c.fill(); }
+  for (let n = 0; n < 9; n++) { const u = 0.08 + n * 0.1, x = w * 0.36 * u, y = (1 - u) * (1 - u) * gy + 2 * (1 - u) * u * (gy - 90) + u * u * (gy - 20); c.fillStyle = "#3b2a1c"; c.fillRect(x - 1.5, y - 8, 3, 8); K.fx.stamp(c, K.fx.ball(M.S / SOIL > 0.4 ? "#2f7d3c" : "#7a7a3c", 7, { shadow: 0 }), x, y - 12); }
   TX(c, `soil water ${M.S.toFixed(0)} of 100 mm`, 20, gy + 30, "#eef2f8", "left", "12px");
   if (P.upstream > 0) { c.fillStyle = "#555"; c.fillRect(w * 0.2, gy - 50, 10, 40); TX(c, `upstream dam takes ${(P.upstream * 100).toFixed(0)}%`, w * 0.2 - 40, gy - 56, "#ffb454", "left", "11px"); }
   c.strokeStyle = "rgba(90,170,255,.8)"; c.lineWidth = 2 + Math.min(10, M.surplus / 8); c.beginPath(); c.moveTo(w * 0.1, gy + 10); c.quadraticCurveTo(w * 0.28, gy + 60, w * 0.4, gy + 40); c.stroke(); c.lineWidth = 1;
-  const rx = w * 0.4, rw = w * 0.22, rtop = gy - 20, rbot = gy + 120; c.strokeStyle = "#8fa0bf"; c.strokeRect(rx, rtop, rw, rbot - rtop); c.fillStyle = M.level < 0.15 ? "#c0392b" : M.level < 0.3 ? "#d98b2b" : "#2f6fb0"; c.fillRect(rx, rbot - (rbot - rtop) * M.level, rw, (rbot - rtop) * M.level);
-  c.fillStyle = "#6b7590"; c.fillRect(rx + rw, rtop - 5, 12, rbot - rtop + 5); TX(c, `reservoir ${(100 * M.level).toFixed(0)}% full`, rx + rw / 2, rtop - 10, "#eef2f8", "center", "600 13px");
+  const rx = w * 0.4, rw = w * 0.22, rtop = gy - 20, rbot = gy + 120;   // the reservoir: a valley cut-away, water darkening with depth, a dry "bathtub ring" above it, a concrete dam
+  { const vg = c.createLinearGradient(0, rtop, 0, rbot); vg.addColorStop(0, "#5a4a36"); vg.addColorStop(1, "#2e2618"); c.fillStyle = vg; c.fillRect(rx, rtop, rw, rbot - rtop); }
+  c.strokeStyle = "#8fa0bf"; c.strokeRect(rx, rtop, rw, rbot - rtop);
+  { const wl = rbot - (rbot - rtop) * M.level, base = M.level < 0.15 ? [192, 57, 43] : M.level < 0.3 ? [217, 139, 43] : [47, 111, 176], wg = c.createLinearGradient(0, wl, 0, rbot); wg.addColorStop(0, `rgb(${base.map(v => Math.min(255, v + 40)).join()})`); wg.addColorStop(1, `rgb(${base.map(v => v * 0.55 | 0).join()})`); c.fillStyle = wg; c.fillRect(rx, wl, rw, (rbot - rtop) * M.level);
+    c.fillStyle = "rgba(255,255,255,0.35)"; c.fillRect(rx, wl, rw, 1.5); c.fillStyle = "rgba(230,220,190,0.25)"; c.fillRect(rx, Math.max(rtop, wl - 10), rw, Math.min(10, wl - rtop)); }
+  { const dg = c.createLinearGradient(rx + rw, 0, rx + rw + 12, 0); dg.addColorStop(0, "#9aa3b8"); dg.addColorStop(1, "#4e5670"); c.fillStyle = dg; } c.fillRect(rx + rw, rtop - 5, 12, rbot - rtop + 5); TX(c, `reservoir ${(100 * M.level).toFixed(0)}% full`, rx + rw / 2, rtop - 10, "#eef2f8", "center", "600 13px");
   if (M.cut > 0) TX(c, M.cut > 0.3 ? "⚠ Level 2 restrictions: 45% cut" : "Level 1 restrictions: 20% cut", rx + rw / 2, rbot + 20, "#ffb454", "center", "600 12px"); if (M.short > 0.01) TX(c, "DAY ZERO: taps dry", rx + rw / 2, rbot + 38, "#ff6b81", "center", "600 14px");
   // city and farms
-  const cx = w * 0.7; for (let n = 0; n < 7; n++) { const bh = 30 + (n * 37) % 50; c.fillStyle = "#4a5577"; c.fillRect(cx + n * 26, gy + 60 - bh, 20, bh); } TX(c, `${M.pop.toFixed(1)} million people`, cx, gy + 80, "#cfd8ea", "left", "12px");
-  c.fillStyle = `hsl(${60 + 50 * (1 - Math.min(1, M.deficit / 80))},40%,35%)`; c.fillRect(cx, gy + 95, 180, 30); TX(c, M.deficit > 5 ? `farms short of ${M.deficit.toFixed(0)} mm` : "farms watered by rain", cx, gy + 140, "#cfd8ea", "left", "11.5px");
+  // the city: buildings with a lit face, a shaded side and lit windows (they light up at night in dry spells too)
+  const cx = w * 0.7; for (let n = 0; n < 7; n++) { const bh = 30 + (n * 37) % 50, bx = cx + n * 26, by = gy + 60 - bh; c.fillStyle = "#4a5577"; c.fillRect(bx, by, 20, bh); c.fillStyle = "#363f5a"; c.fillRect(bx + 14, by, 6, bh); c.fillStyle = "#6a76a0"; c.fillRect(bx, by, 20, 2);
+    c.fillStyle = "rgba(255,220,140,0.55)"; for (let r2 = by + 6; r2 < gy + 54; r2 += 8) for (let q = 0; q < 2; q++) if (hashW(n * 31 + r2 + q) > 0.45) c.fillRect(bx + 3 + q * 6, r2, 3, 3); } TX(c, `${M.pop.toFixed(1)} million people`, cx, gy + 80, "#cfd8ea", "left", "12px");
+  c.fillStyle = `hsl(${60 + 50 * (1 - Math.min(1, M.deficit / 80))},40%,35%)`; c.fillRect(cx, gy + 95, 180, 30); c.strokeStyle = "rgba(0,0,0,0.25)"; for (let q = 1; q < 12; q++) { c.beginPath(); c.moveTo(cx + q * 15, gy + 95); c.lineTo(cx + q * 15 - 6, gy + 125); c.stroke(); } TX(c, M.deficit > 5 ? `farms short of ${M.deficit.toFixed(0)} mm` : "farms watered by rain", cx, gy + 140, "#cfd8ea", "left", "11.5px");
   if (P.desal > 0) { c.fillStyle = "#8fa0bf"; c.fillRect(w - 70, gy - 10, 50, 30); TX(c, "desal", w - 45, gy + 32, "#cfd8ea", "center", "11px"); }
+  K.fx.vignette(c, w, h, 0.3);
   TX(c, `${BASINS[P.pre].name} · year ${M.y + 1}, ${MON[M.m]}`, 20, h - 14, "#eef2f8", "left", "600 13px");
   TX(c, `rain ${M.P.toFixed(0)} mm · PET ${M.pet.toFixed(0)} mm · actual ET ${M.aet.toFixed(0)} mm · surplus ${M.surplus.toFixed(0)} mm`, w - 16, h - 14, "#aab6cc", "right", "11.5px");
   ui.hud("");
