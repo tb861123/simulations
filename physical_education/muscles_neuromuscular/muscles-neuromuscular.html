@@ -1039,6 +1039,58 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    strong contraction, make the muscle relax (autogenic inhibition), which
    PNF stretching uses to gain range.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
 const TYPES = { I: { name: "Slow oxidative (type I)", col: "#ff6b81", twitch: 0.11, force: 1, fat: 0.0005, rec: 0.01 }, IIa: { name: "Fast oxidative glycolytic (type IIa)", col: "#c4a1ff", twitch: 0.05, force: 3, fat: 0.006, rec: 0.02 }, IIx: { name: "Fast glycolytic (type IIx)", col: "#f5f5f5", twitch: 0.035, force: 6, fat: 0.03, rec: 0.03 } };
 // a single twitch: force rises and falls with time-to-peak tp (s): f(t) = (t/tp) e^(1 − t/tp)
 const twitch = (t, tp) => t <= 0 ? 0 : (t / tp) * Math.exp(1 - t / tp);
@@ -1141,12 +1193,14 @@ function draw(dt) {
   if (P.view === "unit") { const T = TYPES[P.ftype];
     // a motor neurone to a bundle of fibres; impulses run down the axon
     TX(c, `One ${T.name} motor unit`, 24, 34, "#eef2f8", "left", "600 15px");
-    c.fillStyle = "#ffd166"; c.beginPath(); c.arc(70, 90, 18, 0, 6.3); c.fill(); TX(c, "motor neurone", 70, 124, "#8fa0bf", "center", "11px");
+    c.strokeStyle = "#c9a24a"; c.lineWidth = 2; c.lineCap = "round"; for (let d = 0; d < 7; d++) { const a = 1.3 + d * 0.62; c.beginPath(); c.moveTo(70, 90); c.quadraticCurveTo(70 + 24 * Math.cos(a), 90 + 24 * Math.sin(a), 70 + 32 * Math.cos(a + 0.25), 90 + 32 * Math.sin(a + 0.25)); c.stroke(); } c.lineCap = "butt";   /* dendrites */
+    LOOK.ball(c, 70, 90, 18, "#ffd166"); LOOK.ball(c, 70, 90, 6, "#b8862a"); TX(c, "motor neurone", 70, 124, "#8fa0bf", "center", "11px");
     c.strokeStyle = "#ffd166"; c.lineWidth = 3; c.beginPath(); c.moveTo(88, 90); c.lineTo(w * 0.42, 90); c.stroke(); c.lineWidth = 1;
-    if (P.freq > 0) { const period = 1 / P.freq, slow = 4; for (let k = 0; k < 8; k++) { const ph = ((t / slow) % period) / period, x = 88 + ((ph + k / 8 * 0) % 1) * (w * 0.42 - 88); if (k === 0) { c.fillStyle = "#fff"; c.beginPath(); c.arc(x, 90, 5, 0, 6.3); c.fill(); } } }
+    for (let mx = 100; mx < w * 0.42 - 24; mx += 34) LOOK.card(c, mx, 84, 28, 12, { r: 6, fill: "#e8dcc0", blur: 4, dy: 2, alpha: 0.35 });   /* the myelin sheath around the axon */
+    if (P.freq > 0) { const period = 1 / P.freq, slow = 4; for (let k = 0; k < 8; k++) { const ph = ((t / slow) % period) / period, x = 88 + ((ph + k / 8 * 0) % 1) * (w * 0.42 - 88); if (k === 0) K.fx.stamp(c, K.fx.glow("#fff3c4", 4), x, 90); } }
     // fibres contract with the current force
     const pts = unitForce(P.freq, T.twitch, 1), idx = Math.floor(((t / 4) % 1) / 0.002), F = pts[Math.min(pts.length - 1, idx)][1] / 4;
-    for (let k = 0; k < 6; k++) { const y = 60 + k * 14, len = (w * 0.38) * (1 - 0.18 * F); c.fillStyle = T.col; c.globalAlpha = 0.85; c.fillRect(w * 0.42 + 10, y, len, 9); c.globalAlpha = 1; c.strokeStyle = "#ffd166"; c.beginPath(); c.moveTo(w * 0.42, 90); c.lineTo(w * 0.42 + 10, y + 4); c.stroke(); }
+    for (let k = 0; k < 6; k++) { const y = 60 + k * 14, len = (w * 0.38) * (1 - 0.18 * F); LOOK.card(c, w * 0.42 + 10, y, len, 9, { r: 4.5, fill: T.col, blur: 4, dy: 2, alpha: 0.4, lift: 0.25 }); c.strokeStyle = "rgba(0,0,0,.18)"; c.lineWidth = 1; for (let sx = w * 0.42 + 16; sx < w * 0.42 + 6 + len; sx += 6 * (1 - 0.18 * F)) { c.beginPath(); c.moveTo(sx, y + 1); c.lineTo(sx, y + 8); c.stroke(); }   /* a fibre: a shaded cylinder with striations that bunch up as it shortens */ c.strokeStyle = "#ffd166"; c.beginPath(); c.moveTo(w * 0.42, 90); c.lineTo(w * 0.42 + 10, y + 4); c.stroke(); }
     TX(c, "muscle fibres (all contract together: all-or-none)", w * 0.42 + 10, 160, "#8fa0bf", "left", "11px");
     let y = 200; y = WRAP(c, P.freq === 0 ? "No impulses: the fibres are relaxed." : P.freq < 6 ? "Low frequency: separate twitches, each relaxing before the next." : P.freq < 30 ? "Twitches overlap and add up: wave summation." : "Twitches fuse into one smooth maximal contraction: tetanus.", 24, y, w - 48, 18, "#cfd8ea", "13px");
     TX(c, `force now ${(100 * F).toFixed(0)}% of tetanus (slowed down 4×)`, 24, y + 10, "#ffd166", "left", "600 13px");
@@ -1154,18 +1208,24 @@ function draw(dt) {
     TX(c, `Holding ${(100 * P.target).toFixed(0)}% of maximum force · ${st.s} s`, 24, 34, "#eef2f8", "left", "600 15px");
     // motor units as a grid, smallest first; lit if recruited, shaded by fatigue
     const cols = 20, sz = Math.min(26, (w * 0.6) / cols), x0 = 24, y0 = 60; let need = P.target * maxForce(muscle), got = 0; const m2 = makeMuscle(P.pctI, K.rng(seed)); const fresh = hold(m2, P.target, k);
-    m2.forEach((u, i) => { const x = x0 + (i % cols) * sz, y = y0 + Math.floor(i / cols) * sz; const on = got < need; if (on) got += u.size * u.fat; c.fillStyle = u.T.col; c.globalAlpha = on ? 0.25 + 0.75 * u.fat : 0.12; c.beginPath(); c.arc(x + sz / 2, y + sz / 2, Math.sqrt(u.size) * sz * 0.14 + 2, 0, 6.3); c.fill(); c.globalAlpha = 1; });
-    let tx = x0 + cols * sz + 20, ty = 70; for (const kk of ["I", "IIa", "IIx"]) { c.fillStyle = TYPES[kk].col; c.beginPath(); c.arc(tx + 6, ty - 4, 6, 0, 6.3); c.fill(); TX(c, TYPES[kk].name, tx + 18, ty, "#cfd8ea", "left", "11.5px"); ty += 20; }
+    m2.forEach((u, i) => { const x = x0 + (i % cols) * sz, y = y0 + Math.floor(i / cols) * sz; const on = got < need; if (on) got += u.size * u.fat; c.globalAlpha = on ? 0.25 + 0.75 * u.fat : 0.12; LOOK.ball(c, x + sz / 2, y + sz / 2, Math.sqrt(u.size) * sz * 0.14 + 2, u.T.col); c.globalAlpha = 1; });
+    let tx = x0 + cols * sz + 20, ty = 70; for (const kk of ["I", "IIa", "IIx"]) { LOOK.ball(c, tx + 6, ty - 4, 6, TYPES[kk].col); TX(c, TYPES[kk].name, tx + 18, ty, "#cfd8ea", "left", "11.5px"); ty += 20; }
     ty += 8; TX(c, `${st.units} of 120 motor units active`, tx, ty, "#ffd166", "left", "600 13px"); ty += 20; TX(c, R.fail == null ? "target still met" : st.s >= R.fail ? `cannot hold the target since ${R.fail} s` : `will fail at ${R.fail} s`, tx, ty, R.fail != null && st.s >= R.fail ? "#ff6b81" : "#cfd8ea", "left", "12.5px"); ty += 26;
     WRAP(c, "Small type I units are recruited first. As they and the IIa units tire (fading circles), bigger IIx units are called in, and they tire fastest of all.", tx, ty, w - tx - 16, 16, "#aab6cc", "12px");
   } else { const s = stretchState(P.stretch, t % 18);
     TX(c, { pnf: "PNF stretch of the hamstrings", static: "Static stretch", ballistic: "Ballistic (bouncing) stretch" }[P.stretch], 24, 34, "#eef2f8", "left", "600 15px"); TX(c, s.ph, 24, 56, "#ffd166", "left", "600 13px");
     // a leg raised by a partner: angle from the muscle length
-    const hx = w * 0.3, hy = h * 0.72, ang = -Math.PI / 2 * (0.3 + 0.75 * s.L), L1 = 150; c.strokeStyle = "#8fa0bf"; c.lineWidth = 14; c.lineCap = "round"; c.beginPath(); c.moveTo(hx - 160, hy); c.lineTo(hx, hy); c.stroke(); c.beginPath(); c.moveTo(hx, hy); c.lineTo(hx + L1 * Math.cos(ang), hy + L1 * Math.sin(ang)); c.stroke(); c.lineWidth = 1; c.lineCap = "butt";
+    const hx = w * 0.3, hy = h * 0.72, ang = -Math.PI / 2 * (0.3 + 0.75 * s.L), L1 = 150; LOOK.card(c, hx - 230, hy + 9, 300, 14, { r: 6, fill: "#2f3b5a" });   /* the mat */
+    const fx2 = hx + L1 * Math.cos(ang), fy2 = hy + L1 * Math.sin(ang); c.lineCap = "round";
+    /* the athlete lying on the mat: trunk in kit, the raised leg in skin with shorts at the top, a shaded head */
+    c.strokeStyle = "#2b5fae"; c.lineWidth = 22; c.beginPath(); c.moveTo(hx - 150, hy); c.lineTo(hx - 10, hy); c.stroke(); c.strokeStyle = "#4f86d9"; c.lineWidth = 6; c.beginPath(); c.moveTo(hx - 148, hy - 5); c.lineTo(hx - 14, hy - 5); c.stroke();
+    c.strokeStyle = "#b98463"; c.lineWidth = 15; c.beginPath(); c.moveTo(hx, hy); c.lineTo(hx + 120, hy + 2); c.stroke();   /* the other leg, flat */
+    c.strokeStyle = "#e0ac85"; c.lineWidth = 15; c.beginPath(); c.moveTo(hx, hy); c.lineTo(fx2, fy2); c.stroke(); c.strokeStyle = "#1d2b4a"; c.lineWidth = 18; c.beginPath(); c.moveTo(hx, hy); c.lineTo(hx + (fx2 - hx) * 0.3, hy + (fy2 - hy) * 0.3); c.stroke();
+    c.fillStyle = "#eef2f8"; c.beginPath(); c.ellipse(fx2 + 4 * Math.cos(ang - 1.57), fy2 + 4 * Math.sin(ang - 1.57), 11, 6, ang - 1.57, 0, 6.2832); c.fill(); LOOK.ball(c, hx - 168, hy - 2, 14, "#e0ac85"); c.lineWidth = 1; c.lineCap = "butt";
     c.strokeStyle = `rgba(255,107,129,${0.4 + 0.6 * s.ten})`; c.lineWidth = 6 + 6 * s.ten; c.beginPath(); c.moveTo(hx + 10, hy + 10); c.lineTo(hx + L1 * 0.8 * Math.cos(ang) + 8, hy + L1 * 0.8 * Math.sin(ang) + 10); c.stroke(); c.lineWidth = 1;
     TX(c, `hip angle ${(90 * (0.3 + 0.75 * s.L)).toFixed(0)}°`, hx + 40, hy + 30, "#cfd8ea", "left", "12px");
     // receptor meters
-    const bar = (x, y, v, lab, col) => { c.fillStyle = "#1a2238"; c.fillRect(x, y, 200, 14); c.fillStyle = col; c.fillRect(x, y, 200 * v, 14); TX(c, lab, x, y - 5, "#cfd8ea", "left", "12px"); };
+    const bar = (x, y, v, lab, col) => { LOOK.bar(c, x, y, 200, 14, v, col); TX(c, lab, x, y - 5, "#cfd8ea", "left", "12px"); };
     const bx = w * 0.58; bar(bx, 110, s.sp, "Muscle spindles (detect stretch → contract)", "#ffb454"); bar(bx, 160, s.gto, "Golgi tendon organs (detect tension → relax)", "#7ee787"); bar(bx, 210, s.ten, "Muscle tension", "#ff6b81");
     WRAP(c, P.stretch === "pnf" ? "The isometric contraction raises tendon tension; the Golgi tendon organs respond with autogenic inhibition, so the muscle relaxes and the stretch can go further." : P.stretch === "ballistic" ? "Rapid stretches fire the muscle spindles, which make the muscle contract to protect itself (the stretch reflex): the stretch is fought and injury risk rises." : "A slow stretch held for 30 s lets the spindles adapt, so the stretch reflex fades and the muscle lengthens a little.", bx, 260, w - bx - 20, 17, "#aab6cc", "12.5px");
   }

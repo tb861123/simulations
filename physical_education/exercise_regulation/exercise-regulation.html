@@ -1041,6 +1041,75 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    In a long, hot session sweating thins the plasma, SV falls and HR drifts
    up: CARDIOVASCULAR DRIFT.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
+/* Drawn organs (appearance only): a heart with its great vessels and a pair of lungs with the trachea and bronchi.
+   Each is an inline SVG picture, decoded once, then scaled and drawn with drawImage every frame. */
+const ORGANS = {
+  heart: LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="220" viewBox="0 0 100 110"><defs><radialGradient id="h" cx=".38" cy=".38" r=".75"><stop offset="0" stop-color="#ff8a98"/><stop offset=".45" stop-color="#d23a4f"/><stop offset="1" stop-color="#7a1424"/></radialGradient></defs>
+    <path d="M30 40 L30 12" stroke="#4d6fc0" stroke-width="8" stroke-linecap="round"/>
+    <path d="M44 34 C40 12 54 2 66 7 C76 11 76 21 72 28" fill="none" stroke="#b8323f" stroke-width="10" stroke-linecap="round"/>
+    <path d="M58 36 C60 22 50 16 38 18" fill="none" stroke="#5a7fd0" stroke-width="8" stroke-linecap="round"/>
+    <path d="M50 102 C20 87 6 62 13 41 C18 25 36 20 50 35 C62 21 83 25 88 42 C94 64 78 88 50 102Z" fill="url(#h)"/>
+    <path d="M52 37 C46 56 54 78 50 98 M50 62 C40 66 30 64 22 58 M51 76 C60 78 70 72 78 64" fill="none" stroke="#7a1424" stroke-width="1.6" opacity=".55"/>
+    <ellipse cx="34" cy="46" rx="9" ry="6" fill="#fff" opacity=".18"/></svg>`),
+  lungs: LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="220" viewBox="0 0 120 110"><defs><radialGradient id="l" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#ffd0d8"/><stop offset=".5" stop-color="#ec8a9e"/><stop offset="1" stop-color="#a8475c"/></radialGradient></defs>
+    <path d="M52 28 C30 20 9 48 9 80 C9 100 30 107 48 99 C55 90 55 50 52 28Z" fill="url(#l)"/>
+    <path d="M68 28 C90 20 111 48 111 80 C111 100 90 107 72 99 C70 90 77 82 71 75 C66 60 66 44 68 28Z" fill="url(#l)"/>
+    <path d="M60 2 L60 38" stroke="#f3c6cf" stroke-width="8" stroke-linecap="round"/><path d="M60 2 L60 38" stroke="#c98d9a" stroke-width="8" stroke-dasharray="1.5 3"/>
+    <path d="M60 37 L44 52 L34 66 M44 52 L42 72 M60 37 L76 52 L86 66 M76 52 L78 72" fill="none" stroke="#f6d5dc" stroke-width="3.2" stroke-linecap="round" opacity=".9"/>
+    <path d="M34 66 L26 76 M34 66 L32 82 M86 66 L94 76 M86 66 L88 82" fill="none" stroke="#f6d5dc" stroke-width="1.6" stroke-linecap="round" opacity=".7"/></svg>`),
+};
 // a session: list of [duration (s), intensity 0–1 (fraction of VO₂max), label]
 const SESSIONS = {
   steady: { name: "Steady run", seq: [[60, 0, "rest"], [30, -1, "about to start (anticipation)"], [180, 0.35, "warm-up"], [1500, 0.65, "steady run"], [300, 0.25, "active cool-down"], [300, 0, "rest"]] },
@@ -1160,19 +1229,19 @@ function draw() {
   const k = Math.min(run.length - 1, Math.floor(t)), s = run[k], beat = (t * s.HR / 60 / speed * speed) % 1;
   TX(c, `${SESSIONS[P.session].name}: ${s.ph}`, 24, 32, "#eef2f8", "left", "600 15px"); TX(c, `${Math.floor(s.t / 60)} min ${(s.t % 60).toFixed(0).padStart(2, "0")} s · intensity ${(100 * s.x).toFixed(0)}% of VO₂max`, 24, 52, "#aab6cc", "left", "12px");
   // the control centre and its inputs
-  const bx = 30, by = 80; c.fillStyle = "#1a2238"; c.fillRect(bx, by, 200, 54); TX(c, "Cardiac control centre", bx + 100, by + 22, "#eef2f8", "center", "600 12.5px"); TX(c, "(medulla oblongata)", bx + 100, by + 40, "#8fa0bf", "center", "11px");
+  const bx = 30, by = 80; LOOK.card(c, bx, by, 200, 54, { r: 10, fill: "#1f2a45", stroke: "#33415f" }); TX(c, "Cardiac control centre", bx + 100, by + 22, "#eef2f8", "center", "600 12.5px"); TX(c, "(medulla oblongata)", bx + 100, by + 40, "#8fa0bf", "center", "11px");
   const inputs = [["Proprioceptors (movement)", s.fast, "#5ad1ff"], ["Chemoreceptors (CO₂, H⁺)", Math.min(1, s.chem * 2), "#7ee787"], ["Thermoreceptors (heat)", Math.min(1, s.heat * 3), "#ffb454"], ["Adrenaline (anticipation)", s.ph.includes("about to start") ? 0.3 + 0.7 * P.anxiety : 0, "#ff6b81"]];
-  inputs.forEach(([n, v, col], i) => { const y = by + 76 + i * 30; c.fillStyle = "#1a2238"; c.fillRect(bx, y, 200, 12); c.fillStyle = col; c.fillRect(bx, y, 200 * v, 12); TX(c, n, bx, y - 3, adv ? "#cfd8ea" : "#8fa0bf", "left", "11px"); });
+  inputs.forEach(([n, v, col], i) => { const y = by + 76 + i * 30; LOOK.bar(c, bx, y, 200, 12, v, col); TX(c, n, bx, y - 3, adv ? "#cfd8ea" : "#8fa0bf", "left", "11px"); });
   TX(c, adv ? "→ sympathetic (accelerator) nerve to the SA node" : "→ nerves to the heart", bx, by + 210, "#ffd166", "left", "11.5px");
   // the heart, beating, with SV shown as its size
-  const hx = w * 0.42, hy = 150, size = 30 + 0.25 * s.SV, pulse = 1 + 0.12 * Math.max(0, Math.sin(beat * 6.283)); c.fillStyle = "#c0392b"; c.beginPath(); c.ellipse(hx, hy, size * pulse * 0.8, size * pulse, 0, 0, 6.3); c.fill();
+  const hx = w * 0.42, hy = 150, size = 30 + 0.25 * s.SV, pulse = 1 + 0.12 * Math.max(0, Math.sin(beat * 6.283)); const R = size * pulse * 0.85; LOOK.blob(c, hx, hy + R * 1.3, R, R * 0.2, 0.4); LOOK.pic(c, ORGANS.heart, hx - R * 1.3, hy - R * 1.45, R * 2.6, R * 2.86);   /* the heart beats, and its size shows stroke volume */
   TX(c, `${s.HR.toFixed(0)} bpm`, hx, hy + 6, "#fff", "center", "600 16px"); TX(c, `SV ${s.SV.toFixed(0)} ml · Q ${s.Q.toFixed(1)} L/min`, hx, hy + size + 26, "#cfd8ea", "center", "12.5px");
   // lungs
-  const lx = w * 0.42, ly = 330, br = 1 + 0.25 * Math.sin(t * s.f / 60 * 6.283 / speed * speed); c.fillStyle = "rgba(255,170,190,.55)"; c.beginPath(); c.ellipse(lx - 30, ly, 22 * br * (0.6 + s.TV / 3), 40, 0, 0, 6.3); c.fill(); c.beginPath(); c.ellipse(lx + 30, ly, 22 * br * (0.6 + s.TV / 3), 40, 0, 0, 6.3); c.fill();
+  const lx = w * 0.42, ly = 330, br = 1 + 0.25 * Math.sin(t * s.f / 60 * 6.283 / speed * speed); const LW = 52 * br * (0.6 + s.TV / 3); LOOK.pic(c, ORGANS.lungs, lx - LW * 1.1, ly - 50, LW * 2.2, 96);   /* the lungs widen with each breath; depth shows tidal volume */
   TX(c, `VE ${s.VE.toFixed(0)} L/min = ${s.TV.toFixed(2)} L × ${s.f.toFixed(0)} breaths`, lx, ly + 62, "#cfd8ea", "center", "12px");
   // blood distribution (the vascular shunt)
   const dx = w * 0.66, dw = w - dx - 24; TX(c, "Where the blood goes (share of Q)", dx, 90, "#eef2f8", "left", "600 12.5px");
-  [["Working muscles", s.muscle, "#ff6b81"], ["Gut and kidneys", s.gutKid, "#ffb454"], ["Skin", s.skin, "#ffd166"], ["Brain", s.brain, "#c4a1ff"], ["Heart and other", s.other, "#8fa0bf"]].forEach(([n, v, col], i) => { const y = 108 + i * 40; c.fillStyle = "#1a2238"; c.fillRect(dx, y + 10, dw, 14); c.fillStyle = col; c.fillRect(dx, y + 10, dw * Math.max(0, Math.min(1, v)), 14); TX(c, `${n}: ${(100 * v).toFixed(0)}% (${(v * s.Q).toFixed(1)} L/min)`, dx, y + 6, "#cfd8ea", "left", "11.5px"); });
+  [["Working muscles", s.muscle, "#ff6b81"], ["Gut and kidneys", s.gutKid, "#ffb454"], ["Skin", s.skin, "#ffd166"], ["Brain", s.brain, "#c4a1ff"], ["Heart and other", s.other, "#8fa0bf"]].forEach(([n, v, col], i) => { const y = 108 + i * 40; LOOK.bar(c, dx, y + 10, dw, 14, v, col); TX(c, `${n}: ${(100 * v).toFixed(0)}% (${(v * s.Q).toFixed(1)} L/min)`, dx, y + 6, "#cfd8ea", "left", "11.5px"); });
   if (adv) { TX(c, `muscle pump helping venous return: ${P.pump && s.x > 0.05 ? "yes" : "no"}`, dx, 320, "#aab6cc", "left", "11.5px"); TX(c, `plasma volume ${(100 * s.plasma).toFixed(0)}%`, dx, 338, "#aab6cc", "left", "11.5px"); }
   ui.hud("");
 }
