@@ -14,6 +14,77 @@
    • CLASSIFICATION of skills on continua (difficulty, environment, …).
    • SCHEMA: varied practice builds a rule we can use in new situations.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
+/* A drawn person (appearance only). J holds the joints in canvas pixels: head (centre), neck, hip, and for each side
+   elbow/hand (eL, hL, eR, hR) and knee/foot (kL, fL, kR, fR). Limbs on the far side (L) are drawn first and a little
+   darker, so the figure looks solid. o: { s: size (head radius), shirt, shorts, skin, legs (skin colour of the legs), hair, shoes, ground: y of the floor } */
+function person(c, J, o = {}) {
+  const s = o.s || 12, shirt = o.shirt || "#3d7bd9", shorts = o.shorts || "#1d2b4a", skin = o.skin || "#e0ac85", hair = o.hair || "#3b2a1f", shoe = o.shoes || "#f2f4f8";
+  if (o.ground != null) LOOK.blob(c, (J.fL[0] + J.fR[0]) / 2, o.ground + 2, Math.abs(J.fL[0] - J.fR[0]) / 2 + s * 1.4, s * 0.45, 0.4);
+  c.lineCap = "round"; c.lineJoin = "round";
+  const limb = (a, b, d, col, wd) => { c.strokeStyle = col; c.lineWidth = wd; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(d[0], d[1]); c.stroke(); };
+  const legSkin = o.legs || skin, leg = (k, f, dark) => { limb(J.hip, k, f, LOOK.shade(legSkin, dark ? -0.25 : 0), s * 0.62); c.strokeStyle = LOOK.shade(shorts, dark ? -0.2 : 0); c.lineWidth = s * 0.8; c.beginPath(); c.moveTo(J.hip[0], J.hip[1]); c.lineTo(J.hip[0] + (k[0] - J.hip[0]) * 0.55, J.hip[1] + (k[1] - J.hip[1]) * 0.55); c.stroke(); c.fillStyle = LOOK.shade(shoe, dark ? -0.25 : 0); c.beginPath(); c.ellipse(f[0] + s * 0.2, f[1], s * 0.42, s * 0.24, 0, 0, 6.2832); c.fill(); };
+  const arm = (e, h, dark) => { limb(J.neck, e, h, LOOK.shade(skin, dark ? -0.25 : 0), s * 0.48); c.strokeStyle = LOOK.shade(shirt, dark ? -0.22 : 0); c.lineWidth = s * 0.62; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.25); c.lineTo(J.neck[0] + (e[0] - J.neck[0]) * 0.55, J.neck[1] + s * 0.25 + (e[1] - J.neck[1] - s * 0.25) * 0.55); c.stroke(); };
+  leg(J.kL, J.fL, true); arm(J.eL, J.hL, true);
+  // torso: a thick rounded stroke from neck to hip in the shirt colour, with a lighter stripe for roundness
+  c.strokeStyle = shirt; c.lineWidth = s * 1.15; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.2); c.lineTo(J.hip[0], J.hip[1] - s * 0.1); c.stroke();
+  c.strokeStyle = LOOK.shade(shirt, 0.22); c.lineWidth = s * 0.35; c.beginPath(); c.moveTo(J.neck[0] - s * 0.2, J.neck[1] + s * 0.35); c.lineTo(J.hip[0] - s * 0.2, J.hip[1] - s * 0.3); c.stroke();
+  leg(J.kR, J.fR, false); arm(J.eR, J.hR, false);
+  // head: shaded skin, hair on top
+  const [hx, hy] = J.head; c.strokeStyle = LOOK.shade(skin, -0.2); c.lineWidth = s * 0.5; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.3); c.lineTo(hx, hy); c.stroke(); LOOK.ball(c, hx, hy, s, skin); c.fillStyle = hair; c.beginPath(); c.arc(hx, hy - s * 0.1, s * 1.02, Math.PI * 1.05, Math.PI * 1.95); c.quadraticCurveTo(hx, hy - s * 0.55, hx - s * 0.98, hy - s * 0.32); c.fill();
+  c.lineCap = "butt";
+}
 const whole = f => v => Math.abs(v - Math.round(v)) < 0.01 ? f(v) : "";
 // ----- reaction time: Hick's law with a skewed spread (normal + exponential tail)
 const HICK = { a: 0.221, b: 0.123 };
@@ -191,7 +262,7 @@ function draw(t) {
   if (P.view === "react") {
     const N = youT || P.N, n = Math.max(N, 1); lightRects = [];
     if (youT != null && light < 0 && performance.now() > waitUntil) { light = Math.floor(Math.random() * youT); lightAt = performance.now(); }
-    for (let i = 0; i < n; i++) { const x = w / 2 + (i - (n - 1) / 2) * Math.min(90, (w - 100) / n), y = h * 0.38, on = youT != null ? light === i : (t % 2.5 > 1.5 && Math.floor(t / 2.5) % n === i); lightRects.push([x, y]); c.fillStyle = on ? "#ffd166" : "#24324f"; c.beginPath(); c.arc(x, y, 26, 0, 6.3); c.fill(); if (on) { c.fillStyle = "rgba(255,209,102,.25)"; c.beginPath(); c.arc(x, y, 40, 0, 6.3); c.fill(); } TX(c, String(i + 1), x, y + 50, "#8fa0bf", "center", "12px"); }
+    for (let i = 0; i < n; i++) { const x = w / 2 + (i - (n - 1) / 2) * Math.min(90, (w - 100) / n), y = h * 0.38, on = youT != null ? light === i : (t % 2.5 > 1.5 && Math.floor(t / 2.5) % n === i); lightRects.push([x, y]); LOOK.card(c, x - 34, y - 34, 68, 68, { r: 14, fill: "#1b2236", stroke: "#2c3856" });   /* the lamp housing */ LOOK.ball(c, x, y, 26, on ? "#ffd166" : "#2a3550"); if (on) K.fx.stamp(c, K.fx.glow("#ffd166", 26, { halo: 1.8, core: 0.25 }), x, y); TX(c, String(i + 1), x, y + 50, "#8fa0bf", "center", "12px"); }
     TX(c, youT != null ? `Your test: ${N} choice${N > 1 ? "s" : ""} · ${testQueue.length} left` : `Simulated performer: ${P.N} choice${P.N > 1 ? "s" : ""}`, w / 2, 40, "#eef2f8", "center", "600 15px");
     const last = simRT[simRT.length - 1], ly = you.filter(q => q.rt)[you.filter(q => q.rt).length - 1];
     TX(c, last ? `performer's last reaction: ${last.toFixed(3)} s · response time with a 0.15 s movement: ${(last + 0.15).toFixed(3)} s` : "", w / 2, h * 0.62, "#aab6cc", "center", "13px");
@@ -200,11 +271,11 @@ function draw(t) {
   } else if (P.view === "proc") {
     const stages = [["INPUT", "senses: see the ball, the opponent", "#5ad1ff"], ["DECISION", "perception, memory, choose a response", "#ffd166"], ["OUTPUT", "nerves to muscles: the movement", "#7ee787"], ["FEEDBACK", "intrinsic and extrinsic: how did it go?", "#c9a0ff"]];
     const T = 1.6, tt = (procT % T), rt2 = P.dummy ? prpRT(P.gap) : 0.34, t2 = P.dummy ? P.gap : 0;
-    stages.forEach(([nm, d, col], i) => { const x = 30 + i * (w - 60) / 4, active = (i === 0 && tt < 0.1) || (i === 1 && tt > 0.05 && tt < t2 + rt2 - 0.1) || (i === 2 && tt > t2 + rt2 && tt < t2 + rt2 + 0.3) || (i === 3 && tt > t2 + rt2 + 0.3); c.fillStyle = active ? col + "55" : "#16203a"; c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.roundRect(x + 6, 60, (w - 60) / 4 - 12, 80, 12); c.fill(); c.stroke(); c.lineWidth = 1; TX(c, nm, x + (w - 60) / 8, 92, col, "center", "600 15px"); TX(c, d, x + (w - 60) / 8, 116, "#aab6cc", "center", "11px"); });
+    stages.forEach(([nm, d, col], i) => { const x = 30 + i * (w - 60) / 4, active = (i === 0 && tt < 0.1) || (i === 1 && tt > 0.05 && tt < t2 + rt2 - 0.1) || (i === 2 && tt > t2 + rt2 && tt < t2 + rt2 + 0.3) || (i === 3 && tt > t2 + rt2 + 0.3); LOOK.card(c, x + 6, active ? 56 : 60, (w - 60) / 4 - 12, 80, { r: 12, fill: active ? LOOK.shade(col, -0.55) : "#16203a", stroke: col, lw: 2, blur: active ? 14 : 8, dy: active ? 7 : 3 }); TX(c, nm, x + (w - 60) / 8, 92, col, "center", "600 15px"); TX(c, d, x + (w - 60) / 8, 116, "#aab6cc", "center", "11px"); });
     // timeline
     const X = s => 60 + s * (w - 120) / 1.0, y0 = h * 0.55;
     c.strokeStyle = "#8fa0bf"; c.beginPath(); c.moveTo(X(0), y0); c.lineTo(X(1), y0); c.stroke(); for (let s = 0; s <= 1; s += 0.1) TX(c, s.toFixed(1) + " s", X(s), y0 + 18, "#8fa0bf", "center", "10.5px");
-    const bar = (a, b, y, col, txt) => { c.fillStyle = col; c.fillRect(X(a), y, X(b) - X(a), 16); TX(c, txt, X(a) + 4, y - 4, col, "left", "11.5px"); };
+    const bar = (a, b, y, col, txt) => { LOOK.card(c, X(a), y, Math.max(2, X(b) - X(a)), 16, { r: 5, fill: col, blur: 5, dy: 2, alpha: 0.4 }); TX(c, txt, X(a) + 4, y - 4, col, "left", "11.5px"); };
     if (P.dummy) { bar(0, DECIDE1, y0 - 70, "#ff8a70", "dummy: processed (0.22 s)"); bar(P.gap, P.gap + 0.04, y0 - 40, "#ffd166", "real move appears"); bar(Math.max(DECIDE1, P.gap), t2 + rt2, y0 - 20, "#7ee787", "real move processed → response"); if (P.gap > 0.04 && P.gap < DECIDE1) { c.fillStyle = "rgba(255,107,129,.3)"; c.fillRect(X(P.gap), y0 - 24, X(DECIDE1) - X(P.gap), 30); TX(c, "PRP: waiting", X((P.gap + DECIDE1) / 2), y0 + 34, "#ff6b81", "center", "600 12px"); } }
     else bar(0, 0.34, y0 - 20, "#7ee787", "real move processed → response (0.34 s)");
     c.strokeStyle = "#fff"; c.beginPath(); c.moveTo(X(Math.min(1, tt)), y0 - 80); c.lineTo(X(Math.min(1, tt)), y0 + 4); c.stroke();
@@ -214,24 +285,25 @@ function draw(t) {
     const n = Math.min(P.attempts, Math.floor(prT)), runs = practiseRun, cols = 10, cw = (w - 40) / Math.max(1, runs.length);
     TX(c, `${SKILLS[P.skill].name}: ${runs.length} learners, attempt ${n} of ${P.attempts}`, 20, 26, "#eef2f8", "left", "600 15px"); TX(c, `${P.method} practice · ${P.rest < 10 ? "massed" : "distributed"} (${P.rest} s rests) · ${P.varied ? "variable" : "fixed"} · ${P.guidance} guidance · ${P.fb} after ${(P.fbFreq * 100).toFixed(0)}%`, 20, 46, "#8fa0bf", "left", "12px");
     runs.forEach((ru, i) => { const x = 20 + cw * (i + 0.5), succ = ru.out.slice(0, n), rate = succ.length ? K.mean(succ.slice(-10)) : 0, stage = rate < 0.4 ? "cognitive" : rate < 0.8 ? "associative" : "autonomous";
-      c.fillStyle = "#16203a"; c.fillRect(x - cw * 0.4, 70, cw * 0.8, h - 140); c.fillStyle = rate < 0.4 ? "#ff8a70" : rate < 0.8 ? "#ffd166" : "#7ee787"; c.fillRect(x - cw * 0.4, 70 + (h - 140) * (1 - rate), cw * 0.8, (h - 140) * rate);
+      LOOK.card(c, x - cw * 0.4, 70, cw * 0.8, h - 140, { r: 8, fill: "#141b2e", gloss: false }); if (rate > 0) LOOK.card(c, x - cw * 0.4, 70 + (h - 140) * (1 - rate), cw * 0.8, (h - 140) * rate, { r: 8, fill: rate < 0.4 ? "#ff8a70" : rate < 0.8 ? "#ffd166" : "#7ee787", shadow: false });
       const last = succ[succ.length - 1]; TX(c, last == null ? "" : last ? "✓" : "✗", x, 64, last ? "#7ee787" : "#ff6b81", "center", "600 13px"); if (adv) TX(c, stage, x, h - 54, "#8fa0bf", "center", "10px"); TX(c, `L${i + 1}`, x, h - 40, "#aab6cc", "center", "11px"); });
     TX(c, "bar height: success rate in the last 10 attempts" + (adv ? " · stage of learning (Fitts and Posner) underneath" : ""), 20, h - 14, "#7d8aa5", "left", "11px");
   } else if (P.view === "classify") {
     const s = SKILLS[P.skill], x0 = 230, x1 = w - 60; contRects = [];
     TX(c, s.name, 20, 30, "#eef2f8", "left", "600 16px"); TX(c, P.guess && !reveal ? "Click each line to place the skill, then press Reveal" : s.desc, 20, 52, "#aab6cc", "left", "12.5px");
     CONTINUA.forEach(([key, a, b, nm], i) => { const isAdv = i >= 2; if (isAdv && !adv) return; const y = 100 + i * ((h - 140) / 6);
-      TX(c, nm, 20, y + 4, isAdv ? "#c9a0ff" : "#eef2f8", "left", "600 12.5px"); c.strokeStyle = "#56607a"; c.lineWidth = 3; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.lineWidth = 1; TX(c, a, x0, y + 22, "#8fa0bf", "center", "11px"); TX(c, b, x1, y + 22, "#8fa0bf", "center", "11px");
+      TX(c, nm, 20, y + 4, isAdv ? "#c9a0ff" : "#eef2f8", "left", "600 12.5px"); LOOK.card(c, x0, y - 3, x1 - x0, 6, { r: 3, fill: "#56607a", blur: 4, dy: 1 }); TX(c, a, x0, y + 22, "#8fa0bf", "center", "11px"); TX(c, b, x1, y + 22, "#8fa0bf", "center", "11px");
       contRects.push({ key, y, x0, x1 }); const gv = guesses[P.skill + key];
-      if (gv != null) { c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(x0 + gv * (x1 - x0), y, 9, 0, 6.3); c.fill(); }
+      if (gv != null) { LOOK.ball(c, x0 + gv * (x1 - x0), y, 9, "#5ad1ff", { ground: true }); }
       if (!P.guess || reveal) { c.fillStyle = "#ffd166"; c.beginPath(); c.moveTo(x0 + s[key] * (x1 - x0), y - 12); c.lineTo(x0 + s[key] * (x1 - x0) - 8, y - 24); c.lineTo(x0 + s[key] * (x1 - x0) + 8, y - 24); c.fill(); } });
     TX(c, "Yellow: the answer · blue: your guess", 20, h - 14, "#7d8aa5", "left", "11px");
   } else {
     const S = (w - 120) / 12, gy = h * 0.7, X = d => 60 + d * S;
-    c.fillStyle = "#1a3a24"; c.fillRect(0, gy, w, h - gy); for (let d = 0; d <= 12; d++) TX(c, d + " m", X(d), gy + 18, "#8fa0bf", "center", "10.5px");
+    const gg = c.createLinearGradient(0, gy, 0, h); gg.addColorStop(0, "#2d5a36"); gg.addColorStop(1, "#13301b"); c.fillStyle = gg; c.fillRect(0, gy, w, h - gy);
+    /* the thrower at the start line, arm back */ person(c, { head: [X(0) - 4, gy - 52], neck: [X(0) - 3, gy - 42], hip: [X(0) - 2, gy - 20], eL: [X(0) + 6, gy - 34], hL: [X(0) + 14, gy - 30], eR: [X(0) - 14, gy - 44], hR: [X(0) - 22, gy - 54], kL: [X(0) + 5, gy - 10], fL: [X(0) + 9, gy - 1], kR: [X(0) - 8, gy - 10], fR: [X(0) - 12, gy - 1] }, { s: 8, shirt: "#3d7bd9", ground: gy }); for (let d = 0; d <= 12; d++) TX(c, d + " m", X(d), gy + 18, "#8fa0bf", "center", "10.5px");
     for (const [tg, col] of [[6, "#ffd166"], [9, "#ff8a70"]]) { c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.ellipse(X(tg), gy, 22, 7, 0, 0, 6.3); c.stroke(); c.lineWidth = 1; TX(c, tg === 9 ? "new target" : "practice", X(tg), gy - 14, col, "center", "11.5px"); }
     if (P.variety) { c.fillStyle = "rgba(255,209,102,.15)"; c.fillRect(X(6 - P.variety), gy - 4, 2 * P.variety * S, 8); }
-    const k = Math.min(schemaRun.throws.length, Math.floor(prT / 2)); schemaRun.throws.slice(0, k).forEach(([d, land]) => { c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(X(land), gy + 4, 4, 0, 6.3); c.fill(); });
+    const k = Math.min(schemaRun.throws.length, Math.floor(prT / 2)); schemaRun.throws.slice(0, k).forEach(([d, land]) => { LOOK.ball(c, X(land), gy + 4, 4.5, "#5ad1ff", { ground: true }); });
     TX(c, `Schema: practise ${P.variety ? `between ${6 - P.variety} and ${6 + P.variety} m` : "at 6 m only"}, then throw at a new 9 m target · average error at 9 m ≈ ${schemaRun.err.toFixed(2)} m`, 20, gy + 48, "#eef2f8", "left", "600 13.5px");
     if (!adv) TX(c, "Schema theory is A level (H555): switch to Advanced for the full story", 20, 52, "#8fa0bf", "left", "11.5px");
   }

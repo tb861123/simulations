@@ -8,6 +8,58 @@
    win the league? The cup? And what really happens when a struggling
    club sacks its manager?
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
 const NT = 16;
 const NAMES = ["Ashford Rovers", "Brackley Town", "Calder United", "Dunmore City", "Eastleigh Athletic", "Fenwick Wanderers", "Glenmoor", "Harlow Borough", "Inverleigh", "Jesmond Park", "Kestrel Vale", "Larkhill", "Marlow Albion", "Northgate", "Oakhampton", "Penrose County"];
 const HUES = [0, 22, 45, 70, 100, 140, 165, 190, 210, 230, 255, 280, 305, 330, 350, 60];
@@ -125,7 +177,15 @@ function endSeason() { ended = true; const ch = format === "cup" ? cup.winner : 
 
 // ---- Drawing ----
 const cv = ui.canvas();
-function crest(c, x, y, i, s = 9) { c.fillStyle = tcol(i); c.beginPath(); c.moveTo(x - s, y - s); c.lineTo(x + s, y - s); c.lineTo(x + s, y + s * .2); c.quadraticCurveTo(x + s, y + s, x, y + s * 1.25); c.quadraticCurveTo(x - s, y + s, x - s, y + s * .2); c.fill(); c.fillStyle = tcol(i, 30); c.fillRect(x - s, y - s * .25, s * 2, s * .5); c.fillStyle = "#fff"; c.font = `700 ${s}px Segoe UI,sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(NAMES[i][0], x, y - s * .45 + s * .5); c.textBaseline = "alphabetic"; }
+// a club's shield: drawn once per club and size (shaded, with a highlight and a soft shadow), then copied
+function crest(c, x, y, i, s = 9) { s = Math.round(s * 2) / 2; const S = Math.ceil(s * 2 + 8);
+  const im = LOOK.sprite(`crest${i}|${s}`, S, S + 4, (g, W) => { const cx = W / 2, cy = s + 3;
+    const shape = (dx, dy) => { g.beginPath(); g.moveTo(cx - s + dx, cy - s + dy); g.lineTo(cx + s + dx, cy - s + dy); g.lineTo(cx + s + dx, cy + s * .2 + dy); g.quadraticCurveTo(cx + s + dx, cy + s + dy, cx + dx, cy + s * 1.25 + dy); g.quadraticCurveTo(cx - s + dx, cy + s + dy, cx - s + dx, cy + s * .2 + dy); };
+    g.fillStyle = "rgba(0,0,0,.35)"; shape(0.8, 1.5); g.fill();                                         /* shadow */
+    const gr = g.createLinearGradient(cx - s, cy - s, cx + s, cy + s); gr.addColorStop(0, tcol(i, 70)); gr.addColorStop(1, tcol(i, 44)); g.fillStyle = gr; shape(0, 0); g.fill();
+    g.save(); shape(0, 0); g.clip(); g.fillStyle = tcol(i, 30); g.fillRect(cx - s, cy - s * .25, s * 2, s * .5); g.fillStyle = "rgba(255,255,255,.22)"; g.fillRect(cx - s, cy - s, s * 2, s * 0.55); g.restore();
+    g.fillStyle = "#fff"; g.font = `700 ${s}px Segoe UI,sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(NAMES[i][0], cx, cy - s * .45 + s * .5); });
+  c.drawImage(im, x - S / 2, y - s - 3, S, S + 4); }
 function stars(c, x, y, i) { const rk = skillRank(skills, i); c.font = "600 10.5px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillStyle = rk === 1 ? "#ffd166" : rk <= 4 ? "#c9d2e6" : "#6f7f9f"; c.fillText(showSkill || ended ? "skill #" + rk : "skill ?", x, y); }
 function draw(dt) {
   const c = cv.ctx, w = cv.w, h = cv.h; const bg = c.createLinearGradient(0, 0, w, h); bg.addColorStop(0, "#0c1a22"); bg.addColorStop(1, "#080c18"); c.fillStyle = bg; c.fillRect(0, 0, w, h);
@@ -134,7 +194,7 @@ function draw(dt) {
   const x0 = TW + 26, x1 = w - 18; c.textAlign = "left"; c.font = "600 12px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf";
   if (format === "league") {
     c.fillText(season.round ? `MATCHDAY ${season.round} RESULTS` : "KICK-OFF", x0, 22);
-    season.last.forEach(([hh, a, gh, ga], k) => { const col = k % 2, row = k >> 1, cx = x0 + col * (x1 - x0) / 2, y = 46 + row * 25, cw = (x1 - x0) / 2 - 8; c.fillStyle = "rgba(255,255,255,.04)"; c.beginPath(); c.roundRect(cx, y - 14, cw, 21, 6); c.fill(); crest(c, cx + 12, y - 4, hh, 6.5); crest(c, cx + cw - 12, y - 4, a, 6.5); c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillStyle = "#fff"; c.fillText(`${gh} – ${ga}`, cx + cw / 2, y + 1); c.font = "10.5px Segoe UI,sans-serif"; c.fillStyle = gh > ga ? "#fff" : "#8fa0bf"; c.textAlign = "left"; c.fillText(NAMES[hh].slice(0, 3).toUpperCase(), cx + 23, y); c.fillStyle = ga > gh ? "#fff" : "#8fa0bf"; c.textAlign = "right"; c.fillText(NAMES[a].slice(0, 3).toUpperCase(), cx + cw - 23, y); });
+    season.last.forEach(([hh, a, gh, ga], k) => { const col = k % 2, row = k >> 1, cx = x0 + col * (x1 - x0) / 2, y = 46 + row * 25, cw = (x1 - x0) / 2 - 8; LOOK.card(c, cx, y - 14, cw, 21, { r: 6, fill: "#16222e", blur: 5, dy: 2, alpha: 0.4 }); crest(c, cx + 12, y - 4, hh, 6.5); crest(c, cx + cw - 12, y - 4, a, 6.5); c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillStyle = "#fff"; c.fillText(`${gh} – ${ga}`, cx + cw / 2, y + 1); c.font = "10.5px Segoe UI,sans-serif"; c.fillStyle = gh > ga ? "#fff" : "#8fa0bf"; c.textAlign = "left"; c.fillText(NAMES[hh].slice(0, 3).toUpperCase(), cx + 23, y); c.fillStyle = ga > gh ? "#fff" : "#8fa0bf"; c.textAlign = "right"; c.fillText(NAMES[a].slice(0, 3).toUpperCase(), cx + cw - 23, y); });
     if (season.news.length) { c.fillStyle = "#ff6b81"; c.font = "600 11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("MANAGER SACKED: " + season.news.map(i => NAMES[i].split(" ")[0]).join(", "), x0, 46 + 4 * 25 + 4); }
   }
   // scatter: true skill (x) against points per game (y)
@@ -159,7 +219,7 @@ function drawTable(c, TW, h, dt) {
     const my = y + rh / 2; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "right"; c.fillStyle = "#8fa0bf"; c.fillText(pos + 1, x0 + 16, my + 4); crest(c, x0 + 34, my, T.i, Math.min(9, rh * .34));
     c.textAlign = "left"; c.fillStyle = "#e9eef8"; c.font = "13px Segoe UI,sans-serif"; c.fillText(NAMES[T.i] + (champ ? "  🏆" : ""), x0 + 50, my + 4);
     c.textAlign = "center"; c.font = "12px Segoe UI,sans-serif"; c.fillStyle = "#b8c4dc"; const gd = T.GF - T.GA;[T.P, T.W, T.D, T.L, (gd > 0 ? "+" : "") + gd].forEach((v, k) => c.fillText(v, x0 + cols[k][1], my + 4)); c.font = "700 13px Segoe UI,sans-serif"; c.fillStyle = "#fff"; c.fillText(T.Pts, x0 + 338, my + 4);
-    const bx = x0 + 362, bw = TW - bx - 78; c.fillStyle = tcol(T.i, 45); c.beginPath(); c.roundRect(bx, my - 6, Math.max(2, bw * T.Pts / maxP), 12, 4); c.fill();
+    const bx = x0 + 362, bw = TW - bx - 78; LOOK.card(c, bx, my - 6, Math.max(4, bw * T.Pts / maxP), 12, { r: 4, fill: tcol(T.i, 45), blur: 4, dy: 1, alpha: 0.35, lift: 0.2 });
     T.form.slice(-5).forEach((p, k) => { c.fillStyle = p === 3 ? "#6ee7a0" : p === 1 ? "#8fa0bf" : "#ff6b81"; c.fillRect(bx + 2 + k * 7, my + 8, 5, 3); });
     stars(c, TW - 40, my + 4, T.i);
   });
@@ -169,7 +229,7 @@ function drawCup(c, TW, h) {
   const cw = (TW - 30) / 4;
   cup.rounds.forEach((ms, rd) => ms.forEach((m, k) => {
     const x = 14 + rd * cw, slot = (h - 40) / ms.length, y = 32 + (k + .5) * slot, shown = rd < cupShown, known = rd <= cupShown;
-    c.fillStyle = "rgba(255,255,255,.04)"; c.strokeStyle = "#24324f"; c.beginPath(); c.roundRect(x, y - 21, cw - 12, 42, 7); c.fill(); c.stroke();
+    LOOK.card(c, x, y - 21, cw - 12, 42, { r: 7, fill: "#141f2c", stroke: "#24324f" });
     if (rd < 3) { c.strokeStyle = "#24324f"; c.beginPath(); c.moveTo(x + cw - 12, y); c.lineTo(x + cw, y); c.stroke(); }
     [[m.a, m.ga], [m.b, m.gb]].forEach(([t, gls], q) => { const yy = y - 10 + q * 20; if (!known) return; const lost = shown && m.w !== t; c.globalAlpha = lost ? .4 : 1; crest(c, x + 13, yy, t, 6.5); c.font = (shown && !lost ? "600 " : "") + "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillStyle = "#e9eef8"; c.fillText(NAMES[t].split(" ")[0], x + 25, yy + 4); if (shown) { c.textAlign = "right"; c.fillText(gls + (m.pens && m.w === t ? " (p)" : ""), x + cw - 20, yy + 4); } if (showSkill || ended) { c.textAlign = "right"; c.fillStyle = "#6f7f9f"; c.font = "10px Segoe UI,sans-serif"; c.fillText("#" + skillRank(skills, t), x + cw - (shown ? 48 : 20), yy + 4); } c.globalAlpha = 1; });
   }));
