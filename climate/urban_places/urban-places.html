@@ -1314,7 +1314,19 @@ function restart() { rnd = K.rng(seed * 6007 + 11); city = newCity(P, rnd); hist
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 const ramp = (v, a, b) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return `hsl(${240 - 240 * t},70%,${30 + 30 * t}%)`; };
 // ---------------- Artwork (look only: none of this changes the model) ----------------
 // Each block gets a small picture of what stands on it, seen from above and lit from the top left:
@@ -1334,11 +1346,11 @@ function blockArt(use, s, filled) {
 }
 const cityArt = { key: "" };
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); if (!city) return;
+  const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); if (!city) return; lab.begin();
   const s = Math.min((h - 40) / G, (w * 0.62) / G), x0 = 20, y0 = 20, T = P.layer === "temp" ? temps(city, P.extraGreen) : null, regenSet = new Set(city.regenArea);
   // the city picture is cached: re-made only when the round, the layer or the settings change
   const key = [w, h, cv.dpr, city.t, city.moves, P.layer, P.extraGreen, city.cells.length, city.displaced].join();
-  if (cityArt.key !== key) { cityArt.key = key; const dpr = cv.dpr || 1; if (!cityArt.el) cityArt.el = document.createElement("canvas"); const o = cityArt.el; o.width = Math.ceil((G * s + 8) * dpr); o.height = Math.ceil((G * s + 8) * dpr);
+  if (cityArt.key !== key) { cityArt.key = key; const dpr = cv.dpr || 1; { const old = cityArt.el; cityArt.el = cityArt.prev || document.createElement("canvas"); cityArt.prev = old; cityArt.t0 = performance.now(); } /* the last picture is kept for the cross-fade below */ const o = cityArt.el; o.width = Math.ceil((G * s + 8) * dpr); o.height = Math.ceil((G * s + 8) * dpr);
     const cc = o.getContext("2d"); cc.setTransform(dpr, 0, 0, dpr, 0, 0); cc.fillStyle = "#151c2c"; cc.fillRect(0, 0, G * s + 8, G * s + 8);   // the streets between the blocks
   city.cells.forEach((cl, i) => { let col;
     if (P.layer === "use") col = LUC[cl.use]; else if (P.layer === "value") col = ramp(Math.log(value(cl)), Math.log(80), Math.log(1300)); else if (P.layer === "temp") col = ramp(T[i], 16, 21);
@@ -1348,7 +1360,11 @@ function draw() {
     cc.fillStyle = col; cc.fillRect(bx, by, s - 0.8, s - 0.8); cc.drawImage(blockArt(cl.use, s - 0.8, filled), bx, by, s - 0.8, s - 0.8);
     if (P.layer === "group" && cl.h && !cl.h.orig) { cc.fillStyle = "rgba(255,255,255,.75)"; cc.fillRect(bx + s * 0.35, by + s * 0.35, s * 0.3, s * 0.3); } }); }
   c.fillStyle = "rgba(0,0,0,0.4)"; c.fillRect(x0 + 6, y0 + 8, G * s, G * s);
-  c.drawImage(cityArt.el, x0, y0, G * s + 8, G * s + 8);
+  /* Smoother motion: the city changes a whole round at a time. The new picture fades in over the old one (0.3 s), so
+     households moving and layers changing blend instead of flicking. */
+  const fadeIn = cityArt.prev ? K.ease.smooth(K.clamp((performance.now() - cityArt.t0) / 300, 0, 1)) : 1;
+  if (fadeIn < 1) c.drawImage(cityArt.prev, x0, y0, G * s + 8, G * s + 8);
+  c.globalAlpha = fadeIn; c.drawImage(cityArt.el, x0, y0, G * s + 8, G * s + 8); c.globalAlpha = 1;
   if (P.regen) { c.strokeStyle = "#ffd166"; c.setLineDash([5, 4]); c.lineWidth = 2; const xs = city.regenArea.map(i => i % G), ys = city.regenArea.map(i => Math.floor(i / G)); c.strokeRect(x0 + Math.min(...xs) * s, y0 + Math.min(...ys) * s, (Math.max(...xs) - Math.min(...xs) + 1) * s, (Math.max(...ys) - Math.min(...ys) + 1) * s); c.setLineDash([]); c.lineWidth = 1; }
   let tx = x0 + G * s + 24, ty = 40; const tw = w - tx - 16;
   const legends = { use: [["#8a7cff", "CBD: shops and offices"], ["#d98b5f", "inner city: dense housing, old industry"], ["#7fbf7f", "suburbs"], ["#2f5d3a", "rural–urban fringe"]], group: [["#5ad1ff", "group A"], ["#ffb454", "group B"], ["#1a2238", "empty block"], ["#ffffff", "white dot: newcomer"]],
@@ -1358,7 +1374,7 @@ function draw() {
   ty += 10; if (P.regen) { TX(c, "Dashed box: the regeneration area (inner east)", tx, ty, "#ffd166", "left", "12px"); ty += 20; }
   TX(c, `Round ${city.t} · ${city.moves} households moved last round`, tx, ty, "#8fa0bf", "left", "11.5px");
   K.fx.vignette(c, w, h, 0.25);
-  ui.hud("");
+  ui.hud(""); lab.end();
 }
 // ---------------- Charts ----------------
 function charts() { if (!city) return;
