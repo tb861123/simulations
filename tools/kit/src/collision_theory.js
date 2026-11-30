@@ -243,13 +243,67 @@ function set(o) {
 }
 
 // ---------------- Drawing ----------------
-const sprites = new Map();
-function sprite(rgb, rpx) {
-  const key = rgb.join() + "|" + rpx; let s = sprites.get(key); if (s) return s;
-  const R2 = Math.ceil(rpx * 2.6) + 1; s = document.createElement("canvas"); s.width = s.height = R2 * 2; const c = s.getContext("2d"), gr = c.createRadialGradient(R2 - rpx * .3, R2 - rpx * .3, 0, R2, R2, R2);
-  gr.addColorStop(0, `rgba(${rgb.map(v => Math.min(255, v + 90)).join()},1)`); gr.addColorStop(rpx / R2 * .85, `rgba(${rgb.join()},1)`); gr.addColorStop(Math.min(.99, rpx / R2 * 1.15), `rgba(${rgb.join()},.25)`); gr.addColorStop(1, `rgba(${rgb.join()},0)`);
-  c.fillStyle = gr; c.fillRect(0, 0, R2 * 2, R2 * 2); s.half = R2; sprites.set(key, s); return s;
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture (a molecule, a cell,
+   a background) is painted ONCE into a small hidden canvas (a "sprite") and then stamped with
+   drawImage wherever it is needed. Sprites are remade only when the picture changes size.
+   Light comes from the top left: balls are bright there and dark at the far edge, and things cast
+   a soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  cache: new Map(),
+  // a sprite w × h CSS pixels (h defaults to w), painted by paint(ctx, w, h) with (0, 0) at its centre
+  get(key, w, dpr, paint, h = w) {
+    const k = key + "|" + Math.round(w * dpr) + "x" + Math.round(h * dpr);
+    let s = this.cache.get(k);
+    if (!s) {
+      if (this.cache.size > 400) this.cache.clear();          // keep memory small if many sizes have been used
+      s = document.createElement("canvas"); s.width = Math.max(2, Math.ceil(w * dpr)); s.height = Math.max(2, Math.ceil(h * dpr));
+      const x = s.getContext("2d"); x.scale(dpr, dpr); x.translate(w / 2, h / 2); paint(x, w, h); this.cache.set(k, s);
+    }
+    return s;
+  },
+  // stamp sprite s (w × h CSS px) centred at (x, y), turned through angle a
+  put(c, s, x, y, w, a, h = w) { if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); },
+  // a whole-stage layer (background or vignette) painted by paint(ctx, w, h) once per size and key
+  layer(key, w, h, dpr, paint) {
+    const k = "L" + key + "|" + w + "x" + h + "@" + dpr; let s = this.cache.get(k);
+    if (!s) { s = document.createElement("canvas"); s.width = Math.round(w * dpr); s.height = Math.round(h * dpr); const x = s.getContext("2d"); x.scale(dpr, dpr); paint(x, w, h); this.cache.set(k, s); }
+    return s;
+  }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom or small molecule): bright where the light hits (top left), darker at the far edge
+function paintBall(x, r, col) {
+  const g = x.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.08, 0, 0, r);
+  g.addColorStop(0, mixCol(col, "#ffffff", 0.7)); g.addColorStop(0.5, col); g.addColorStop(1, mixCol(col, "#000000", 0.35));
+  x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.fill();
 }
+// a soft round shadow, drawn under a thing and a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.scale(1, h / w); x.fillRect(-w / 2, -w / 2, w, w); }
+// a gentle vignette: the corners of the stage darken a little, drawing the eye to the middle
+function paintVignette(x, w, h, k = 0.45) { const v = x.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.6); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, `rgba(0,0,0,${k})`); x.fillStyle = v; x.fillRect(0, 0, w, h); }
+// soft out-of-focus blobs (far-away particles) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+const hex = rgb => "#" + rgb.map(v => v.toString(16).padStart(2, "0")).join("");
+// a single shaded atom of radius rpx (for acid particles, solid pieces, the catalyst and the key)
+function sprite(rgb, rpx) { const s = ART.get("atom" + rgb, rpx * 2 + 2, cv.dpr, x => paintBall(x, rpx, hex(rgb))); s.half = rpx + 1; s.size = rpx * 2 + 2; return s; }
+// a whole diatomic molecule (A₂, B₂ or AB) drawn ball-and-stick: two shaded atoms joined by a short bond.
+// It is pre-drawn at 48 angles so that it can spin while the light still comes from the top left.
+const NANG = 48;
+function molSprite(c1, c2, ra, off, k) {
+  const sz = Math.ceil(2 * (off + ra) + 3), a = k / NANG * 6.2832;
+  const s = ART.get(["mol", c1, c2, k].join(), sz, cv.dpr, x => {
+    const dx = Math.cos(a) * off, dy = Math.sin(a) * off;
+    x.strokeStyle = "#c9d2e3"; x.lineWidth = Math.max(1.2, ra * 0.5); x.lineCap = "round"; x.beginPath(); x.moveTo(-dx, -dy); x.lineTo(dx, dy); x.stroke();      // the covalent bond
+    x.strokeStyle = "rgba(0,0,0,0.35)"; x.lineWidth = Math.max(0.6, ra * 0.18); x.beginPath(); x.moveTo(-dx, -dy + ra * 0.12); x.lineTo(dx, dy + ra * 0.12); x.stroke();
+    x.save(); x.translate(-dx, -dy); paintBall(x, ra, hex(c1)); x.restore(); x.save(); x.translate(dx, dy); paintBall(x, ra, hex(c2)); x.restore();
+  });
+  s.size = sz; return s;
+}
+// the glow of a collision (gold: reacted; green: acid used up on the solid), drawn once and faded with globalAlpha
+function flashSprite(gold) { return ART.get("flash" + gold, 64, cv.dpr, x => { const g = x.createRadialGradient(0, 0, 0, 0, 0, 32); g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(0.4, gold ? "rgba(255,210,80,0.7)" : "rgba(150,255,190,0.6)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.fillRect(-32, -32, 64, 64); }); }
 const CA = [80, 160, 255], CB = [255, 120, 60], CSOL = [190, 196, 208], CCAT = [255, 205, 70], CSP = [110, 220, 150];
 let view = { s: 18, ox: 22, oy: 20 };
 const cv = ui.canvas(c => { view.s = Math.min((c.w - 235) / BL, (c.h - 50) / BH); view.ox = 20; view.oy = (c.h - BH * view.s) / 2; });
@@ -263,31 +317,46 @@ function profile(c, x0, y0, w, h) {   // the energy profile ("reaction pathway")
   c.fillStyle = "#ffb060"; c.textAlign = "left"; if (fl.Ea > 2) c.fillText("Ea", xm + 5, (Y(0) + Y(fl.Ea)) / 2 + 4); if (fl.dH) { c.fillStyle = "#8fe3a8"; c.fillText("ΔH", xb - 22, (Y(0) + Y(fl.dH)) / 2 + 4); }
 }
 function draw(dt) {
-  const c = cv.ctx, w = cv.w, h = cv.h, { s, ox, oy } = view, X = x => ox + x * s, Y = y => oy + (BH - y) * s, { x, y, z, sp, th, n } = fl;
-  const bg = c.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#070b16"); bg.addColorStop(1, "#0c1322"); c.fillStyle = bg; c.fillRect(0, 0, w, h);
-  c.fillStyle = "#03060d"; c.fillRect(X(0), Y(BH), fl.L * s, BH * s);
-  const ra = Math.max(2, Math.round(0.13 * s)), off = 0.115 * s, sA = sprite(CA, ra), sB = sprite(CB, ra + 1), sS = sprite(CSOL, Math.round(0.25 * s)), sC = sprite(CCAT, Math.round(0.5 * s)), sAc = sprite(CA, ra + 1), sSp = sprite(CSP, ra + 1);
+  const c = cv.ctx, w = cv.w, h = cv.h, dpr = cv.dpr, { s, ox, oy } = view, X = x => ox + x * s, Y = y => oy + (BH - y) * s, { x, y, z, sp, th, n } = fl;
+  const tc = K.clamp((fl.T - 200) / 800, 0, 1), wallCol = fl.conduct ? `rgb(${Math.round(90 + 165 * tc)},${Math.round(190 - 60 * tc)},${Math.round(255 - 190 * tc)})` : "#8b93a5";
+  // background, the inside of the flask (with depth) and its glowing walls: painted once, then copied each frame
+  c.drawImage(ART.layer(["ct", fl.L, s, ox, oy, wallCol].join(), w, h, dpr, (q) => {
+    const bg = q.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#070b16"); bg.addColorStop(1, "#0c1322"); q.fillStyle = bg; q.fillRect(0, 0, w, h);
+    const bx = X(0), by = Y(BH), bw = fl.L * s, bh = BH * s, ins = q.createRadialGradient(bx + bw * 0.4, by + bh * 0.35, 0, bx + bw / 2, by + bh / 2, Math.hypot(bw, bh) * 0.6);
+    ins.addColorStop(0, "#0d1730"); ins.addColorStop(1, "#02040a"); q.fillStyle = ins; q.fillRect(bx, by, bw, bh);       // lighter in the middle, darker into the corners: a box with depth
+    q.save(); q.beginPath(); q.rect(bx, by, bw, bh); q.clip(); paintBokeh(q, bx, by, bw, bh, 22, "140,170,255", 5);
+    q.strokeStyle = "rgba(120,150,210,0.10)"; q.lineWidth = 1; const d = 0.12 * Math.min(bw, bh); q.strokeRect(bx + d, by + d, bw - 2 * d, bh - 2 * d);      // the faint back wall of the box
+    for (const [ax, ay, cx2, cy2] of [[bx, by, bx + d, by + d], [bx + bw, by, bx + bw - d, by + d], [bx, by + bh, bx + d, by + bh - d], [bx + bw, by + bh, bx + bw - d, by + bh - d]]) { q.beginPath(); q.moveTo(ax, ay); q.lineTo(cx2, cy2); q.stroke(); }
+    q.restore();
+    // the flask walls: coloured by temperature if it sits in a water bath, with a soft glow (blurred once, here, not every frame)
+    q.lineJoin = "round"; q.strokeStyle = wallCol; if (fl.conduct) { q.save(); q.filter = "blur(6px)"; q.globalAlpha = 0.8; q.lineWidth = 8; q.strokeRect(bx - 3, by - 3, bw + 6, bh + 6); q.restore(); }
+    q.lineWidth = 5; q.strokeRect(bx - 3, by - 3, bw + 6, bh + 6); q.strokeStyle = "rgba(255,255,255,0.35)"; q.lineWidth = 1; q.strokeRect(bx - 4.5, by - 4.5, bw + 9, bh + 9);
+  }), 0, 0, w, h);
+  const ra = Math.max(2, Math.round(0.13 * s)), off = 0.115 * s, rb = Math.max(2.6, 0.18 * s),   // atoms drawn a little larger than their collision size, so the shading shows
+    sS = sprite(CSOL, Math.round(0.25 * s)), sC = sprite(CCAT, Math.round(0.5 * s)), sAc = sprite(CA, ra + 1), sSp = sprite(CSP, ra + 1);
   if (fl.cats.length) { c.fillStyle = "rgba(255,205,70,.07)"; for (const q of fl.cats) { c.beginPath(); c.arc(X(q[0]), Y(q[1]), 1.6 * s, 0, 6.3); c.fill(); } }
+  c.save(); c.beginPath(); c.rect(X(0) - 1, Y(BH) - 1, fl.L * s + 2, BH * s + 2); c.clip();
   for (let i = 0; i < n; i++) {
     const k = sp[i]; if (k === DEAD) continue; const px = X(x[i]), py = Y(y[i]);
-    if (k === SOLID) { c.drawImage(sS, px - sS.half, py - sS.half); continue; } if (k === CAT) { c.drawImage(sC, px - sC.half, py - sC.half); continue; }
-    c.globalAlpha = 0.55 + 0.45 * z[i] / BD;
-    if (k === ACID) c.drawImage(sAc, px - sAc.half, py - sAc.half); else if (k === SPENT) c.drawImage(sSp, px - sSp.half, py - sSp.half);
-    else { th[i] += fl.w[i] * dt * (ui.playing ? 1 : 0); const ax = Math.cos(th[i]) * off, ay = Math.sin(th[i]) * off, i1 = k === B2 ? sB : sA, i2 = k === A2 ? sA : sB; c.drawImage(i1, px - ax - i1.half, py - ay - i1.half); c.drawImage(i2, px + ax - i2.half, py + ay - i2.half); }
+    if (k === SOLID) { c.drawImage(sS, px - sS.half, py - sS.half, sS.size, sS.size); continue; } if (k === CAT) { c.drawImage(sC, px - sC.half, py - sC.half, sC.size, sC.size); continue; }
+    // depth: molecules near the back of the box (small z) are dimmer and a little smaller
+    const zf = z[i] / BD, sc2 = 0.85 + 0.25 * zf; c.globalAlpha = 0.55 + 0.45 * zf;
+    if (k === ACID || k === SPENT) { const q = k === ACID ? sAc : sSp, d = q.size * sc2; c.drawImage(q, px - d / 2, py - d / 2, d, d); }
+    else { th[i] += fl.w[i] * dt * (ui.playing ? 1 : 0); const ai = ((Math.round(th[i] / 6.2832 * NANG) % NANG) + NANG) % NANG, m = molSprite(k === B2 ? CB : CA, k === A2 ? CA : CB, rb, Math.max(off, rb * 0.95), ai), d = m.size * sc2; c.drawImage(m, px - d / 2, py - d / 2, d, d); }
   }
+  c.restore();
   c.globalAlpha = 1; c.globalCompositeOperation = "lighter";
-  for (let i = fl.fx.length - 1; i >= 0; i--) { const q = fl.fx[i], rr = (1 - q[2]) * 26 + 5; const gr = c.createRadialGradient(X(q[0]), Y(q[1]), 0, X(q[0]), Y(q[1]), rr); gr.addColorStop(0, `rgba(255,255,255,${q[2]})`); gr.addColorStop(.4, q[3] ? `rgba(255,210,80,${q[2] * .7})` : `rgba(150,255,190,${q[2] * .6})`); gr.addColorStop(1, "rgba(0,0,0,0)"); c.fillStyle = gr; c.fillRect(X(q[0]) - rr, Y(q[1]) - rr, rr * 2, rr * 2); q[2] -= 0.045; if (q[2] <= 0) fl.fx.splice(i, 1); }
-  c.globalCompositeOperation = "source-over";
-  // the flask walls: coloured by temperature if it sits in a water bath
-  c.lineWidth = 5; c.lineJoin = "round"; const tc = K.clamp((fl.T - 200) / 800, 0, 1); c.strokeStyle = fl.conduct ? `rgb(${Math.round(90 + 165 * tc)},${Math.round(190 - 60 * tc)},${Math.round(255 - 190 * tc)})` : "#8b93a5"; if (fl.conduct) { c.shadowColor = c.strokeStyle; c.shadowBlur = 10; }
-  c.strokeRect(X(0) - 3, Y(BH) - 3, fl.L * s + 6, BH * s + 6); c.shadowBlur = 0;
+  const fG = flashSprite(true), fS = flashSprite(false);
+  for (let i = fl.fx.length - 1; i >= 0; i--) { const q = fl.fx[i], rr = (1 - q[2]) * 26 + 5; c.globalAlpha = K.clamp(q[2], 0, 1); c.drawImage(q[3] ? fG : fS, X(q[0]) - rr, Y(q[1]) - rr, rr * 2, rr * 2); q[2] -= 0.045; if (q[2] <= 0) fl.fx.splice(i, 1); }
+  c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
+  c.drawImage(ART.layer("vig", w, h, dpr, (q, w2, h2) => paintVignette(q, w2, h2, 0.35)), 0, 0, w, h);
   c.fillStyle = "rgba(200,210,230,.6)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; c.textBaseline = "alphabetic"; c.fillText(fl.conduct ? "water bath at " + fl.T + " K" : "insulated flask: heat cannot escape", X(0), Y(0) + 19);
   // key and energy diagram on the right
   const kx = X(BL) + 22, kw = w - kx - 12; if (kw > 150) {
     profile(c, kx, 96, kw, 150); let ky = 268; c.font = "12px Segoe UI,sans-serif"; c.textBaseline = "middle";
     const item = (draw, text) => { draw(kx + 14, ky); c.fillStyle = "#cfd8ea"; c.textAlign = "left"; c.fillText(text, kx + 32, ky); ky += 22; };
-    const pair = (a, b) => (px, py) => { c.drawImage(a, px - 4 - a.half, py - a.half); c.drawImage(b, px + 4 - b.half, py - b.half); }, one = a => (px, py) => c.drawImage(a, px - a.half, py - a.half);
-    if (S.mode === "gas") { item(pair(sA, sA), "A₂  " + fl.count(A2)); item(pair(sB, sB), "B₂  " + fl.count(B2)); item(pair(sA, sB), "AB  " + fl.count(AB) + "  (product)"); } else { item(one(sAc), "acid  " + fl.count(ACID)); item(one(sS), "solid  " + fl.count(SOLID)); item(one(sSp), "spent acid  " + fl.count(SPENT)); }
+    const pair = (a, b) => (px, py) => { const m = molSprite(a, b, 4, 5, 0); c.drawImage(m, px - m.size / 2, py - m.size / 2, m.size, m.size); }, one = a => (px, py) => c.drawImage(a, px - a.half, py - a.half, a.size, a.size);
+    if (S.mode === "gas") { item(pair(CA, CA), "A₂  " + fl.count(A2)); item(pair(CB, CB), "B₂  " + fl.count(B2)); item(pair(CA, CB), "AB  " + fl.count(AB) + "  (product)"); } else { item(one(sAc), "acid  " + fl.count(ACID)); item(one(sS), "solid  " + fl.count(SOLID)); item(one(sSp), "spent acid  " + fl.count(SPENT)); }
     if (S.nCat) item(one(sprite(CCAT, 5)), "catalyst  " + fl.cats.length);
   }
 }

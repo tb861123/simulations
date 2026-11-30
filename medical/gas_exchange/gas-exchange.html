@@ -1042,37 +1042,135 @@ function lungVolume() {
   if (deep >= 0) { const d = deep; return d < 3 ? FRC + (TLC - FRC) * Math.sin(Math.PI / 2 * d / 3) : d < 7 ? TLC - (TLC - RV) * Math.sin(Math.PI / 2 * (d - 3) / 4) : RV + (FRC - RV) * Math.min(1, (d - 7) / 2); }
   return FRC + Math.min(S.VT, TLC - FRC) * (1 - Math.cos(2 * Math.PI * S.f / 60 * t)) / 2;
 }
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture (a molecule, a cell,
+   a background) is painted ONCE into a small hidden canvas (a "sprite") and then stamped with
+   drawImage wherever it is needed. Sprites are remade only when the picture changes size.
+   Light comes from the top left: balls are bright there and dark at the far edge, and things cast
+   a soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  cache: new Map(),
+  // a sprite w × h CSS pixels (h defaults to w), painted by paint(ctx, w, h) with (0, 0) at its centre
+  get(key, w, dpr, paint, h = w) {
+    const k = key + "|" + Math.round(w * dpr) + "x" + Math.round(h * dpr);
+    let s = this.cache.get(k);
+    if (!s) {
+      if (this.cache.size > 400) this.cache.clear();          // keep memory small if many sizes have been used
+      s = document.createElement("canvas"); s.width = Math.max(2, Math.ceil(w * dpr)); s.height = Math.max(2, Math.ceil(h * dpr));
+      const x = s.getContext("2d"); x.scale(dpr, dpr); x.translate(w / 2, h / 2); paint(x, w, h); this.cache.set(k, s);
+    }
+    return s;
+  },
+  // stamp sprite s (w × h CSS px) centred at (x, y), turned through angle a
+  put(c, s, x, y, w, a, h = w) { if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); },
+  // a whole-stage layer (background or vignette) painted by paint(ctx, w, h) once per size and key
+  layer(key, w, h, dpr, paint) {
+    const k = "L" + key + "|" + w + "x" + h + "@" + dpr; let s = this.cache.get(k);
+    if (!s) { s = document.createElement("canvas"); s.width = Math.round(w * dpr); s.height = Math.round(h * dpr); const x = s.getContext("2d"); x.scale(dpr, dpr); paint(x, w, h); this.cache.set(k, s); }
+    return s;
+  }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom or small molecule): bright where the light hits (top left), darker at the far edge
+function paintBall(x, r, col) {
+  const g = x.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.08, 0, 0, r);
+  g.addColorStop(0, mixCol(col, "#ffffff", 0.7)); g.addColorStop(0.5, col); g.addColorStop(1, mixCol(col, "#000000", 0.35));
+  x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.fill();
+}
+// a soft round shadow, drawn under a thing and a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.scale(1, h / w); x.fillRect(-w / 2, -w / 2, w, w); }
+// a gentle vignette: the corners of the stage darken a little, drawing the eye to the middle
+function paintVignette(x, w, h, k = 0.45) { const v = x.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.6); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, `rgba(0,0,0,${k})`); x.fillStyle = v; x.fillRect(0, 0, w, h); }
+// soft out-of-focus blobs (far-away particles) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// ONE LUNG, painted once at a fixed size and then stretched to the lung's size each frame. s = -1 for the
+// right lung (on the left of the picture, as if facing the person), +1 for the left lung, which has a notch for the heart.
+function paintLung(x, W, H, s) {
+  const w = W / 2 - 2, h = H / 2 - 2, path = new Path2D();
+  // outline: a rounded apex at the top, a broad base resting on the diaphragm
+  path.moveTo(0, -h); path.bezierCurveTo(w * 0.8, -h, w, -h * 0.2, w * 0.95, h * 0.55); path.quadraticCurveTo(w * 0.9, h, w * 0.2, h * 0.95);
+  path.quadraticCurveTo(-w * 0.6, h * 0.9, -w * 0.9, h * 0.75);
+  if (s > 0) { path.quadraticCurveTo(-w * 0.35, h * 0.4, -w * 0.7, h * 0.05); }       // cardiac notch: room for the heart
+  path.bezierCurveTo(-w, -h * 0.4, -w * 0.6, -h, 0, -h);
+  x.save(); x.scale(s, 1);                                  // mirror so the flat inner side faces the middle
+  const g = x.createRadialGradient(-w * 0.1, -h * 0.25, w * 0.1, 0, 0, Math.max(w, h)); g.addColorStop(0, "#ffc2cb"); g.addColorStop(0.55, "#e7798b"); g.addColorStop(1, "#9c3a52");
+  x.fillStyle = g; x.fill(path); x.save(); x.clip(path);
+  // spongy texture: thousands of alveoli, suggested by soft speckles
+  const rr = K.rng(s > 0 ? 4 : 8); for (let k = 0; k < 260; k++) { const px = (rr() - 0.5) * 2 * w, py = (rr() - 0.5) * 2 * h; x.fillStyle = rr() < 0.5 ? "rgba(255,230,235,0.18)" : "rgba(120,30,50,0.16)"; x.beginPath(); x.arc(px, py, 1 + rr() * 2.2, 0, 6.2832); x.fill(); }
+  // the bronchial tree: each airway splits into two narrower ones, over and over
+  x.strokeStyle = "rgba(255,240,235,0.55)"; x.lineCap = "round";
+  const branch = (bx, by, a, len, wd, depth) => { if (depth > 5) return; const ex = bx + Math.cos(a) * len, ey = by + Math.sin(a) * len; x.lineWidth = wd; x.beginPath(); x.moveTo(bx, by); x.lineTo(ex, ey); x.stroke(); for (const d of [-0.45, 0.45]) branch(ex, ey, a + d + (rr() - 0.5) * 0.25, len * 0.72, wd * 0.68, depth + 1); };
+  branch(-w * 0.75, -h * 0.55, 1.15, h * 0.32, 4, 0);
+  x.restore();
+  x.strokeStyle = "rgba(255,220,228,0.5)"; x.lineWidth = 1.2; x.stroke(path);
+  x.restore();
+}
+// the windpipe (trachea): a pale tube held open by rings of cartilage
+function paintTrachea(c, cx, top) {
+  const g = c.createLinearGradient(cx - 6, 0, cx + 6, 0); g.addColorStop(0, "#9aa7bf"); g.addColorStop(0.4, "#eef2f8"); g.addColorStop(1, "#8390a8");
+  c.fillStyle = g; c.beginPath(); c.roundRect(cx - 6, top - 32, 12, 64, 3); c.fill();
+  c.strokeStyle = "rgba(90,100,125,0.6)"; c.lineWidth = 1; for (let y = top - 28; y < top + 30; y += 6) { c.beginPath(); c.moveTo(cx - 6, y); c.quadraticCurveTo(cx, y + 2.5, cx + 6, y); c.stroke(); }
+  c.lineCap = "round"; for (const s of [-1, 1]) { c.strokeStyle = "#7d8aa3"; c.lineWidth = 7; c.beginPath(); c.moveTo(cx, top + 30); c.lineTo(cx + s * 30, top + 60); c.stroke(); c.strokeStyle = "#dde3ee"; c.lineWidth = 4; c.stroke(); }   // the two bronchi
+}
+// O₂ (two blue oxygen atoms) and CO₂ (carbon between two oxygens, grey as in the key), little shaded molecules
+function paintO2(x) { for (const s of [-1, 1]) { x.save(); x.translate(s * 2.1, 0); paintBall(x, 2.6, "#5ab0ff"); x.restore(); } }
+function paintCO2(x) { for (const s of [-1, 1]) { x.save(); x.translate(s * 3.2, 0); paintBall(x, 2.2, "#c3cbd9"); x.restore(); } paintBall(x, 2.4, "#7d8597"); }
+// a red blood cell: a disc that is thinner in the middle (biconcave), so it looks like a doughnut with a dimple
+function paintRBC(x, col) {
+  const g = x.createRadialGradient(-4, -3, 1, 0, 0, 13); g.addColorStop(0, mixCol(col, "#ffffff", 0.35)); g.addColorStop(0.7, col); g.addColorStop(1, mixCol(col, "#000000", 0.4));
+  x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, 13, 9, 0, 0, 6.2832); x.fill();
+  const d = x.createRadialGradient(0, 0, 0, 0, 0, 6.5); d.addColorStop(0, mixCol(col, "#000000", 0.35)); d.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = d; x.beginPath(); x.ellipse(0.5, 0.5, 7, 4.8, 0, 0, 6.2832); x.fill();   // the dimple
+}
 function drawChest(c, x0, w, h) {
-  const fill = (vol - RV) / (TLC - RV), cx = x0 + w / 2, top = 70, lw = w * 0.2 * (0.8 + 0.35 * fill), lh = (h - 170) * (0.75 + 0.25 * fill), dia = top + 40 + lh;
-  c.strokeStyle = "#c9d3e6"; c.lineWidth = 8; c.beginPath(); c.moveTo(cx, top - 30); c.lineTo(cx, top + 30); c.stroke();     // trachea
-  c.lineWidth = 5; c.beginPath(); c.moveTo(cx, top + 30); c.lineTo(cx - 30, top + 60); c.moveTo(cx, top + 30); c.lineTo(cx + 30, top + 60); c.stroke();
-  for (const s of [-1, 1]) { const g2 = c.createRadialGradient(cx + s * (lw * 0.75), top + 40 + lh / 2, 10, cx + s * (lw * 0.75), top + 40 + lh / 2, lw * 1.2); g2.addColorStop(0, "#ff9fae"); g2.addColorStop(1, "#c4566b"); c.fillStyle = g2; c.beginPath(); c.ellipse(cx + s * (lw * 0.75 + 8), top + 40 + lh / 2, lw * 0.7, lh / 2, 0, 0, 6.3); c.fill(); }
-  // ribs: lift up and out as the chest fills
-  c.strokeStyle = "rgba(238,242,248,0.55)"; c.lineWidth = 4; for (let i = 0; i < 6; i++) { const y = top + 50 + i * lh / 6 - fill * 8 * (6 - i) / 6; for (const s of [-1, 1]) { c.beginPath(); c.moveTo(cx + s * 6, y); c.quadraticCurveTo(cx + s * (lw * 1.7 + 6 * fill), y + 10, cx + s * (lw * 1.6), y + 34); c.stroke(); } }
-  // diaphragm: domed when relaxed, flatter when contracted
-  c.strokeStyle = "#ffb347"; c.lineWidth = 5; c.beginPath(); c.moveTo(cx - lw * 1.7, dia + 10); c.quadraticCurveTo(cx, dia - 60 * (1 - fill), cx + lw * 1.7, dia + 10); c.stroke();
+  const fill = (vol - RV) / (TLC - RV), cx = x0 + w / 2, top = 70, lw = w * 0.2 * (0.8 + 0.35 * fill), lh = (h - 170) * (0.75 + 0.25 * fill), dia = top + 40 + lh, dpr = cv.dpr;
+  // the chest cavity: a faint outline of the body behind everything
+  c.drawImage(ART.layer("torso" + Math.round(w), w, h, dpr, (q) => { const g = q.createRadialGradient(w / 2, h * 0.45, 20, w / 2, h * 0.45, w * 0.6); g.addColorStop(0, "rgba(120,80,100,0.16)"); g.addColorStop(1, "rgba(120,80,100,0)"); q.fillStyle = g; q.beginPath(); q.ellipse(w / 2, h * 0.5, w * 0.46, h * 0.44, 0, 0, 6.2832); q.fill(); }), x0, 0, w, h);
+  paintTrachea(c, cx, top);
+  for (const s of [-1, 1]) { const lx = cx + s * (lw * 0.75 + 8), ly = top + 40 + lh / 2, lung = ART.get("lung" + s, 120, dpr, (x, W, H) => paintLung(x, W, H, s), 240);
+    c.drawImage(ART.get("shadow", 60, dpr, paintShadow), lx - lw * 0.75 + 6, ly - lh / 2 + 10, lw * 1.5, lh); c.drawImage(lung, lx - lw * 0.7, ly - lh / 2, lw * 1.4, lh); }
+  // ribs: lift up and out as the chest fills. Each is drawn twice (dark edge, pale bone) so it looks rounded.
+  for (let i = 0; i < 6; i++) { const y = top + 50 + i * lh / 6 - fill * 8 * (6 - i) / 6; for (const s of [-1, 1]) { c.beginPath(); c.moveTo(cx + s * 6, y); c.quadraticCurveTo(cx + s * (lw * 1.7 + 6 * fill), y + 10, cx + s * (lw * 1.6), y + 34);
+    c.strokeStyle = "rgba(90,100,125,0.7)"; c.lineWidth = 6; c.stroke(); c.strokeStyle = "rgba(238,242,248,0.75)"; c.lineWidth = 3.4; c.stroke(); } }
+  // diaphragm: a sheet of muscle, domed when relaxed, flatter when contracted
+  c.beginPath(); c.moveTo(cx - lw * 1.7, dia + 10); c.quadraticCurveTo(cx, dia - 60 * (1 - fill), cx + lw * 1.7, dia + 10);
+  c.lineCap = "round"; c.strokeStyle = "#a8551c"; c.lineWidth = 8; c.stroke(); c.strokeStyle = "#ffb347"; c.lineWidth = 4.5; c.stroke(); c.strokeStyle = "rgba(255,240,200,0.6)"; c.lineWidth = 1.2; c.stroke();
   T2(c, "diaphragm", cx + lw * 1.7, dia + 28, "#ffb347", "right", "11px"); T2(c, "ribs and intercostal muscles", cx - lw * 1.7, top + 30, "#aab6cc", "left", "11px");
   T2(c, `${vol.toFixed(2)} L in the lungs`, cx, h - 20, "#eef2f8", "center", "600 13px");
 }
 function drawAlveolus(c, x0, w, h) {
-  const ax = x0 + w * 0.45, ay = 160, ar = Math.min(w * 0.3, 120), capY = ay + ar + 26, capL = x0 + 20, capR = x0 + w - 20;
+  const ax = x0 + w * 0.45, ay = 160, ar = Math.min(w * 0.3, 120), capY = ay + ar + 26, capL = x0 + 20, capR = x0 + w - 20, dpr = cv.dpr;
+  // neighbouring alveoli (out of focus) and a network of capillaries over the surface: painted once
+  c.drawImage(ART.layer(["alv", x0, w].join(), cv.w, cv.h, dpr, (q) => {
+    for (const [dx, dy, r] of [[-1.25, -0.55, 0.55], [1.2, -0.6, 0.6], [-1.15, 0.6, 0.45], [1.25, 0.45, 0.5]]) { const px = ax + dx * ar, py = ay + dy * ar, rr = r * ar, g = q.createRadialGradient(px - rr * 0.3, py - rr * 0.3, rr * 0.1, px, py, rr); g.addColorStop(0, "rgba(255,170,185,0.12)"); g.addColorStop(1, "rgba(255,130,150,0.03)"); q.fillStyle = g; q.beginPath(); q.arc(px, py, rr, 0, 6.2832); q.fill(); q.strokeStyle = "rgba(255,159,174,0.15)"; q.lineWidth = 1.5; q.stroke(); }
+    const g = q.createRadialGradient(ax - ar * 0.35, ay - ar * 0.35, ar * 0.1, ax, ay, ar); g.addColorStop(0, "rgba(255,190,200,0.20)"); g.addColorStop(1, "rgba(150,50,80,0.18)"); q.fillStyle = g; q.beginPath(); q.arc(ax, ay, ar, 0, 6.2832); q.fill();
+  }), 0, 0, cv.w, cv.h);
+  // the alveolus wall: its thickness follows the wall-thickness slider
+  c.strokeStyle = "#ff9fae"; c.lineWidth = Math.max(2, P.thick * 4); c.beginPath(); c.arc(ax, ay, ar, 0, 6.3); c.stroke();
+  c.strokeStyle = "rgba(255,255,255,0.25)"; c.lineWidth = 1.5; c.beginPath(); c.arc(ax, ay, ar - Math.max(2, P.thick * 4) / 2 - 2, 3.6, 4.6); c.stroke();      // a glint on the inside of the sac
   // alveolus: oxygen (blue) and CO₂ (grey) molecules, more of them the higher the partial pressure
-  c.fillStyle = "rgba(255,159,174,0.12)"; c.beginPath(); c.arc(ax, ay, ar, 0, 6.3); c.fill(); c.strokeStyle = "#ff9fae"; c.lineWidth = Math.max(2, P.thick * 4); c.stroke();
-  const ph = performance.now() / 1000, nO = Math.round(S.PAO2 * 4), nC = Math.round(S.PACO2 * 4);
-  for (let i = 0; i < nO + nC; i++) { const a = i * 2.39996 + ph * 0.3 * (1 + i % 3), rr = ar * 0.85 * Math.sqrt(((i * 0.618) % 1)); c.fillStyle = i < nO ? "#5ab0ff" : "#aab6cc"; c.beginPath(); c.arc(ax + rr * Math.cos(a), ay + rr * Math.sin(a), 3, 0, 6.3); c.fill(); }
+  const ph = performance.now() / 1000, nO = Math.round(S.PAO2 * 4), nC = Math.round(S.PACO2 * 4), sO = ART.get("o2", 12, dpr, paintO2, 7), sC = ART.get("co2", 15, dpr, paintCO2, 7);
+  for (let i = 0; i < nO + nC; i++) { const a = i * 2.39996 + ph * 0.3 * (1 + i % 3), rr = ar * 0.85 * Math.sqrt(((i * 0.618) % 1)); if (i < nO) ART.put(c, sO, ax + rr * Math.cos(a), ay + rr * Math.sin(a), 12, a * 1.7, 7); else ART.put(c, sC, ax + rr * Math.cos(a), ay + rr * Math.sin(a), 15, a * 1.7, 7); }
   T2(c, `alveolus: PO₂ ${S.PAO2.toFixed(1)} kPa, PCO₂ ${S.PACO2.toFixed(1)} kPa`, ax, ay - ar - 12, "#eef2f8", "center", "600 12px");
-  // capillary: red cells go from dark (deoxygenated) to bright as they load
-  c.fillStyle = "rgba(160,40,60,0.25)"; c.fillRect(capL, capY - 18, capR - capL, 36); c.strokeStyle = "#c4566b"; c.lineWidth = 2; c.strokeRect(capL, capY - 18, capR - capL, 36);
-  const colAt = sv => `rgb(${Math.round(110 + 145 * sv)},${Math.round(20 + 40 * sv)},${Math.round(60 + 10 * sv)})`;
-  for (const cl of cells) { const k = Math.min(60, Math.round(cl.x * 60)), sv = S.prof[k][2]; c.fillStyle = colAt(sv); c.beginPath(); c.ellipse(capL + cl.x * (capR - capL), capY + cl.y, 13, 9, 0, 0, 6.3); c.fill(); }
-  for (const d of dots) { c.fillStyle = d.k ? "#aab6cc" : "#5ab0ff"; c.beginPath(); c.arc(d.x, d.y, 2.6, 0, 6.3); c.fill(); }
+  // capillary: a tube shaded so it looks round; red cells go from dark (deoxygenated) to bright as they load
+  const tube = c.createLinearGradient(0, capY - 18, 0, capY + 18); tube.addColorStop(0, "rgba(200,70,90,0.45)"); tube.addColorStop(0.35, "rgba(160,40,60,0.22)"); tube.addColorStop(1, "rgba(90,15,35,0.5)");
+  c.fillStyle = tube; c.beginPath(); c.roundRect(capL, capY - 18, capR - capL, 36, 18); c.fill(); c.strokeStyle = "#c4566b"; c.lineWidth = 2; c.stroke();
+  const colAt = sv => "#" + [110 + 145 * sv, 20 + 40 * sv, 60 + 10 * sv].map(v => Math.round(v).toString(16).padStart(2, "0")).join("");
+  for (const cl of cells) { const k = Math.min(60, Math.round(cl.x * 60)), sv = Math.round(S.prof[k][2] * 24) / 24, spr = ART.get("rbc" + sv, 30, dpr, x => paintRBC(x, colAt(sv)), 22); c.drawImage(spr, capL + cl.x * (capR - capL) - 15, capY + cl.y - 11, 30, 22); }
+  const dO = ART.get("dO", 8, dpr, x => paintBall(x, 2.6, "#5ab0ff")), dC = ART.get("dC", 8, dpr, x => paintBall(x, 2.6, "#aab6cc"));
+  for (const d of dots) c.drawImage(d.k ? dC : dO, d.x - 4, d.y - 4, 8, 8);
   T2(c, "blood in →", capL, capY + 36, "#aab6cc", "left", "11px"); T2(c, "→ to the heart", capR, capY + 36, "#aab6cc", "right", "11px");
   if (S.eqFrac != null) { const xe = capL + S.eqFrac * (capR - capL); c.strokeStyle = "#7fe3a0"; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(xe, capY - 26); c.lineTo(xe, capY + 26); c.stroke(); c.setLineDash([]); T2(c, "full here", xe, capY + 50, "#7fe3a0", "center", "11px"); } else T2(c, "blood leaves before it is full!", (capL + capR) / 2, capY + 50, "#ff5d6c", "center", "600 12px");
-  // pulse oximeter
-  const ox = x0 + w - 150, oy = h - 90; c.fillStyle = "#1a2236"; c.beginPath(); c.roundRect(ox, oy, 130, 64, 10); c.fill(); T2(c, "SpO₂", ox + 10, oy + 18, "#aab6cc", "left", "11px"); T2(c, Math.round(100 * S.SpO2) + "%", ox + 10, oy + 48, S.SpO2 < 0.9 ? "#ff5d6c" : "#7fe3a0", "left", "700 26px"); T2(c, "♥ " + S.HR, ox + 120, oy + 48, "#ff8a70", "right", "600 15px");
+  // pulse oximeter: a little device with a dark screen
+  const ox = x0 + w - 150, oy = h - 90, body = c.createLinearGradient(0, oy, 0, oy + 64); body.addColorStop(0, "#2a3550"); body.addColorStop(1, "#141b2c");
+  c.fillStyle = "rgba(0,0,0,0.4)"; c.beginPath(); c.roundRect(ox + 3, oy + 5, 130, 64, 10); c.fill();
+  c.fillStyle = body; c.beginPath(); c.roundRect(ox, oy, 130, 64, 10); c.fill(); c.strokeStyle = "rgba(255,255,255,0.15)"; c.lineWidth = 1; c.stroke();
+  c.fillStyle = "#070b14"; c.beginPath(); c.roundRect(ox + 5, oy + 5, 120, 54, 7); c.fill();
+  T2(c, "SpO₂", ox + 10, oy + 18, "#aab6cc", "left", "11px"); T2(c, Math.round(100 * S.SpO2) + "%", ox + 10, oy + 48, S.SpO2 < 0.9 ? "#ff5d6c" : "#7fe3a0", "left", "700 26px"); T2(c, "♥ " + S.HR, ox + 120, oy + 48, "#ff8a70", "right", "600 15px");
   if (P.co > 0.05) T2(c, "(cannot tell CO from O₂)", ox + 65, oy + 80, "#ffb347", "center", "10.5px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h); const cw = Math.round(w * 0.38); drawChest(c, 0, cw, h); drawAlveolus(c, cw, w - cw, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#0b1120"); g.addColorStop(1, "#05080f"); c.fillStyle = g; c.fillRect(0, 0, w, h); const cw = Math.round(w * 0.38); drawChest(c, 0, cw, h); drawAlveolus(c, cw, w - cw, h); c.drawImage(ART.layer("vig", w, h, cv.dpr, paintVignette), 0, 0, w, h); }
 
 // ---------------- The loop ----------------
 let frame = 0;

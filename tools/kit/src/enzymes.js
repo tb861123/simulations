@@ -152,32 +152,155 @@ const read = K.readout(g, [["made", "products made"], ["rate", "rate now"], ["bu
 function set(o) { Object.assign(P, { enz: "amylase", nE: 12, nS: 120, T: 37, comp: 0, non: 0, feed: false }, o); if (o.pH == null) P.pH = ENZ[P.enz].opt; for (const k of ["T", "pH", "nS", "nE", "comp", "non"]) ctl[k].set(P[k]); ctl.enz.set(P.enz); ctl.feed.set(P.feed); speed = o.speed || 1; ctl.speed.set(speed); curve = []; restart(); }
 
 // ---------------- Drawing ----------------
+/* How the pictures are made (this changes the LOOK only, never the model).
+   Shading a molecule with gradients is slow if it is done afresh every frame, so each kind of
+   molecule is painted ONCE into a small hidden canvas (a "sprite") and then stamped with drawImage
+   wherever it is needed. Sprites are remade only when the picture changes size or the pH changes the
+   shape of the active site. Light comes from the top left: shading and highlights are drawn so that
+   they stay in that direction however a molecule is turned, and each molecule casts a soft shadow
+   down and to the right, which makes them look like solid objects floating in the liquid. */
+const ART = {
+  cache: new Map(),
+  // a sprite `size` CSS pixels square, painted by paint(ctx, size) with (0, 0) at its centre
+  get(key, size, dpr, paint) {
+    const k = key + "|" + Math.round(size * dpr);
+    let s = this.cache.get(k);
+    if (!s) {
+      if (this.cache.size > 300) this.cache.clear();          // keep memory small if many sizes have been used
+      s = document.createElement("canvas"); s.width = s.height = Math.max(2, Math.ceil(size * dpr));
+      const x = s.getContext("2d"); x.scale(dpr, dpr); x.translate(size / 2, size / 2); paint(x, size); this.cache.set(k, s);
+    }
+    return s;
+  },
+  // stamp sprite s (size CSS px) centred at (x, y), turned through angle a
+  put(c, s, x, y, size, a) { if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -size / 2, -size / 2, size, size); c.restore(); } else c.drawImage(s, x - size / 2, y - size / 2, size, size); }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball: bright where the light hits (top left), darker towards the far edge
+function paintBall(x, r, col) {
+  const g = x.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.08, 0, 0, r);
+  g.addColorStop(0, mixCol(col, "#ffffff", 0.7)); g.addColorStop(0.5, col); g.addColorStop(1, mixCol(col, "#000000", 0.35));
+  x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.fill();
+}
+// a soft round shadow (drawn under each molecule, offset down and right)
+function paintShadow(x, s) { const g = x.createRadialGradient(0, 0, 0, 0, 0, s / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.fillRect(-s / 2, -s / 2, s, s); }
+// a soft highlight, like light glinting off the top left of a rounded molecule
+function paintGlint(x, s) { const g = x.createRadialGradient(0, 0, 0, 0, 0, s / 2); g.addColorStop(0, "rgba(255,255,255,0.4)"); g.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, s / 2, s / 3, -0.6, 0, 6.2832); x.fill(); }
+
+// The outline of a globular protein: a lumpy ball (folded chain of amino acids) with a notch cut
+// into it: the ACTIVE SITE. notch is the half-angle of the notch opening (radians).
+function enzymePath(x, re, notch, wobble) {
+  const R = a => re * (1 + 0.035 * Math.sin(6 * a + wobble) + 0.015 * Math.sin(11 * a + 2 * wobble));
+  x.beginPath(); x.moveTo(re * 0.45, 0);
+  for (let k = 0; k <= 48; k++) { const a = notch + (6.2832 - 2 * notch) * k / 48; x.lineTo(Math.cos(a) * R(a), Math.sin(a) * R(a)); }
+  x.closePath();
+}
+// a working enzyme, active site pointing to the right (+x). Colour shows which enzyme it is.
+function paintEnzyme(x, re, notch, col) {
+  enzymePath(x, re, notch, 0.7);
+  const g = x.createRadialGradient(-re * 0.2, 0, re * 0.1, 0, 0, re * 1.05);       // round shading: lit middle, slightly darker rim
+  g.addColorStop(0, mixCol(col, "#ffffff", 0.3)); g.addColorStop(0.7, col); g.addColorStop(1, mixCol(col, "#000000", 0.3));
+  x.fillStyle = g; x.fill(); x.lineWidth = Math.max(1, re * 0.045); x.strokeStyle = mixCol(col, "#ffffff", 0.55); x.stroke();     // a crisp pale edge keeps the outline sharp against the dark liquid
+  // the folded protein chain: a few helices (coils) and a strand drawn faintly on the surface
+  x.save(); enzymePath(x, re * 0.92, notch + 0.08, 0.7); x.clip();
+  x.strokeStyle = mixCol(col, "#ffffff", 0.5); x.globalAlpha = 0.35; x.lineWidth = Math.max(0.8, re * 0.05); x.lineCap = "round";
+  for (const [cx, cy, ang, len] of [[-0.35, -0.35, 0.4, 0.8], [-0.45, 0.3, -0.5, 0.7], [0.15, 0.55, 0.2, 0.55]]) {
+    x.beginPath(); for (let k = 0; k <= 30; k++) { const u = k / 30 - 0.5, px = u * len * re, py = Math.sin(k * 1.6) * re * 0.08; x.lineTo(re * cx + px * Math.cos(ang) - py * Math.sin(ang), re * cy + px * Math.sin(ang) + py * Math.cos(ang)); } x.stroke();
+  }
+  x.globalAlpha = 0.35; x.beginPath(); x.moveTo(-re * 0.1, -re * 0.75); x.quadraticCurveTo(re * 0.35, -re * 0.4, re * 0.15, -re * 0.15); x.stroke();
+  x.restore();
+  // the active site itself is lined with a slightly darker groove so it stands out
+  x.strokeStyle = mixCol(col, "#000000", 0.55); x.lineWidth = Math.max(1.2, re * 0.1); x.beginPath(); x.moveTo(Math.cos(notch) * re * 0.97, Math.sin(notch) * re * 0.97); x.lineTo(re * 0.45, 0); x.lineTo(Math.cos(notch) * re * 0.97, -Math.sin(notch) * re * 0.97); x.stroke();
+}
+// a denatured enzyme: the chain has come unfolded, so the shape (and the active site) is lost
+function paintDenatured(x, re) {
+  x.beginPath(); for (let k = 0; k <= 24; k++) { const a = k / 24 * 6.2832, rr = re * (0.8 + 0.22 * Math.sin(a * 3 + 1.3) + 0.08 * Math.sin(a * 7)); x.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } x.closePath();
+  const g = x.createRadialGradient(-re * 0.2, -re * 0.2, re * 0.1, 0, 0, re); g.addColorStop(0, "#6d7486"); g.addColorStop(1, "#353a48"); x.fillStyle = g; x.fill();
+  // loose, unravelled strands trailing off
+  x.strokeStyle = "#8a90a0"; x.lineWidth = Math.max(1, re * 0.07); x.lineCap = "round"; x.beginPath(); x.moveTo(re * 0.6, re * 0.3); x.bezierCurveTo(re * 0.95, re * 0.1, re * 0.8, re * 0.7, re * 1.1, re * 0.6); x.moveTo(-re * 0.5, -re * 0.6); x.bezierCurveTo(-re * 0.7, -re * 1.0, -re * 0.2, -re * 0.9, -re * 0.45, -re * 1.1); x.stroke();
+}
+// the substrate: a wedge whose shape matches the active site, with rounded corners and shading
+function paintWedge(x, re) {
+  const a = [-re * 0.3, 0], b = [re * 0.3, -re * 0.32], d = [re * 0.3, re * 0.32];
+  const g = x.createLinearGradient(-re * 0.3, -re * 0.32, re * 0.3, re * 0.32); g.addColorStop(0, "#ffe9a8"); g.addColorStop(0.5, "#ffd166"); g.addColorStop(1, "#b8862a");
+  x.fillStyle = g; x.strokeStyle = "#8a6318"; x.lineWidth = Math.max(0.8, re * 0.04); x.lineJoin = "round";
+  x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.lineTo(...d); x.closePath(); x.fill(); x.stroke();
+  x.fillStyle = "rgba(255,255,255,0.45)"; x.beginPath(); x.arc(re * 0.12, -re * 0.12, re * 0.06, 0, 6.2832); x.fill();
+}
+
+// The tube: a layered background (dark surround, liquid with depth, blurred far-away molecules) and a
+// vignette that darkens the corners. Both are painted once per size and temperature, then copied.
+let bgKey = "", bgCv = null, vigCv = null;
+function backdrop(w, h, dpr, box, warm) {
+  const key = [w, h, dpr, Math.round(warm * 10)].join("|"); if (key === bgKey) return; bgKey = key;
+  const mk = () => { const c = document.createElement("canvas"); c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); const x = c.getContext("2d"); x.scale(dpr, dpr); return [c, x]; };
+  let x; [bgCv, x] = mk();
+  const base = x.createLinearGradient(0, 0, 0, h); base.addColorStop(0, "#0a1020"); base.addColorStop(1, "#05080f"); x.fillStyle = base; x.fillRect(0, 0, w, h);
+  // the liquid: colour shifts from cool blue (cold) to warm red-brown (hot), lighter near the top
+  const [bx, by, bw, bh] = box, tint = [30 + 80 * warm, 50 - 10 * warm, 90 - 50 * warm].map(Math.round);
+  const liq = x.createLinearGradient(0, by, 0, by + bh);
+  liq.addColorStop(0, `rgba(${tint.map(v => Math.min(255, v + 35)).join(",")},0.55)`); liq.addColorStop(1, `rgba(${tint.join(",")},0.32)`);
+  x.fillStyle = liq; x.beginPath(); x.roundRect(bx, by, bw, bh, 16); x.fill();
+  // far-away molecules, out of focus: soft blobs behind everything give the liquid depth
+  x.save(); x.beginPath(); x.roundRect(bx, by, bw, bh, 16); x.clip();
+  const rr = K.rng(7);
+  for (let k = 0; k < 40; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(190,210,255,${0.05 + rr() * 0.06})`); g.addColorStop(1, "rgba(190,210,255,0)"); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); }
+  // light from above falling into the liquid
+  const beam = x.createRadialGradient(bx + bw * 0.3, by - bh * 0.2, 0, bx + bw * 0.3, by - bh * 0.2, bh * 1.1); beam.addColorStop(0, "rgba(255,255,255,0.08)"); beam.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = beam; x.fillRect(bx, by, bw, bh);
+  x.restore();
+  // the glass wall: a thin bright rim with a reflection along the top
+  x.strokeStyle = "rgba(170,200,255,0.28)"; x.lineWidth = 2; x.beginPath(); x.roundRect(bx, by, bw, bh, 16); x.stroke();
+  x.strokeStyle = "rgba(255,255,255,0.16)"; x.lineWidth = 3; x.beginPath(); x.moveTo(bx + 24, by + 5); x.lineTo(bx + bw * 0.55, by + 5); x.stroke();
+  // vignette: a gentle darkening towards the corners, drawn over the molecules
+  [vigCv, x] = mk();
+  const v = x.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.6); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,0.45)"); x.fillStyle = v; x.fillRect(0, 0, w, h);
+}
+
 const cv = ui.canvas(() => { });
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, E = ENZ[P.enz], sc = Math.min((w - 40) / BOX.w, (h - 70) / BOX.h), ox = (w - BOX.w * sc) / 2, oy = 40, X = x => ox + x * sc, Y = y => oy + y * sc;
-  const warm = K.clamp((P.T - 0) / 100, 0, 1); c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h);
-  c.fillStyle = `rgba(${Math.round(30 + 80 * warm)},${Math.round(50 - 10 * warm)},${Math.round(90 - 50 * warm)},0.35)`; c.beginPath(); c.roundRect(ox - 8, oy - 8, BOX.w * sc + 16, BOX.h * sc + 16, 16); c.fill();
-  const re = 0.035 * sc;
-  c.save(); c.beginPath(); c.rect(ox - 8, oy - 8, BOX.w * sc + 16, BOX.h * sc + 16); c.clip();      // keep molecules inside the tube
-  // enzymes: a round protein with a notch for its active site; grey and misshapen when denatured
-  for (const e of tube.E) {
-    c.save(); c.translate(X(e.x), Y(e.y)); c.rotate(e.a);
-    const fit = tube.fit(), notch = e.dead ? 0.15 : 0.55 * fit + 0.15;
-    c.fillStyle = e.dead ? "#4a5163" : e.blocked === "non" ? "#5b6a8a" : E.col; c.globalAlpha = e.dead ? 0.6 : 1;
-    c.beginPath(); c.moveTo(re * 0.5, 0); if (e.dead) { for (let k = 0; k <= 10; k++) { const a = k / 10 * 6.283, rr = re * (0.85 + 0.25 * Math.sin(a * 3 + e.x * 40)); c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } } else c.arc(0, 0, re, notch, 6.283 - notch); c.closePath(); c.fill(); c.globalAlpha = 1;
-    if (e.held) { c.fillStyle = "#ffd166"; c.beginPath(); c.moveTo(re * 0.45, 0); c.lineTo(re * 1.05, -re * 0.32); c.lineTo(re * 1.05, re * 0.32); c.fill(); }
-    if (e.blocked === "comp") { c.fillStyle = "#ff5d6c"; c.beginPath(); c.arc(re * 0.75, 0, re * 0.24, 0, 6.3); c.fill(); }
-    if (e.blocked === "non") { c.fillStyle = "#ffb347"; c.beginPath(); c.arc(-re * 0.95, 0, re * 0.24, 0, 6.3); c.fill(); }
-    c.restore();
-  }
-  // substrate: wedges shaped to fit the active site
-  c.fillStyle = "#ffd166"; for (const s of tube.S) { c.save(); c.translate(X(s.x), Y(s.y)); c.rotate(s.a); c.beginPath(); c.moveTo(-re * 0.3, 0); c.lineTo(re * 0.3, -re * 0.32); c.lineTo(re * 0.3, re * 0.32); c.fill(); c.restore(); }
-  for (const q of tube.I) if (!q.on) { c.fillStyle = q.kind === "comp" ? "#ff5d6c" : "#ffb347"; c.beginPath(); c.arc(X(q.x), Y(q.y), re * 0.24, 0, 6.3); c.fill(); }
+  const c = cv.ctx, w = cv.w, h = cv.h, dpr = cv.dpr, E = ENZ[P.enz], sc = Math.min((w - 40) / BOX.w, (h - 70) / BOX.h), ox = (w - BOX.w * sc) / 2, oy = 40, X = x => ox + x * sc, Y = y => oy + y * sc;
+  const warm = K.clamp((P.T - 0) / 100, 0, 1), box = [ox - 8, oy - 8, BOX.w * sc + 16, BOX.h * sc + 16];
+  backdrop(w, h, dpr, box, warm); c.drawImage(bgCv, 0, 0, w, h);
+  const re = 0.035 * sc, fit = tube.fit(), notch = 0.55 * Math.round(fit * 20) / 20 + 0.15;     // the notch narrows away from the optimum pH (rounded so few sprites are needed)
+  const S = re * 2.7, sh = ART.get("shadow", S, dpr, paintShadow), gl = ART.get("glint", re * 0.7, dpr, paintGlint);
+  const spr = {
+    ok: ART.get("enz" + E.col + notch, S, dpr, x => paintEnzyme(x, re, notch, E.col)),
+    non: ART.get("enz#5b6a8a" + notch, S, dpr, x => paintEnzyme(x, re, notch * 0.55, "#5b6a8a")),       // a non-competitive inhibitor squeezes the active site out of shape
+    dead: ART.get("dead", S, dpr, x => paintDenatured(x, re)),
+    wedge: ART.get("wedge", re * 0.8, dpr, x => paintWedge(x, re)),
+    comp: ART.get("ball#ff5d6c", re * 0.56, dpr, x => paintBall(x, re * 0.24, "#ff5d6c")),
+    nonI: ART.get("ball#ffb347", re * 0.56, dpr, x => paintBall(x, re * 0.24, "#ffb347")),
+    prod: ART.get("ball#7fe3a0", re * 0.44, dpr, x => paintBall(x, re * 0.18, "#7fe3a0")),
+    smallSh: ART.get("shadow", re * 0.9, dpr, paintShadow)
+  };
+  c.save(); c.beginPath(); c.roundRect(...box, 16); c.clip();      // keep molecules inside the tube
+  // substrate, inhibitors and products first (they are small), then the big enzymes over them
+  for (const s of tube.S) { c.drawImage(spr.smallSh, X(s.x) + re * 0.12 - re * 0.45, Y(s.y) + re * 0.18 - re * 0.45, re * 0.9, re * 0.9); ART.put(c, spr.wedge, X(s.x), Y(s.y), re * 0.8, s.a); }
+  for (const q of tube.I) if (!q.on) ART.put(c, q.kind === "comp" ? spr.comp : spr.nonI, X(q.x), Y(q.y), re * 0.56);
   // products: two small pieces flying apart and fading
-  for (const p of tube.P) { c.globalAlpha = K.clamp(p.life, 0, 1); c.fillStyle = "#7fe3a0"; for (const s of [-1, 1]) { c.beginPath(); c.arc(X(p.x) + s * (1.6 - p.life) * 10, Y(p.y) + s * (1.6 - p.life) * 4, re * 0.18, 0, 6.3); c.fill(); } } c.globalAlpha = 1; c.restore();
+  for (const p of tube.P) { c.globalAlpha = K.clamp(p.life, 0, 1); for (const s of [-1, 1]) ART.put(c, spr.prod, X(p.x) + s * (1.6 - p.life) * 10, Y(p.y) + s * (1.6 - p.life) * 4, re * 0.44); } c.globalAlpha = 1;
+  // enzymes: soft shadow, then the protein turned to its angle, then a highlight that always comes from the top left
+  for (const e of tube.E) c.drawImage(sh, X(e.x) + re * 0.25 - S / 2, Y(e.y) + re * 0.35 - S / 2, S, S);
+  for (const e of tube.E) {
+    const x = X(e.x), y = Y(e.y);
+    c.save(); c.translate(x, y); c.rotate(e.a);
+    if (e.dead) { c.globalAlpha = 0.75; c.drawImage(spr.dead, -S / 2, -S / 2, S, S); c.globalAlpha = 1; }
+    else c.drawImage(e.blocked === "non" ? spr.non : spr.ok, -S / 2, -S / 2, S, S);
+    if (e.held) c.drawImage(spr.wedge, re * 0.75 - re * 0.4, -re * 0.4, re * 0.8, re * 0.8);          // enzyme–substrate complex: the wedge sits in the active site
+    if (e.blocked === "comp") c.drawImage(spr.comp, re * 0.75 - re * 0.28, -re * 0.28, re * 0.56, re * 0.56);
+    if (e.blocked === "non") c.drawImage(spr.nonI, -re * 0.95 - re * 0.28, -re * 0.28, re * 0.56, re * 0.56);
+    c.restore();
+    if (!e.dead) c.drawImage(gl, x - re * 0.4 - re * 0.35, y - re * 0.45 - re * 0.35, re * 0.7, re * 0.7);
+  }
+  c.restore();
+  c.drawImage(vigCv, 0, 0, w, h);
   // the reaction and conditions
   c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(`${E.name} + ${E.sub} → ${E.prod}`, ox, 26); c.textAlign = "right"; c.fillText(`${P.T} °C · pH ${P.pH.toFixed(1)}`, ox + BOX.w * sc, h - 9);
-  c.textAlign = "left"; c.font = "11.5px Segoe UI,sans-serif"; c.fillStyle = "#aab6cc"; let kx = ox; for (const [col, t] of [[E.col, "enzyme"], ["#ffd166", "substrate"], ["#7fe3a0", "products"], ["#4a5163", "denatured"]].concat(P.comp ? [["#ff5d6c", "competitive inhibitor"]] : []).concat(P.non ? [["#ffb347", "non-competitive"]] : [])) { c.fillStyle = col; c.fillRect(kx, h - 18, 10, 10); c.fillStyle = "#aab6cc"; c.fillText(t, kx + 14, h - 9); kx += c.measureText(t).width + 30; }
+  // key: a small copy of each molecule's picture next to its name
+  c.textAlign = "left"; c.font = "11.5px Segoe UI,sans-serif"; let kx = ox;
+  const keyItems = [[spr.ok, "enzyme", 0.75], [spr.wedge, "substrate", 0.9], [spr.prod, "products", 0.9], [spr.dead, "denatured", 0.75]].concat(P.comp ? [[spr.comp, "competitive inhibitor", 0.9]] : []).concat(P.non ? [[spr.nonI, "non-competitive", 0.9]] : []);
+  for (const [s, t, k] of keyItems) { const z = 16 / k; c.drawImage(s, kx + 6 - z / 2, h - 13 - z / 2, z, z); c.fillStyle = "#aab6cc"; c.fillText(t, kx + 16, h - 9); kx += c.measureText(t).width + 32; }
 }
 const chP = K.chart(ui.dock, { title: "Products made", xLabel: "time (s)", yLabel: "products", yMin: 0 });
 const chT = K.chart(ui.dock, { title: "Rate against temperature (model)", xLabel: "temperature (°C)", yLabel: "relative rate", yMin: 0 });
