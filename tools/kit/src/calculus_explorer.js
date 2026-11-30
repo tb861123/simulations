@@ -195,7 +195,35 @@ function set(o) {
 }
 
 // ---------------- 5. Drawing ----------------
+/* ---- Sharp text on the stage (K.labels) ----
+   Words written on the stage canvas with fillText are only a picture of text: they go soft when the page is zoomed
+   or shown on a projector, and they can end up under the heads-up box or the question. sharpText(cv) sends this one
+   canvas's fillText to K.labels instead, which shows the same words as real web text over the canvas, in the same
+   place, colour, font and alignment. Rotated words and words filled with a gradient stay painted on the canvas.
+   The labels are put in batches: the first word of a frame starts a batch and it is finished as soon as that frame's
+   drawing is done, so words no longer drawn fade away. Labels are only a picture: nothing the model calculates reads them. */
+function sharpText(cv) {
+  const lab = K.labels(cv), c = cv.ctx, paint = c.fillText;
+  const BASE = { top: "top", hanging: "top", middle: "middle", alphabetic: "alphabetic", ideographic: "bottom", bottom: "bottom" };
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  // dark words (on a pale panel) get a soft pale halo instead of the labels' usual dark one
+  const dark = col => { const v = col[0] === "#" ? [1, 3, 5].map(i => parseInt(col.slice(i, i + 2), 16)) : (col.match(/[\d.]+/g) || [255, 255, 255]).map(Number); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] < 110; };
+  let open = false;
+  c.fillText = function (s, x, y, maxW) {
+    const m = this.getTransform(), col = this.fillStyle;
+    if (m.b || m.c || typeof col !== "string") return paint.call(this, s, x, y, maxW);
+    if (!open) { open = true; lab.begin(); queueMicrotask(() => { open = false; lab.end(); }); }
+    const px = (m.a * x + m.e) / cv.dpr, py = (m.d * y + m.f) / cv.dpr;
+    if (px < -80 || py < -40 || px > cv.w + 80 || py > cv.h + 40) return;   // off the canvas: nothing to show
+    const k = m.a / cv.dpr, a = this.globalAlpha, font = Math.abs(k - 1) < 1e-6 ? this.font : this.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px");
+    const el = lab.put(px, py, esc(s), { font, color: a < 0.999 ? `color-mix(in srgb, ${col} ${Math.round(a * 100)}%, transparent)` : col, align: this.textAlign, base: BASE[this.textBaseline] || "alphabetic" });
+    const ts = dark(col) ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._ts !== ts) { el.style.textShadow = ts; el._ts = ts; }
+    if (!el._pre) { el.style.whiteSpace = "pre"; el._pre = true; }   // keep runs of spaces, as fillText did
+  };
+  return lab;
+}
 const cv = ui.canvas(() => { });
+sharpText(cv);   // the words drawn on the stage become sharp web-text labels (see sharpText above)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 let view = null, dragging = null, trace = [];
 const M = { L: 50, R: 20, T: 20, B: 30 };
@@ -209,8 +237,17 @@ K.pointer(cv.el, {
   hover: p => cv.el.style.cursor = P.mode === "stat" ? "default" : "ew-resize"
 });
 function move(p) { if (!dragging) return; const D = FN[P.fn], x = K.clamp(WX(p.x), D.x0, D.x1); if (dragging === "x") { P.x = x; C.x.set(x); } if (dragging === "a0") { P.a0 = Math.min(x, P.b0 - 0.05); C.a0.set(P.a0); } if (dragging === "b0") { P.b0 = Math.max(x, P.a0 + 0.05); C.b0.set(P.b0); } }
+// The view (the part of the graph on screen) glides to its new range instead of jumping when a setting changes
+// (K.ease.follow, on the wall clock so it also glides while paused). Picture only: every number shown is exact.
+let viewShown = null, viewT = performance.now();
+function glideView(v) {
+  const now = performance.now(), d = Math.min(0.1, (now - viewT) / 1000); viewT = now;
+  if (!viewShown || Object.keys(v).some(k => typeof v[k] === "number" && !isFinite(v[k]))) return viewShown = { ...v };
+  for (const k in v) viewShown[k] = typeof v[k] === "number" && typeof viewShown[k] === "number" ? K.ease.follow(viewShown[k], v[k], d, 0.35) : v[k];
+  return viewShown;
+}
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, D = FN[P.fn], f = x => D.f(x, P); view = makeView();
+  const c = cv.ctx, w = cv.w, h = cv.h, D = FN[P.fn], f = x => D.f(x, P); view = glideView(makeView());
   c.fillStyle = "#0b1222"; c.fillRect(0, 0, w, h);
   // grid
   const tk = (a, b, n) => { const st = Math.pow(10, Math.floor(Math.log10((b - a) / n))), m = (b - a) / n / st, step = (m < 2 ? 1 : m < 5 ? 2 : 5) * st, o = []; for (let k = Math.ceil(a / step); k * step <= b; k++) o.push(+(k * step).toPrecision(8)); return o; };
