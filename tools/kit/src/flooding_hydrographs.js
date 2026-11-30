@@ -224,23 +224,39 @@ function buildMap(w, h) {
   blocks.sort((a, b) => a[3] - b[3]);
   return { edge, rivers, mouth, source, cx, cy, rx, ry, trees, blocks, w, h };
 }
+// Look only: the basin's land, contours, woods and buildings do not change while a storm runs,
+// so they are painted ONCE onto a hidden canvas (re-made only when the basin or land use changes)
+// and copied each frame with drawImage. Only the rivers, flood water and rain are drawn live.
+function bakeMap(M, w, h) {
+  return K.fx.sprite(["fh-map", w, h, P.A, P.dd, P.shape, P.wood, P.urban, P.rock].join("|"), w, h, c => {
+    // a soft shadow under the whole basin lifts it off the page
+    c.save(); c.translate(6, 8); c.fillStyle = "rgba(0,0,0,0.35)"; c.beginPath(); M.edge.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.fill(); c.restore();
+    // land: higher ground near the source is lighter, the valley floor by the mouth darker (relief shading)
+    const gr = c.createRadialGradient(M.source[0] - M.rx * 0.3, M.source[1], 10, M.mouth[0], M.mouth[1], M.ry * 2.1); gr.addColorStop(0, "#4a5e3a"); gr.addColorStop(0.55, "#2c4430"); gr.addColorStop(1, "#18281d");
+    c.fillStyle = gr; c.beginPath(); M.edge.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.fill();
+    // contours, each with a lit edge and a shadowed edge so the slopes look raised
+    for (let k = 1; k <= 4; k++) for (const [dx, col] of [[1.2, "rgba(0,0,0,0.25)"], [0, "rgba(220,200,140,0.28)"]]) { c.strokeStyle = col; c.lineWidth = 1; c.beginPath(); M.edge.forEach((p, i) => { const q = [M.mouth[0] + (p[0] - M.mouth[0]) * (1 - k * 0.18) + dx, M.mouth[1] + (p[1] - M.mouth[1]) * (1 - k * 0.18) + dx]; i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); }); c.closePath(); c.stroke(); }
+    c.strokeStyle = "#ff8a70"; c.setLineDash([6, 4]); c.lineWidth = 1.6; c.beginPath(); M.edge.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.stroke(); c.setLineDash([]);
+    // land use: woodland as tree crowns seen from above, built-up areas spreading out from the town
+    const nTree = Math.round(M.trees.length * P.wood); for (let i = 0; i < nTree; i++) { const [x, y, s] = M.trees[i]; K.fx.stamp(c, K.fx.ball(s < 0.5 ? "#2f7d3c" : "#3d8f45", 3.5 + s), x, y); }
+    const nB = Math.round(M.blocks.length * P.urban); for (let i = 0; i < nB; i++) { const [x, y, s] = M.blocks[i], bw = 7 + s * 4;
+      c.fillStyle = "rgba(0,0,0,0.35)"; c.fillRect(x - 2, y - 2, bw, 7); c.fillStyle = "#8b8f9a"; c.fillRect(x - 4, y - 4, bw, 7); c.fillStyle = "#b5b9c4"; c.fillRect(x - 4, y - 4, bw, 2); }
+  });
+}
 function drawMap(c, x0, w, h, Qnow, rainNow) {
   if (!mapCache || mapCache.w !== w || mapCache.h !== h) mapCache = buildMap(w, h); const M = mapCache;
   c.save(); c.translate(x0, 0);
-  // land, contours and the watershed
-  c.fillStyle = "#1c2a1f"; c.beginPath(); M.edge.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.fill();
-  c.strokeStyle = "rgba(201,169,106,0.25)"; c.lineWidth = 1; for (let k = 1; k <= 4; k++) { c.beginPath(); M.edge.forEach((p, i) => { const q = [M.mouth[0] + (p[0] - M.mouth[0]) * (1 - k * 0.18), M.mouth[1] + (p[1] - M.mouth[1]) * (1 - k * 0.18)]; i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); }); c.closePath(); c.stroke(); }
-  c.strokeStyle = "#ff8a70"; c.setLineDash([6, 4]); c.lineWidth = 1.6; c.beginPath(); M.edge.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.stroke(); c.setLineDash([]);
-  // land use: woodland as dots of trees, built-up areas spreading out from the town
-  const nTree = Math.round(M.trees.length * P.wood); for (let i = 0; i < nTree; i++) { const [x, y] = M.trees[i]; c.fillStyle = "#2f7d3c"; c.beginPath(); c.arc(x, y, 4, 0, 6.3); c.fill(); }
-  const nB = Math.round(M.blocks.length * P.urban); for (let i = 0; i < nB; i++) { const [x, y, s] = M.blocks[i]; c.fillStyle = "#8b8f9a"; c.fillRect(x - 4, y - 4, 7 + s * 4, 7); }
+  c.drawImage(bakeMap(M, w, h), 0, 0, w, h);
   // rivers: wider as discharge rises; blue dots show the water moving
   const fill = K.clamp(Qnow / Math.max(1e-6, BF), 0, 3), ph = performance.now() / 1000;
+  // dark banks first, slightly wider than the water, so each channel looks cut into the land
+  for (const rv of M.rivers) { c.strokeStyle = "rgba(10,20,30,0.6)"; c.lineWidth = rv.order * (1 + 1.4 * Math.min(1.5, fill)) + 3; c.lineCap = "round"; c.lineJoin = "round"; c.beginPath(); rv.pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); }
   for (const rv of M.rivers) { c.strokeStyle = fill > 1 ? "#5aa0ff" : "#3a7fd8"; c.lineWidth = rv.order * (1 + 1.4 * Math.min(1.5, fill)); c.lineCap = "round"; c.beginPath(); rv.pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke();
     c.fillStyle = "rgba(200,230,255,0.8)"; const n = rv.pts.length - 1; for (let k = 0; k < 3; k++) { const f = (ph * (0.15 + 0.25 * fill) + k / 3) % 1, i = Math.floor(f * n), u = f * n - i, a = rv.pts[i], b = rv.pts[Math.min(n, i + 1)]; c.beginPath(); c.arc(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, 1.8, 0, 6.3); c.fill(); } }
   // the town at the mouth, and flood water spreading over it when the river is above bankfull
   const [mx, my] = M.mouth; if (fill > 1) { const rad = 20 + 70 * Math.min(1, Math.log(fill) / Math.log(3)); const gr = c.createRadialGradient(mx, my, 4, mx, my, rad); gr.addColorStop(0, "rgba(90,160,255,0.75)"); gr.addColorStop(1, "rgba(90,160,255,0)"); c.fillStyle = gr; c.beginPath(); c.arc(mx, my, rad, 0, 6.3); c.fill(); }
-  c.fillStyle = "#eef2f8"; for (let i = 0; i < 7; i++) { c.fillRect(mx - 30 + (i % 4) * 16 + (i > 3 ? 8 : 0), my + 8 + (i > 3 ? 12 : 0), 10, 8); }
+  // the town's houses, each with a shadow and a red roof
+  for (let i = 0; i < 7; i++) { const hx = mx - 30 + (i % 4) * 16 + (i > 3 ? 8 : 0), hy = my + 8 + (i > 3 ? 12 : 0); c.fillStyle = "rgba(0,0,0,0.4)"; c.fillRect(hx + 2, hy + 2, 10, 8); c.fillStyle = "#eef2f8"; c.fillRect(hx, hy, 10, 8); c.fillStyle = "#b5523b"; c.fillRect(hx, hy, 10, 3); }
   T(c, fill > 1 ? "TOWN FLOODING" : "town", mx + 42, my + 20, fill > 1 ? "#5ab0ff" : "#aab6cc", "left", fill > 1 ? "700 12px" : "12px");
   c.fillStyle = "#ffd166"; c.beginPath(); c.arc(mx, my - 6, 4, 0, 6.3); c.fill(); T(c, "gauging station", mx - 8, my - 12, "#ffd166", "right", "11px");
   T(c, "source", M.source[0] + 8, M.source[1], "#aab6cc"); T(c, "watershed", M.edge[40][0] + 6, M.edge[40][1] - 6, "#ff8a70", "left", "11px");
@@ -254,16 +270,26 @@ function drawMap(c, x0, w, h, Qnow, rainNow) {
 function drawSlope(c, x0, w, h, H) {
   c.save(); c.translate(x0, 0); const top = 70, bot = h - 40, sx = (x) => 20 + x * (w - 50), gy = x => top + 60 + x * (bot - top - 150);   // ground surface falls from left to the river at the right
   const rock = P.rock === "perm";
-  c.fillStyle = rock ? "#cfcab8" : "#5c5f6a"; c.beginPath(); c.moveTo(sx(0), gy(0) + 45); for (let x = 0; x <= 1; x += 0.05) c.lineTo(sx(x), gy(x) + 45); c.lineTo(sx(1), bot); c.lineTo(sx(0), bot); c.fill();
+  // look only: a sky and distant hills behind the slope, painted once per size and copied each frame
+  c.drawImage(K.fx.sprite(["fh-sky", w, h].join("|"), w, h, (g) => {
+    const sk = g.createLinearGradient(0, 0, 0, h); sk.addColorStop(0, "#0c1630"); sk.addColorStop(1, "#1c3050"); g.fillStyle = sk; g.fillRect(0, 0, w, h);
+    for (const [amp, base, col] of [[30, 30, "#22344c"], [18, 6, "#283f3a"]]) { g.fillStyle = col; g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 8) g.lineTo(x, top + 60 + base - amp * Math.sin(x / 70 + amp) * Math.cos(x / 31)); g.lineTo(w, h); g.fill(); }
+  }), 0, 0, w, h);
+  { const rg = c.createLinearGradient(0, top + 100, 0, bot); rg.addColorStop(0, rock ? "#d8d3c0" : "#6c6f7a"); rg.addColorStop(1, rock ? "#9a9584" : "#3a3c44"); c.fillStyle = rg; } c.beginPath(); c.moveTo(sx(0), gy(0) + 45); for (let x = 0; x <= 1; x += 0.05) c.lineTo(sx(x), gy(x) + 45); c.lineTo(sx(1), bot); c.lineTo(sx(0), bot); c.fill();
   if (rock) { c.fillStyle = "rgba(0,0,0,0.15)"; for (let i = 0; i < 60; i++) { const x = (i * 37 % 100) / 100, y = gy(x) + 50 + (i * 53 % 100) / 100 * (bot - gy(x) - 55); c.fillRect(sx(x), y, 2, 2); } }
   // groundwater (the water table rises with the store)
-  const gwH = K.clamp(H ? H.gw * (rock ? 15 : 60) : 0.3, 0.05, 0.9); c.fillStyle = "rgba(60,130,255,0.35)"; c.fillRect(sx(0), bot - (bot - gy(1) - 50) * gwH, w - 30, (bot - gy(1) - 50) * gwH);
+  const gwH = K.clamp(H ? H.gw * (rock ? 15 : 60) : 0.3, 0.05, 0.9), gwY = bot - (bot - gy(1) - 50) * gwH, gg = c.createLinearGradient(0, gwY, 0, bot); gg.addColorStop(0, "rgba(90,160,255,0.45)"); gg.addColorStop(1, "rgba(40,90,200,0.3)"); c.fillStyle = gg; c.fillRect(sx(0), bot - (bot - gy(1) - 50) * gwH, w - 30, (bot - gy(1) - 50) * gwH);
   // soil, coloured darker as it gets wetter
   const wet = H ? H.soil : P.wet; c.fillStyle = `rgb(${Math.round(150 - 70 * wet)},${Math.round(110 - 50 * wet)},${Math.round(70 - 20 * wet)})`; c.beginPath(); c.moveTo(sx(0), gy(0)); for (let x = 0; x <= 1; x += 0.05) c.lineTo(sx(x), gy(x)); for (let x = 1; x >= 0; x -= 0.05) c.lineTo(sx(x), gy(x) + 45); c.fill();
   // land cover on top
-  if (P.wood > 0.05) for (let i = 0; i < Math.round(8 * P.wood); i++) { const x = 0.05 + i * 0.09; c.fillStyle = "#6b4a2a"; c.fillRect(sx(x) - 2, gy(x) - 22, 4, 22); c.fillStyle = "#2f8f3f"; c.beginPath(); c.arc(sx(x), gy(x) - 28, 11, 0, 6.3); c.fill(); }
-  if (P.urban > 0.05) for (let i = 0; i < Math.round(6 * P.urban) + 1; i++) { const x = 0.62 + i * 0.05; if (x > 0.9) break; c.fillStyle = "#8b8f9a"; c.fillRect(sx(x) - 8, gy(x) - 18, 16, 18); c.fillStyle = "#555"; c.fillRect(sx(x) - 8, gy(x) - 2, 16, 3); }
-  c.fillStyle = "#3a7fd8"; c.fillRect(sx(1) - 8, gy(1) - 4, 26, 10);    // river channel
+  // grass along the top of the soil
+  c.strokeStyle = "#5e9a48"; c.lineWidth = 3; c.beginPath(); for (let x = 0; x <= 1; x += 0.05) c.lineTo(sx(x), gy(x)); c.stroke(); c.lineWidth = 1;
+  if (P.wood > 0.05) for (let i = 0; i < Math.round(8 * P.wood); i++) { const x = 0.05 + i * 0.09; c.fillStyle = "#6b4a2a"; c.fillRect(sx(x) - 2, gy(x) - 22, 4, 22); K.fx.stamp(c, K.fx.ball(i % 2 ? "#2f8f3f" : "#3a9a48", 11, { shadow: 0 }), sx(x), gy(x) - 28); }
+  if (P.urban > 0.05) for (let i = 0; i < Math.round(6 * P.urban) + 1; i++) { const x = 0.62 + i * 0.05; if (x > 0.9) break; const bx = sx(x) - 8, by = gy(x) - 18;
+    c.fillStyle = "#8b8f9a"; c.fillRect(bx, by, 16, 18); c.fillStyle = "#6a6e78"; c.fillRect(bx + 10, by, 6, 18); c.fillStyle = "#9a4a3a"; c.beginPath(); c.moveTo(bx - 2, by); c.lineTo(bx + 8, by - 8); c.lineTo(bx + 18, by); c.fill(); c.fillStyle = "#ffe08a"; c.fillRect(bx + 3, by + 5, 4, 4); c.fillStyle = "#555"; c.fillRect(bx, gy(x) - 2, 16, 3); }
+  // a rain cloud over the top of the slope while it is raining
+  if (H && H.rain > 0.01) K.fx.stamp(c, K.fx.sprite("fh-cloud", 150, 50, g => { for (let k = 0; k < 7; k++) { const x = 25 + k * 17, y = 28 + 6 * Math.sin(k * 2.3), r = 14 + 6 * Math.cos(k * 1.7), cg = g.createRadialGradient(x, y - r * 0.4, 1, x, y, r); cg.addColorStop(0, "rgba(200,210,230,0.9)"); cg.addColorStop(1, "rgba(110,120,145,0)"); g.fillStyle = cg; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); } }), sx(0.12) + 20, top - 52, Math.min(1, 0.4 + H.rain / 8));
+  { const rc = c.createLinearGradient(0, gy(1) - 4, 0, gy(1) + 6); rc.addColorStop(0, "#6aa8f0"); rc.addColorStop(1, "#2a5fb0"); c.fillStyle = rc; } c.fillRect(sx(1) - 8, gy(1) - 4, 26, 10);    // river channel
   T(c, "river", sx(1) + 5, gy(1) + 22, "#5ab0ff", "center", "11px");
   if (!H) { c.restore(); return; }
   const arrow = (x1, y1, x2, y2, v, col, lab, below) => { const wd = Math.min(16, 1 + 3 * Math.sqrt(Math.max(0, v))); if (v < 0.005) { c.globalAlpha = 0.25; } c.strokeStyle = c.fillStyle = col; c.lineWidth = wd; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); const a = Math.atan2(y2 - y1, x2 - x1), hs = 6 + wd; c.beginPath(); c.moveTo(x2 + Math.cos(a) * hs * 0.6, y2 + Math.sin(a) * hs * 0.6); c.lineTo(x2 - Math.cos(a - 0.6) * hs, y2 - Math.sin(a - 0.6) * hs); c.lineTo(x2 - Math.cos(a + 0.6) * hs, y2 - Math.sin(a + 0.6) * hs); c.fill(); c.globalAlpha = 1; if (lab) { if (below) T(c, `${lab} ${v.toFixed(v < 1 ? 2 : 1)}`, x1, y1 + (below > 0 ? 18 : -10), col, "left", "600 11px"); else T(c, `${lab} ${v.toFixed(v < 1 ? 2 : 1)}`, x2 + 8, y2 + 4, col, "left", "600 11px"); } };
@@ -280,10 +306,13 @@ function drawSlope(c, x0, w, h, H) {
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h);
   const mw = Math.round(w * 0.5);
+  // look only: a dark, gently lit table top under the map
+  c.drawImage(K.fx.sprite(["fh-bg", mw, h].join("|"), mw, h, g => { const gr = g.createRadialGradient(mw / 2, h / 2, 10, mw / 2, h / 2, Math.max(mw, h) * 0.7); gr.addColorStop(0, "#152034"); gr.addColorStop(1, "#070b14"); g.fillStyle = gr; g.fillRect(0, 0, mw, h); }), 0, 0, mw, h);
   if (P.mode === "storm") { const k = Math.min(R.Q.length - 1, Math.floor(t / DT)), H = R.hill[k]; drawMap(c, 0, mw, h, R.Q[k], H.rain); drawSlope(c, mw, w - mw, h, H); }
   else { const n = Math.min(FF.years.length, Math.floor(FF.t)), y = n ? FF.years[n - 1] : null; drawMap(c, 0, mw, h, y ? y.Q * (FF.t % 1 < 0.6 ? 1 : 0.3) : 0, 0); drawSlope(c, mw, w - mw, h, null);
     const floods = FF.years.slice(0, n).filter(q => q.Q > BF).length; T(c, `Year ${n} of ${FF.years.length}`, mw + 20, 130, "#eef2f8", "left", "600 16px"); T(c, `The town has flooded in ${floods} year${floods === 1 ? "" : "s"}`, mw + 20, 154, "#5ab0ff", "left", "600 14px");
     if (y) T(c, `This year's biggest storm: ${y.rain.toFixed(0)} mm in 12 h → peak ${y.Q.toFixed(1)} m³/s`, mw + 20, 178, "#aab6cc"); }
+  K.fx.vignette(c, w, h, 0.3);
 }
 
 // ---------------- The loop ----------------

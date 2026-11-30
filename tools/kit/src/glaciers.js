@@ -144,20 +144,63 @@ function tick(dt) {
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// ---------------- Artwork helpers (look only: none of this changes the model) ----------------
+// Fixed scenery is painted ONCE with K.fx.sprite (cached by size) and copied each frame with drawImage.
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+// a cold sky and two ranges of snowy peaks in the distance (the further range paler: aerial perspective)
+function mountains(w, h) {
+  return K.fx.sprite("gl-mtn|" + w + "|" + h, w, h, g => {
+    const sk = g.createLinearGradient(0, 0, 0, h); sk.addColorStop(0, "#0b1530"); sk.addColorStop(0.7, "#2a4468"); sk.addColorStop(1, "#3c5a80"); g.fillStyle = sk; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(230,236,255,${(0.2 + 0.5 * hash(i)).toFixed(2)})`; g.fillRect(hash(i * 3) * w, hash(i * 7) * h * 0.3, 1, 1); }
+    for (const [L, base, amp, col, snow] of [[0, 0.42, 0.24, "#4a6488", "rgba(235,242,255,0.6)"], [1, 0.58, 0.22, "#33465f", "rgba(235,242,255,0.8)"]]) {
+      const pts = []; for (let x = -60; x <= w + 90; x += 90) pts.push([x + 30 * hash(x + L), h * (base - amp * (0.3 + 0.7 * hash(x / 90 + L * 50)))]);
+      g.save(); g.beginPath(); g.moveTo(-60, h); pts.forEach(p => g.lineTo(p[0], p[1])); g.lineTo(w + 90, h); g.closePath(); g.fillStyle = col; g.fill(); g.clip();
+      // snow above a wavy snow line, then the slopes facing away from the light (to the right) in shadow
+      g.fillStyle = snow; g.beginPath(); g.moveTo(-60, 0); for (let x = -60; x <= w + 90; x += 20) g.lineTo(x, h * (base - amp * 0.45) + 10 * Math.sin(x / 23 + L)); g.lineTo(w + 90, 0); g.fill();
+      g.fillStyle = "rgba(0,0,30,0.22)"; for (let k = 0; k < pts.length - 1; k++) { const [xa, ya] = pts[k], [xb, yb] = pts[k + 1]; if (yb <= ya) continue; g.beginPath(); g.moveTo(xa, ya); g.lineTo(xb, yb); g.lineTo(xb, h); g.lineTo(xa + (xb - xa) * 0.15, h); g.fill(); }
+      g.restore(); }
+  });
+}
 function drawGlacier(c, w, h) {
   const x0 = 40, x1 = w - 30, y0 = 60, y1 = h - 50, X = i => x0 + (x1 - x0) * i / (NX - 1), Y = z => y1 - (y1 - y0) * (z - (ZTOP - SLOPE * NX * DX) * 0) / ZTOP * 0.92 - 0, ela = elaOf(P.dT, P.snow);
-  c.fillStyle = "#5a4a3a"; c.beginPath(); c.moveTo(X(0), y1); for (let i = 0; i < NX; i++) c.lineTo(X(i), Y(bed(i))); c.lineTo(X(NX - 1), y1); c.fill();
-  c.fillStyle = "#d8ecff"; c.beginPath(); c.moveTo(X(0), Y(bed(0))); for (let i = 0; i < NX; i++) c.lineTo(X(i), Y(bed(i) + G.H[i] * 3)); for (let i = NX - 1; i >= 0; i--) c.lineTo(X(i), Y(bed(i))); c.fill();
+  c.drawImage(mountains(w, h), 0, 0, w, h);
+  // the valley floor cut away to show the rock: a gradient plus bedding layers (painted once per size)
+  c.drawImage(K.fx.sprite("gl-bed|" + w + "|" + h, w, h, g => {
+    g.save(); g.beginPath(); g.moveTo(X(0), h); for (let i = 0; i < NX; i++) g.lineTo(X(i), Y(bed(i))); g.lineTo(X(NX - 1), h); g.closePath(); g.clip();
+    const gr = g.createLinearGradient(0, y0, 0, h); gr.addColorStop(0, "#7a6550"); gr.addColorStop(1, "#3a2e24"); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    g.strokeStyle = "rgba(0,0,0,0.18)"; g.lineWidth = 2; for (let k = -20; k < 40; k++) { g.beginPath(); g.moveTo(0, y0 + k * 22); g.lineTo(w, y0 + k * 22 + (y1 - y0) * 0.9); g.stroke(); }
+    for (let i = 0; i < 160; i++) { g.fillStyle = hash(i) > 0.5 ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.15)"; g.beginPath(); g.ellipse(hash(i * 3) * w, y0 + hash(i * 5) * (h - y0), 2 + 4 * hash(i * 7), 1.5 + 2 * hash(i * 9), 0, 0, 6.3); g.fill(); }
+    g.restore();
+    // a lit rim along the valley floor and a few trees on the ground beyond the ice
+    g.strokeStyle = "rgba(255,240,210,0.35)"; g.lineWidth = 2; g.beginPath(); for (let i = 0; i < NX; i++) g.lineTo(X(i), Y(bed(i))); g.stroke();
+    for (let k = 0; k < 10; k++) { const i = Math.round(NX * (0.72 + 0.27 * hash(k + 1))), x = X(i), y = Y(bed(i)), s = 12 + 6 * hash(k); g.fillStyle = "#1e3a26"; g.beginPath(); g.moveTo(x - s * 0.35, y); g.lineTo(x, y - s * 1.4); g.lineTo(x + s * 0.35, y); g.fill(); }
+  }), 0, 0, w, h);
+  c.fillStyle = "#5a4a3a"; c.globalAlpha = 0; c.beginPath(); c.moveTo(X(0), y1); for (let i = 0; i < NX; i++) c.lineTo(X(i), Y(bed(i))); c.lineTo(X(NX - 1), y1); c.fill(); c.globalAlpha = 1;
+  // the ice: bright snow on top grading to blue, compressed ice deeper down
+  c.beginPath(); c.moveTo(X(0), Y(bed(0))); for (let i = 0; i < NX; i++) c.lineTo(X(i), Y(bed(i) + G.H[i] * 3)); for (let i = NX - 1; i >= 0; i--) c.lineTo(X(i), Y(bed(i)));
+  { const ig = c.createLinearGradient(0, y0, 0, y1); ig.addColorStop(0, "#f4faff"); ig.addColorStop(0.6, "#bcdcf6"); ig.addColorStop(1, "#7fb2e0"); c.fillStyle = ig; } c.fill();
+  c.save(); c.clip();
+  // crevasses where the ice speeds up below the ELA (look only: short dark cracks on the surface)
+  c.strokeStyle = "rgba(40,90,150,0.45)"; c.lineWidth = 1.5; const Lnow = glLength(G), sn = Math.min(NX - 1, Math.round(Lnow / DX));
+  for (let i = 4; i < sn - 2; i += 3) { if (G.H[i] < 15) continue; const x = X(i), y = Y(bed(i) + G.H[i] * 3); c.beginPath(); c.moveTo(x, y); c.lineTo(x + 3, y + 8 + 6 * hash(i)); c.stroke(); }
+  // a shadowed underside near the bed
+  c.strokeStyle = "rgba(20,50,100,0.35)"; c.lineWidth = 8; c.beginPath(); for (let i = 0; i < NX; i++) c.lineTo(X(i), Y(bed(i)) - 3); c.stroke(); c.lineWidth = 1;
+  c.restore();
+  c.strokeStyle = "rgba(255,255,255,0.8)"; c.lineWidth = 1.5; c.beginPath(); for (let i = 0; i <= sn; i++) c.lineTo(X(i), Y(bed(i) + G.H[i] * 3)); c.stroke(); c.lineWidth = 1;
   c.strokeStyle = "#5ad1ff"; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(x0, Y(ela)); c.lineTo(x1, Y(ela)); c.stroke(); c.setLineDash([]); TX(c, `ELA ${ela.toFixed(0)} m: accumulation above, ablation below`, x1, Y(ela) - 6, "#5ad1ff", "right", "600 12px");
-  for (const m of G.moraines) { const i = Math.min(NX - 1, Math.round(m / DX)); c.fillStyle = "#b8a080"; c.beginPath(); c.arc(X(i), Y(bed(i)) - 4, 7, Math.PI, 0); c.fill(); }
+  for (const m of G.moraines) { const i = Math.min(NX - 1, Math.round(m / DX)); c.fillStyle = "#b8a080"; c.beginPath(); c.arc(X(i), Y(bed(i)) - 4, 7, Math.PI, 0); c.fill(); for (let k = 0; k < 4; k++) K.fx.stamp(c, K.fx.ball("#9a8670", 2 + hash(m + k)), X(i) - 5 + k * 3.5, Y(bed(i)) - 5 - 3 * hash(k + m)); }
   const L = glLength(G), si = Math.min(NX - 1, Math.round(L / DX)); TX(c, "snout", X(si), Y(bed(si)) + 18, "#eef2f8", "center", "11.5px");
   // flow arrows inside the ice
-  const t = performance.now() / 1000; for (let i = 3; i < si; i += 8) { if (G.H[i] < 20) continue; const off = (t * 0.6 + i) % 1; c.fillStyle = "#3a7bd5"; c.beginPath(); c.arc(X(i + off * 4), Y(bed(i) + G.H[i] * 1.5), 2.5, 0, 6.3); c.fill(); }
+  const t = performance.now() / 1000; for (let i = 3; i < si; i += 8) { if (G.H[i] < 20) continue; const off = (t * 0.6 + i) % 1; K.fx.stamp(c, K.fx.glow("#3a7bd5", 2.2), X(i + off * 4), Y(bed(i) + G.H[i] * 1.5)); }
+  K.fx.vignette(c, w, h, 0.3);
   c.fillStyle = "rgba(11,16,32,.8)"; c.fillRect(12, 12, 470, 26);   // dark backing so the headline reads over the ice
   TX(c, `${G.t.toFixed(0)} years · length ${(L / 1000).toFixed(2)} km · ice ×3 thicker than true scale`, 20, 30, "#eef2f8", "left", "600 14px");
 }
 function drawCorrie(c, w, h) {
   const cx = w * 0.35, cy = h * 0.5, R = Math.min(w, h) * 0.33;
+  c.drawImage(mountains(w, h), 0, 0, w, h); c.fillStyle = "rgba(8,14,28,0.55)"; c.fillRect(0, 0, w, h);
+  // a snowy disc under the compass rose, lit from the south (bottom), like a mountain top seen from above
+  c.drawImage(K.fx.sprite("gl-disc|" + Math.round(R), 2 * R + 20, 2 * R + 20, g => { const o = R + 10, gr = g.createRadialGradient(o, o + R * 0.5, R * 0.1, o, o, R * 1.05); gr.addColorStop(0, "rgba(255,240,210,0.22)"); gr.addColorStop(1, "rgba(120,160,220,0.08)"); g.fillStyle = gr; g.beginPath(); g.arc(o, o, R, 0, 6.3); g.fill(); }), cx - R - 10, cy - R - 10);
   c.strokeStyle = "#2a3550"; c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.stroke(); ["N", "E", "S", "W"].forEach((d, k) => TX(c, d, cx + (R + 16) * Math.sin(k * Math.PI / 2), cy - (R + 16) * Math.cos(k * Math.PI / 2) + 4, "#cfd8ea", "center", "600 13px"));
   c.beginPath(); for (let a = 0; a <= 360; a += 3) { const b = corrieBal(a), r = R * (b + 2) / 4, x = cx + r * Math.sin(a * Math.PI / 180), y = cy - r * Math.cos(a * Math.PI / 180); a ? c.lineTo(x, y) : c.moveTo(x, y); } c.closePath(); c.fillStyle = "rgba(90,209,255,.15)"; c.fill(); c.strokeStyle = "#5ad1ff"; c.stroke();
   c.strokeStyle = "#7a8394"; c.setLineDash([3, 3]); c.beginPath(); c.arc(cx, cy, R * 0.5, 0, 6.3); c.stroke(); c.setLineDash([]); TX(c, "zero balance", cx + R * 0.5 + 4, cy, "#7a8394", "left", "10.5px");
@@ -168,12 +211,15 @@ function drawCorrie(c, w, h) {
 }
 function drawTrough(c, w, h) {
   const cs = Math.min((w - 80) / TW, (h - 80) / TH), x0 = (w - cs * TW) / 2, y0 = 50;
+  c.drawImage(mountains(w, h), 0, 0, w, h); c.fillStyle = "rgba(0,0,0,0.45)"; c.fillRect(x0 + 6, y0 + 8, cs * TW, cs * TH);   // a soft shadow behind the cross-section
   let umax = 1e-9; if (uField) for (const row of uField) for (const v of row) umax = Math.max(umax, v);
   for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) { if (TR.rock[j][i]) c.fillStyle = "#6a5a48"; else { const u = uField ? uField[j][i] / umax : 0.5; c.fillStyle = `rgb(${Math.round(150 + 80 * u)},${Math.round(200 + 40 * u)},255)`; } c.fillRect(x0 + i * cs, y0 + j * cs, cs + 0.5, cs + 0.5); }
   TX(c, `${(TR.t / 1000).toFixed(0)} thousand years of ice · shape exponent b = ${(troughB(TR) || 0).toFixed(2)} (V ≈ 1, U ≈ 2) · paler ice moves faster`, 20, 30, "#eef2f8", "left", "600 13.5px");
 }
 function drawFreeze(c, w, h) {
   const x0 = 60, x1 = w - 30, y0 = 60, y1 = h - 60, X = d => x0 + (x1 - x0) * d / 365, Y = T => (y0 + y1) / 2 - T * (y1 - y0) / 50, r = K.rng(7);
+  // look only: warm above 0 °C, icy blue below
+  { const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, "rgba(255,150,90,0.08)"); g.addColorStop(0.5, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(90,170,255,0.14)"); c.fillStyle = g; c.fillRect(x0, y0, x1 - x0, y1 - y0); }
   c.strokeStyle = "#2a3550"; c.beginPath(); c.moveTo(x0, Y(0)); c.lineTo(x1, Y(0)); c.stroke(); TX(c, "0 °C", x0 - 6, Y(0) + 4, "#8fa0bf", "right", "11px");
   c.strokeStyle = "#5ad1ff"; c.beginPath(); let prev = null, n = 0; for (let d = 0; d < 365; d++) for (let hh = 0; hh < 24; hh += 3) { const T = P.Tmean + 8 * Math.sin(2 * Math.PI * d / 365) + 5 * Math.sin(2 * Math.PI * hh / 24) + 3 * r.gauss() * 0.6, x = X(d + hh / 24); prev === null ? c.moveTo(x, Y(T)) : c.lineTo(x, Y(T)); if (prev !== null && prev < 0 && T >= 0) { n++; } prev = T; } c.stroke();
   TX(c, `mean ${P.Tmean} °C: ${n} freeze–thaw cycles this year`, 20, 30, "#eef2f8", "left", "600 14px"); TX(c, "each rise through 0 °C after freezing = one cycle: water in cracks froze (expanding 9%) then thawed", 20, h - 20, "#cfd8ea", "left", "12px");

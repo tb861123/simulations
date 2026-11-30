@@ -1176,43 +1176,81 @@ function tick(dt) {
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// ---------------- Artwork helpers (look only: none of this changes the model) ----------------
+// Fixed scenery is painted ONCE with K.fx.sprite (cached by size) and copied each frame with drawImage.
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+function speckle(g, W, H, n, light, dark) { for (let i = 0; i < n; i++) { g.fillStyle = hash(i) > 0.5 ? light : dark; g.fillRect(hash(i * 3 + 1) * W, hash(i * 7 + 2) * H, 1 + hash(i * 5) * 1.5, 1 + hash(i * 11) * 1.5); } }
+function seaFill(c, y0, y1) { const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, "#2a6aa8"); g.addColorStop(1, "#0b2648"); return g; }
+function sandTex(W, H) { return K.fx.sprite("co-sand|" + Math.round(W) + "|" + Math.round(H), W, H, g => { const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "#efdcaa"); gr.addColorStop(1, "#c9b080"); g.fillStyle = gr; g.fillRect(0, 0, W, H); speckle(g, W, H, W * H / 60, "rgba(255,255,255,0.25)", "rgba(90,70,40,0.25)"); }); }
+function grassTex(W, H) { return K.fx.sprite("co-grass|" + Math.round(W) + "|" + Math.round(H), W, H, g => { g.fillStyle = "#35573a"; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 60; i++) { g.fillStyle = `hsla(${95 + 25 * hash(i)},35%,${22 + 10 * hash(i + 3)}%,0.6)`; g.fillRect(hash(i * 2) * W, hash(i * 5) * H, 40 + 60 * hash(i * 9), 30 + 40 * hash(i * 13)); }
+  for (let i = 0; i < W * H / 4000; i++) K.fx.stamp(g, K.fx.ball(hash(i) > 0.5 ? "#2c6a32" : "#3a7a3e", 2.5 + 2 * hash(i + 1), { shadow: 0.25 }), hash(i * 17) * W, hash(i * 19) * H); }); }
 function drawWaves(c, w, h) {
   const H = Hs(P.U, P.F), T = Tp(P.U, P.F), L = wavelength(T), st = H / L, destr = st > 0.025, sc = Math.min(18, (h * 0.25) / Math.max(1, H)), y0 = h * 0.45;
-  c.fillStyle = "#123056"; c.fillRect(0, y0, w, h - y0); c.fillStyle = "#c9b48a"; c.beginPath(); c.moveTo(w * 0.7, h); c.lineTo(w, y0 - 40); c.lineTo(w, h); c.fill();
-  c.strokeStyle = "#cfe3ff"; c.lineWidth = 2.5; c.beginPath(); for (let x = 0; x <= w * 0.86; x += 3) { const ph = 2 * Math.PI * (x / (L * 3) - tW / T * 2), y = y0 - H / 2 * sc * Math.cos(ph) - (destr ? H * sc * 0.2 * Math.pow(Math.max(0, Math.cos(ph)), 6) : 0); x ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); c.lineWidth = 1;
+  // the scene behind the waves: sky, far horizon, a chalk headland and its cliff-top houses (painted once)
+  c.drawImage(K.fx.sprite("co-wavebg|" + w + "|" + h, w, h, g => {
+    const sk = g.createLinearGradient(0, 0, 0, y0); sk.addColorStop(0, "#0e1a36"); sk.addColorStop(1, "#3c5d86"); g.fillStyle = sk; g.fillRect(0, 0, w, y0);
+    const fs = g.createLinearGradient(0, y0 - 46, 0, h); fs.addColorStop(0, "#3a6496"); fs.addColorStop(1, "#163a66"); g.fillStyle = fs; g.fillRect(0, y0 - 46, w, h);   // the open sea out to the horizon
+    for (let k = 0; k < 5; k++) { const cx = w * (0.1 + 0.18 * k), cy = y0 * (0.25 + 0.2 * hash(k)); for (let j = 0; j < 6; j++) { const r = 14 + 14 * hash(k * 9 + j), x = cx + j * 16, gg = g.createRadialGradient(x, cy - r * 0.3, 1, x, cy, r); gg.addColorStop(0, "rgba(220,230,245,0.22)"); gg.addColorStop(1, "rgba(180,195,220,0)"); g.fillStyle = gg; g.beginPath(); g.arc(x, cy, r, 0, 6.3); g.fill(); } }
+    g.fillStyle = "rgba(120,150,190,0.5)"; g.fillRect(0, y0 - 46, w, 2);   // the far horizon of the open sea
+    // the beach and cliff on the right, with a lit top and rock layers in the cliff face
+    { const sg = g.createLinearGradient(0, y0 - 40, 0, h); sg.addColorStop(0, "#e8d4a0"); sg.addColorStop(1, "#b49a6a"); g.fillStyle = sg; } g.beginPath(); g.moveTo(w * 0.7, h); g.lineTo(w, y0 - 40); g.lineTo(w, h); g.fill();
+    const cg = g.createLinearGradient(w * 0.88, 0, w, 0); cg.addColorStop(0, "#d8d2c0"); cg.addColorStop(1, "#a8a090"); g.fillStyle = cg; g.beginPath(); g.moveTo(w * 0.9, y0 - 40 - (w * 0.1) * (40 / (w * 0.3))); g.lineTo(w * 0.9, y0 - 150); g.lineTo(w, y0 - 165); g.lineTo(w, y0 - 40); g.fill();
+    g.strokeStyle = "rgba(0,0,0,0.12)"; for (let y = y0 - 140; y < y0 - 40; y += 12) { g.beginPath(); g.moveTo(w * 0.9, y); g.lineTo(w, y - 12); g.stroke(); }
+    g.fillStyle = "#4f8a4a"; g.beginPath(); g.moveTo(w * 0.895, y0 - 150); g.lineTo(w, y0 - 166); g.lineTo(w, y0 - 172); g.lineTo(w * 0.9, y0 - 155); g.fill();
+    for (let k = 0; k < 3; k++) { const x = w * 0.925 + k * 20, y = y0 - 156 - k * 3; g.fillStyle = "#eee8da"; g.fillRect(x, y - 9, 12, 9); g.fillStyle = "#9a4a3a"; g.beginPath(); g.moveTo(x - 1, y - 9); g.lineTo(x + 6, y - 15); g.lineTo(x + 13, y - 9); g.fill(); }
+  }), 0, 0, w, h);
+  // the sea: the water is filled up to the moving wave surface, with a pale crest line and foam where it breaks
+  const surf = x => { const ph = 2 * Math.PI * (x / (L * 3) - tW / T * 2); return y0 - H / 2 * sc * Math.cos(ph) - (destr ? H * sc * 0.2 * Math.pow(Math.max(0, Math.cos(ph)), 6) : 0); };
+  c.save(); c.beginPath(); c.moveTo(0, h); for (let x = 0; x <= w * 0.86; x += 3) c.lineTo(x, surf(x)); c.lineTo(w * 0.86, y0 + 20); c.lineTo(w, y0 + 20); c.lineTo(w, h); c.closePath();
+  c.fillStyle = seaFill(c, y0 - H * sc, h); c.globalAlpha = 0.92; c.fill(); c.globalAlpha = 1; c.restore();
+  c.strokeStyle = "#cfe3ff"; c.lineWidth = 2.5; c.lineJoin = "round"; c.beginPath(); for (let x = 0; x <= w * 0.86; x += 3) { const y = surf(x); x ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); c.lineWidth = 1;
+  const foam = K.fx.glow("#f2f8ff", 2.5); for (let x = 0; x <= w * 0.86; x += 9) { const ph = 2 * Math.PI * (x / (L * 3) - tW / T * 2); if (Math.cos(ph) > 0.85) K.fx.stamp(c, foam, x, surf(x) + 2, destr ? 0.8 : 0.4); }
   // wind arrows
   for (let i = 0; i < 5; i++) { const x = ((tW * P.U * 6 + i * 200) % (w * 0.8)); c.strokeStyle = "#8fa0bf"; c.beginPath(); c.moveTo(x, 60 + i * 12); c.lineTo(x + 20 + P.U * 1.5, 60 + i * 12); c.stroke(); }
   TX(c, `wind ${P.U} m/s over ${P.F} km of open sea`, 20, 40, "#8fa0bf", "left", "12px");
+  K.fx.vignette(c, w, h, 0.3);
+  c.fillStyle = "rgba(6,12,24,0.55)"; c.beginPath(); c.roundRect(12, h - 66, Math.min(w - 24, 640), 54, 8); c.fill();
   TX(c, `${destr ? "DESTRUCTIVE" : "CONSTRUCTIVE"} waves: height ${H.toFixed(2)} m, period ${T.toFixed(1)} s, wavelength ${L.toFixed(0)} m, steepness ${st.toFixed(3)}`, 20, h - 46, destr ? "#ff8a70" : "#7ee787", "left", "600 14px");
   TX(c, destr ? "high, steep and frequent: strong backwash drags material out to sea" : "long and low: strong swash builds up the beach", 20, h - 22, "#cfd8ea", "left", "12.5px");
 }
 function drawErosion(c, w, h) {
   const sx = w / 6000, maxY = Math.max(400, ...coast.map(p => p.y)), sy = (h * 0.62) / (maxY + 200), y0 = 120;
-  c.fillStyle = "#123056"; c.fillRect(0, 0, w, h);
-  // land (rock bands) behind the coastline
+  c.fillStyle = seaFill(c, 0, h); c.fillRect(0, 0, w, h);
+  // ripples on the sea surface drift towards the shore (painted once, slid down each frame)
+  { const rp = K.fx.sprite("co-ripple|" + w, w, 60, g => { g.strokeStyle = "rgba(200,225,255,0.12)"; for (let k = 0; k < 40; k++) { const x = hash(k) * w, y = hash(k + 5) * 60; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 20, y - 3, x + 40, y); g.stroke(); } }), off = (tW * 12) % 60; for (let y = -60 + off; y < h; y += 60) c.drawImage(rp, 0, y, w, 60); }
+  // land (rock bands) behind the coastline. Each band also gets a darker "cliff face" just in front of
+  // its edge, drawn as if seen from slightly above: a cheap way to show the cliffs standing up out of the sea.
+  for (let i = 0; i < coast.length - 1; i++) { const p = coast[i], q = coast[i + 1]; c.fillStyle = "rgba(0,0,0,0.35)"; c.beginPath(); c.moveTo(p.x * sx, y0 + p.y * sy - 1); c.lineTo(q.x * sx, y0 + q.y * sy - 1); c.lineTo(q.x * sx + 4, y0 + q.y * sy - 10); c.lineTo(p.x * sx + 4, y0 + p.y * sy - 10); c.fill(); }
   for (let i = 0; i < coast.length - 1; i++) { const p = coast[i], q = coast[i + 1]; c.fillStyle = ROCK[p.rock].col; c.beginPath(); c.moveTo(p.x * sx, y0 + p.y * sy); c.lineTo(q.x * sx, y0 + q.y * sy); c.lineTo(q.x * sx, h); c.lineTo(p.x * sx, h); c.fill(); }
+  // grassy cliff tops a little way back from the edge, and a lit lip along the edge itself
+  c.save(); c.beginPath(); c.moveTo(0, h); for (const p of coast) c.lineTo(p.x * sx, y0 + p.y * sy + 14); c.lineTo(w, h); c.closePath(); c.clip(); c.globalAlpha = 0.85; c.drawImage(grassTex(w, h), 0, 0, w, h); c.globalAlpha = 1; c.restore();
+  c.strokeStyle = "rgba(255,255,255,0.45)"; c.lineWidth = 1.5; c.beginPath(); coast.forEach((p, i) => i ? c.lineTo(p.x * sx, y0 + p.y * sy) : c.moveTo(p.x * sx, y0 + p.y * sy)); c.stroke(); c.lineWidth = 1;
   // beaches in bays (where the coast is set back), and headland features
   const front = Math.min(...coast.map(p => p.y));
   for (let i = 0; i < coast.length; i++) { const p = coast[i]; if (p.y - front > 80) { c.fillStyle = "#e6d29a"; c.fillRect(p.x * sx - 3, y0 + p.y * sy - 6, 7, 6); } }
-  for (let b = 0; b < 6; b += 2) { const mid = coast[Math.round((b + 0.5) * 20)], st = Math.min(4, Math.floor((ctime / 400))), lab = ["crack", "cave", "arch", "stack", "stump"][st]; const x = mid.x * sx, y = y0 + mid.y * sy; if (st >= 3) { c.fillStyle = ROCK[P.hard].col; c.beginPath(); c.arc(x, y - 30, st === 3 ? 10 : 5, 0, 6.3); c.fill(); } TX(c, lab, x, y - (st >= 3 ? 46 : 10), "#ffd166", "center", "600 11.5px"); }
+  for (let b = 0; b < 6; b += 2) { const mid = coast[Math.round((b + 0.5) * 20)], st = Math.min(4, Math.floor((ctime / 400))), lab = ["crack", "cave", "arch", "stack", "stump"][st]; const x = mid.x * sx, y = y0 + mid.y * sy; if (st >= 3) K.fx.stamp(c, K.fx.ball(ROCK[P.hard].col, st === 3 ? 10 : 5), x, y - 30); TX(c, lab, x, y - (st >= 3 ? 46 : 10), "#ffd166", "center", "600 11.5px"); }
+  K.fx.vignette(c, w, h, 0.3);
   TX(c, `${ctime.toFixed(0)} years · hard: ${ROCK[P.hard].name} · soft: ${ROCK[P.soft].name} (bands every 1 km) · plan view, sea at the top`, 14, 22, "#eef2f8", "left", "600 13px");
 }
 function drawDrift(c, w, h) {
-  const y0 = h * 0.25, y1 = h * 0.7; c.fillStyle = "#123056"; c.fillRect(0, 0, w, y0); c.fillStyle = "#e6d29a"; c.fillRect(0, y0, w, y1 - y0); c.fillStyle = "#3a5a3c"; c.fillRect(0, y1, w, h - y1);
+  const y0 = h * 0.25, y1 = h * 0.7; c.fillStyle = seaFill(c, 0, y0); c.fillRect(0, 0, w, y0); c.drawImage(sandTex(w, y1 - y0), 0, y0); c.drawImage(grassTex(w, h - y1), 0, y1);
+  { const wet = c.createLinearGradient(0, y0, 0, y0 + 40); wet.addColorStop(0, "rgba(90,70,40,0.45)"); wet.addColorStop(1, "rgba(90,70,40,0)"); c.fillStyle = wet; c.fillRect(0, y0, w, 40); }   // wet sand at the water's edge
+  c.fillStyle = "rgba(0,0,0,0.3)"; c.fillRect(0, y1, w, 6);   // the low dune edge casts a shadow
   // waves arriving at angle θ
   const a = P.th * Math.PI / 180; c.strokeStyle = "rgba(220,235,255,.6)"; for (let i = -6; i < 14; i++) { const x = i * 80 + (tW * 40) % 80; c.beginPath(); c.moveTo(x, y0); c.lineTo(x - Math.tan(a) * y0 * 0.9, 10); c.stroke(); }
   // groynes every 200 px
-  for (let x = 200; x < w; x += 300) { c.fillStyle = "#6b4a2a"; c.fillRect(x, y0 - 20, 8, (y1 - y0) * 0.7); }
+  for (let x = 200; x < w; x += 300) { c.fillStyle = "rgba(0,0,0,0.3)"; c.fillRect(x + 8, y0 - 16, 6, (y1 - y0) * 0.7); c.fillStyle = "#6b4a2a"; c.fillRect(x, y0 - 20, 8, (y1 - y0) * 0.7); c.fillStyle = "#8f6a44"; c.fillRect(x, y0 - 20, 3, (y1 - y0) * 0.7); }
   // pebbles: swash up at angle θ, backwash straight down
-  pebs.forEach((p, i) => { const sw = P.S * 6, up = p.ph < 0.5, u = up ? p.ph * 2 : (p.ph - 0.5) * 2, dx = driftStep(P.S, P.th) * 4, x = p.x + (up ? dx * u : dx), y = y0 + 10 + 20 * i + (y1 - y0 - 150) * 0 + (up ? -1 : 1) * 0 + (up ? (1 - u) : u) * 0; const yy = y0 + 30 + i * 12 + (up ? sw * u * Math.cos(a) * 0.6 : sw * (1 - u) * Math.cos(a) * 0.6); c.fillStyle = i === 0 ? "#ff6b81" : "#8a7a6a"; c.beginPath(); c.arc(x % w, yy, i === 0 ? 7 : 5, 0, 6.3); c.fill(); });
+  pebs.forEach((p, i) => { const sw = P.S * 6, up = p.ph < 0.5, u = up ? p.ph * 2 : (p.ph - 0.5) * 2, dx = driftStep(P.S, P.th) * 4, x = p.x + (up ? dx * u : dx), y = y0 + 10 + 20 * i + (y1 - y0 - 150) * 0 + (up ? -1 : 1) * 0 + (up ? (1 - u) : u) * 0; const yy = y0 + 30 + i * 12 + (up ? sw * u * Math.cos(a) * 0.6 : sw * (1 - u) * Math.cos(a) * 0.6); K.fx.stamp(c, K.fx.ball(i === 0 ? "#ff6b81" : "#8a7a6a", i === 0 ? 7 : 5), x % w, yy); });
   TX(c, "swash at the angle of the waves ↗ · backwash straight back ↓ · the red pebble zig-zags along", 20, y1 + 24, "#e8f4e8", "left", "12.5px");
   // spit growing across an estuary mouth (inset)
-  const ix = w * 0.62, iy = y1 + 40, iw = w * 0.34; c.fillStyle = "#123056"; c.fillRect(ix, iy, iw, h - iy - 10); c.fillStyle = "#e6d29a"; c.fillRect(ix, iy, 30, h - iy - 10); const sl = Math.min(iw - 40, spit / 10); c.fillRect(ix + 30, iy + 20, sl, 14); c.beginPath(); c.arc(ix + 30 + sl, iy + 34, 10, Math.PI, 0); c.fill(); TX(c, `spit: ${spit.toFixed(0)} m after ${spitT.toFixed(0)} years`, ix + 40, h - 20, "#ffd166", "left", "600 12px");
+  const ix = w * 0.62, iy = y1 + 40, iw = w * 0.34; c.fillStyle = seaFill(c, iy, h); c.fillRect(ix, iy, iw, h - iy - 10); c.strokeStyle = "rgba(255,255,255,0.3)"; c.strokeRect(ix + 0.5, iy + 0.5, iw - 1, h - iy - 11); c.fillStyle = "#e6d29a"; c.fillRect(ix, iy, 30, h - iy - 10); const sl = Math.min(iw - 40, spit / 10); c.fillRect(ix + 30, iy + 20, sl, 14); c.beginPath(); c.arc(ix + 30 + sl, iy + 34, 10, Math.PI, 0); c.fill(); TX(c, `spit: ${spit.toFixed(0)} m after ${spitT.toFixed(0)} years`, ix + 40, h - 20, "#ffd166", "left", "600 12px");
   TX(c, `wave angle ${P.th}° · each wave moves pebbles ${driftStep(P.S, P.th).toFixed(2)} m along the coast`, 20, 30, "#eef2f8", "left", "600 14px");
 }
 function drawHold(c, w, h) {
   const x0 = 60, x1 = w - 30, y0 = 50, y1 = h - 60, X = i => x0 + (x1 - x0) * i / (NC - 1), maxR = Math.max(10, ...base.x.map((v, i) => v - base.x0[i]), ...hold.x.map((v, i) => v - hold.x0[i])), Y = v => y0 + (y1 - y0) * v / (maxR * 1.1);
-  c.fillStyle = "#123056"; c.fillRect(x0, y0 - 30, x1 - x0, 30); c.fillStyle = "#3a5a3c"; c.fillRect(x0, y0, x1 - x0, y1 - y0);
+  c.fillStyle = seaFill(c, y0 - 30, y0); c.fillRect(x0, y0 - 30, x1 - x0, 30); c.drawImage(grassTex(x1 - x0, y1 - y0), x0, y0);
   c.fillStyle = "#7a5a40"; c.beginPath(); c.moveTo(x0, y0); for (let i = 0; i < NC; i++) c.lineTo(X(i), Y(hold.x[i] - hold.x0[i])); c.lineTo(x1, y0); c.fill();
   c.strokeStyle = "#ffd166"; c.setLineDash([4, 3]); c.beginPath(); for (let i = 0; i < NC; i++) { const y = Y(base.x[i] - base.x0[i]); i ? c.lineTo(X(i), y) : c.moveTo(X(i), y); } c.stroke(); c.setLineDash([]);
   if (P.groynes > 0 || P.wall) { const a = X(P.gStart / 0.5), b = X((P.gStart + Math.max(1, P.groynes)) / 0.5); c.fillStyle = "#9aa3b2"; c.fillRect(a, y0 - 12, b - a, 10); TX(c, "defences (Mappleton)", (a + b) / 2, y0 - 16, "#cfd8ea", "center", "11px"); }
