@@ -21,6 +21,64 @@
    A DIGITAL SIGNATURE: encrypt a hash of the message with your PRIVATE
    key; anyone can check it with your PUBLIC key.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 // ---------------- 1. The network ----------------
 const NODES = { S: [0.07, 0.5], R1: [0.25, 0.22], R2: [0.25, 0.78], R3: [0.47, 0.12], R4: [0.47, 0.5], R5: [0.47, 0.88], R6: [0.7, 0.3], R7: [0.7, 0.72], D: [0.92, 0.5] };
 const LINKS = [["S", "R1", 2], ["S", "R2", 2], ["R1", "R3", 2], ["R1", "R4", 2], ["R2", "R4", 2], ["R2", "R5", 2], ["R3", "R6", 2], ["R4", "R6", 2], ["R4", "R7", 2], ["R5", "R7", 2], ["R6", "D", 2], ["R7", "D", 2], ["R3", "R4", 1], ["R4", "R5", 1]];
@@ -59,6 +117,9 @@ function sendMessage() {
 function newPacket(seq, data, t0) { const R = circuitPath ? { path: circuitPath.path, cost: circuitPath.cost } : route(rand, P.cong, false); const hops = []; let t = t0; for (let k = 0; k < R.path.length - 1; k++) { const d = R.cost[R.path[k] + R.path[k + 1]]; hops.push([R.path[k], R.path[k + 1], t, t + d * 0.25]); t += d * 0.25; } const lostAt = hops.findIndex(() => rand() < P.loss); sent++; return { seq, data, hops, arrive: lostAt >= 0 ? Infinity : t, lostAt, lostT: lostAt >= 0 ? hops[lostAt][2] + (hops[lostAt][3] - hops[lostAt][2]) / 2 : null, done: false }; }
 
 // ---------------- 5. The page ----------------
+/* Drawings of the network's machines (inline SVG, decoded once): a desktop computer and a router */
+const ART_PC = LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="112" viewBox="0 0 60 56"><defs><linearGradient id="s" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#3a8be0"/><stop offset="1" stop-color="#14365e"/></linearGradient></defs><rect x="4" y="2" width="52" height="36" rx="3" fill="#2a2f3a"/><rect x="7" y="5" width="46" height="30" rx="1.5" fill="url(#s)"/><path d="M7 5 L30 5 L12 35 L7 35Z" fill="#fff" opacity=".08"/><rect x="26" y="38" width="8" height="8" fill="#4a5060"/><rect x="16" y="46" width="28" height="4" rx="2" fill="#5a6272"/></svg>`);
+const ART_ROUTER = LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="80" viewBox="0 0 48 40"><defs><linearGradient id="r" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#4a5878"/><stop offset="1" stop-color="#1c2540"/></linearGradient></defs><path d="M12 18 L8 2 M36 18 L40 2" stroke="#8a93a6" stroke-width="2" stroke-linecap="round"/><rect x="2" y="16" width="44" height="22" rx="5" fill="url(#r)" stroke="#8fa0bf"/><circle cx="33" cy="21" r="1.4" fill="#7ee787"/><circle cx="37.5" cy="21" r="1.4" fill="#7ee787"/><circle cx="42" cy="21" r="1.4" fill="#ffd166"/></svg>`);
 const ui = K.app({
   title: "Networks and Encryption", subject: "Computer Science",
   blurb: "Watch packets take different routes, arrive out of order and get re-sent; then crack a Caesar cipher by frequency analysis and run toy RSA with a digital signature",
@@ -138,7 +199,10 @@ function draw(dt) {
   if (P.mode === "packets") {
     tt += dt * P.speed; const H = h - 120, NX = k => NODES[k][0] * w, NY = k => 30 + NODES[k][1] * H;
     for (const [a, b] of LINKS) { const used = circuitPath && circuitPath.path.some((v, i) => i && ((circuitPath.path[i - 1] === a && v === b) || (circuitPath.path[i - 1] === b && v === a))); c.strokeStyle = used ? "#7ee787" : "#3a4a6e"; c.lineWidth = used ? 4 : 2; c.beginPath(); c.moveTo(NX(a), NY(a)); c.lineTo(NX(b), NY(b)); c.stroke(); c.lineWidth = 1; }
-    for (const k in NODES) { const end = k === "S" || k === "D"; c.fillStyle = end ? "#1f3d6b" : "#121b30"; c.beginPath(); c.arc(NX(k), NY(k), end ? 26 : 20, 0, 6.3); c.fill(); c.strokeStyle = end ? "#5ad1ff" : "#8fa0bf"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1; TX(c, k === "S" ? "sender" : k === "D" ? "receiver" : k, NX(k), NY(k) + 4, "#fff", "center", end ? "600 11px" : "600 12px"); }
+    for (const k in NODES) { const end = k === "S" || k === "D", x = NX(k), y = NY(k);
+      /* the sender and receiver are drawn computers; each router a box with aerials and status lights */
+      if (end) { LOOK.blob(c, x, y + 26, 30, 6, 0.45); LOOK.pic(c, ART_PC, x - 30, y - 30, 60, 56); TX(c, k === "S" ? "sender" : "receiver", x, y + 42, "#cfe6ff", "center", "600 11px"); }
+      else { LOOK.blob(c, x, y + 16, 26, 6, 0.45); LOOK.pic(c, ART_ROUTER, x - 24, y - 24, 48, 40); TX(c, k, x, y + 9, "#fff", "center", "600 12px"); } }
     // TCP handshake first (A level detail shown as text)
     const hs = Math.min(1.2, tt); TX(c, tt < 0.4 ? "TCP: SYN →" : tt < 0.8 ? "TCP: ← SYN-ACK" : tt < 1.2 ? "TCP: ACK → (connection open)" : "", NX("S"), NY("S") - 40, "#c4a1ff", "left", "600 12px");
     // packets in flight
@@ -146,10 +210,10 @@ function draw(dt) {
       if (pk.lostAt >= 0 && tt >= pk.lostT) { if (!pk.resent && tt > pk.lostT + 2) { pk.resent = true; retrans++; const np = newPacket(pk.seq, pk.data, tt); packets.push(np); } const [a, b] = pk.hops[pk.lostAt]; if (tt < pk.lostT + 2) { const x = (NX(a) + NX(b)) / 2, y = (NY(a) + NY(b)) / 2; TX(c, "✕", x, y + 6, "#ff6b81", "center", "600 20px"); TX(c, "lost: resend after timeout", x, y + 22, "#ff9aa9", "center", "10px"); } continue; }
       if (tt >= pk.arrive) { if (!pk.done) { pk.done = true; recv.push(pk); } continue; }
       const hp = pk.hops.find(q => tt >= q[2] && tt < q[3]); if (!hp) continue; const f = (tt - hp[2]) / (hp[3] - hp[2]), x = NX(hp[0]) + (NX(hp[1]) - NX(hp[0])) * f, y = NY(hp[0]) + (NY(hp[1]) - NY(hp[0])) * f;
-      c.fillStyle = `hsl(${pk.seq * 47 % 360},70%,62%)`; c.fillRect(x - 15, y - 10, 30, 20); TX(c, "#" + pk.seq, x, y + 4, "#000", "center", "600 11px");
+      LOOK.card(c, x - 15, y - 10, 30, 20, { r: 3, fill: `hsl(${pk.seq * 47 % 360},70%,62%)`, blur: 5, dy: 3 }); c.strokeStyle = "rgba(0,0,0,.25)"; c.beginPath(); c.moveTo(x - 14, y - 9); c.lineTo(x, y + 1); c.lineTo(x + 14, y - 9); c.stroke();   /* a packet drawn as an envelope */ TX(c, "#" + pk.seq, x, y + 4, "#000", "center", "600 11px");
     }
     // the receiver's buffer: packets in arrival order, then reassembled
-    const byArr = recv.slice(), y0 = h - 78; TX(c, "arrived (in arrival order):", 20, y0, "#c9d4ea", "left", "12px"); byArr.forEach((pk, i) => { const x = 200 + i * 52; c.fillStyle = `hsl(${pk.seq * 47 % 360},70%,62%)`; c.fillRect(x, y0 - 14, 46, 20); TX(c, "#" + pk.seq, x + 23, y0, "#000", "center", "600 11px"); });
+    const byArr = recv.slice(), y0 = h - 78; TX(c, "arrived (in arrival order):", 20, y0, "#c9d4ea", "left", "12px"); byArr.forEach((pk, i) => { const x = 200 + i * 52; LOOK.card(c, x, y0 - 14, 46, 20, { r: 3, fill: `hsl(${pk.seq * 47 % 360},70%,62%)`, blur: 4, dy: 2 }); TX(c, "#" + pk.seq, x + 23, y0, "#000", "center", "600 11px"); });
     const total = new Set(packets.map(p => p.seq)).size, have = new Set(recv.map(p => p.seq)); let msg = ""; for (let s = 0; s < total; s++) msg += have.has(s) ? packets.find(p => p.seq === s).data : "▯▯▯▯";
     TX(c, "reassembled by sequence number: " + msg, 20, y0 + 34, have.size === total ? "#7ee787" : "#ffd166", "left", "600 13px Consolas,monospace,");
     ui.hud(`${have.size} of ${total} packets received · ${retrans} re-sent<br>${P.circuit ? "circuit switching: one reserved path" : "packet switching: each packet routed separately"}`);
