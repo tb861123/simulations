@@ -27,6 +27,64 @@
       The chance of the whole chain = the chances of each link
       multiplied together, so it can be worked out exactly (the theory).
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 const clamp = K.clamp;
 // ---------------- a. Richardson's equations, one year at a time ----------------
 const RACES = {
@@ -207,6 +265,16 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, { title: "Arms over time", xLabel: "year", yMin: 0 });
 const chB = K.chart(ui.dock, { title: "The race in the x–y plane", xLabel: "x", yMin: 0 });
 const FONT = "Segoe UI,system-ui,sans-serif";
+/* Small drawings, made once for each nation's colour: a dreadnought (grey hull, turrets, two funnels, a stripe of
+   the nation's colour) and a missile (shaded body, nose cone and fins) */
+const ship = col => LOOK.sprite(`ship${col}`, 22, 22, g => {
+  LOOK.blob(g, 11, 17, 10, 2, 0.5); const hg = g.createLinearGradient(0, 11, 0, 17); hg.addColorStop(0, "#aab3c2"); hg.addColorStop(1, "#4a5262"); g.fillStyle = hg;
+  g.beginPath(); g.moveTo(1, 11); g.lineTo(21, 11); g.lineTo(18, 17); g.lineTo(4, 17); g.closePath(); g.fill(); g.fillStyle = col; g.fillRect(3, 13, 16, 1.6);
+  g.fillStyle = "#8a93a3"; g.fillRect(7, 7, 8, 4); g.fillStyle = "#5a6272"; g.fillRect(8.5, 3, 2, 4); g.fillRect(12, 4, 2, 3); g.fillStyle = "#6a7282"; g.fillRect(3, 9, 3, 2); g.fillRect(16, 9, 3, 2); });
+const missile = col => LOOK.sprite(`mis${col}`, 22, 22, g => {
+  const mg = g.createLinearGradient(7, 0, 15, 0); mg.addColorStop(0, LOOK.shade(col, -0.35)); mg.addColorStop(0.45, LOOK.shade(col, 0.35)); mg.addColorStop(1, LOOK.shade(col, -0.4)); g.fillStyle = mg;
+  g.beginPath(); g.moveTo(11, 1); g.quadraticCurveTo(15, 5, 14.5, 9); g.lineTo(14.5, 18); g.lineTo(7.5, 18); g.lineTo(7.5, 9); g.quadraticCurveTo(7, 5, 11, 1); g.fill();
+  g.fillStyle = LOOK.shade(col, -0.3); g.beginPath(); g.moveTo(7.5, 13); g.lineTo(4, 20); g.lineTo(7.5, 18); g.fill(); g.beginPath(); g.moveTo(14.5, 13); g.lineTo(18, 20); g.lineTo(14.5, 18); g.fill(); });
 function drawRace(c, w, h) {
   const R = RACES[P.race], n = Math.min(Math.floor(tYear), runPts.length - 1), cur = runPts[n], yr = R.start + n, s = steady(P.p), D = P.p.a * P.p.b - P.p.k * P.p.l;
   c.font = "600 15px " + FONT; c.fillStyle = "#eef2f8"; c.textAlign = "left"; c.fillText(`${R.name}: ${yr}`, 28, 34);
@@ -217,12 +285,11 @@ function drawRace(c, w, h) {
     c.fillStyle = col; c.font = "600 14px " + FONT; c.fillText(`${nm}: ${P.race === "naval" ? Math.round(v) + " ships" : (v * 1000).toFixed(0) + " warheads"}`, 28, y0);
     const nI = Math.min(Math.round(v / per), cols * 6);
     for (let i = 0; i < nI; i++) { const x = 34 + (i % cols) * 22, y = y0 + 18 + Math.floor(i / cols) * 22; c.fillStyle = col;
-      if (P.race === "naval") { c.beginPath(); c.moveTo(x - 9, y); c.lineTo(x + 9, y); c.lineTo(x + 6, y + 6); c.lineTo(x - 6, y + 6); c.closePath(); c.fill(); c.fillRect(x - 2, y - 6, 4, 6); }
-      else { c.beginPath(); c.ellipse(x, y + 2, 3.5, 8, 0, 0, 6.3); c.fill(); c.beginPath(); c.moveTo(x - 6, y + 10); c.lineTo(x, y + 5); c.lineTo(x + 6, y + 10); c.fill(); } }
+      c.drawImage(P.race === "naval" ? ship(col) : missile(col), x - 11, y - 10, 22, 22); }   /* a drawn dreadnought or missile in the nation's colour */
     if (Math.round(v / per) > nI) { c.fillStyle = "#aab6cc"; c.font = "12px " + FONT; c.fillText("… and more", 34, y0 + 18 + 6 * 22 + 4); }
   });
   // the stability test
-  const bx = w - 330, by = 80; c.fillStyle = "rgba(20,27,46,0.92)"; c.fillRect(bx, by, 300, 170); c.strokeStyle = "#3a4560"; c.strokeRect(bx, by, 300, 170);
+  const bx = w - 330, by = 80; LOOK.card(c, bx, by, 300, 170, { r: 10, fill: "#141b2e", stroke: "#3a4560" });
   c.fillStyle = "#eef2f8"; c.font = "600 13px " + FONT; c.fillText("Fear or fatigue?", bx + 14, by + 24); c.font = "13px " + FONT;
   c.fillStyle = "#aab6cc"; c.fillText(`fatigue  a·b = ${(P.p.a * P.p.b).toFixed(3)}`, bx + 14, by + 50); c.fillText(`fear       k·l = ${(P.p.k * P.p.l).toFixed(3)}`, bx + 14, by + 72);
   c.fillStyle = D > 0 ? "#7fe3a0" : "#ff8a95"; c.font = "600 13px " + FONT; c.fillText(D > 0 ? "a·b > k·l: the race levels off" : "k·l > a·b: the race runs away", bx + 14, by + 100);
@@ -243,10 +310,10 @@ function drawJuly(c, w, h) {
   const st = { BRI: 0, FRA: 0, BEL: 0, GER: 0, AH: 0, RUS: 0, SER: 0 };
   if (day >= 0) { st.SER = 1; st.AH = 1; }
   for (const [d, t] of shown) { if (/declares war on Serbia/.test(t)) { st.AH = 3; st.SER = 3; } if (/Russia orders/.test(t)) st.RUS = 2; if (/declares war on Russia/.test(t)) { st.GER = 3; st.RUS = 3; } if (/war on France|France honours/.test(t)) { st.FRA = 3; st.GER = 3; } if (/enter Belgium/.test(t)) st.BEL = 3; if (/Britain declares/.test(t)) st.BRI = 3; if (/stands down|halt/.test(t)) st.RUS = Math.min(st.RUS, 1); if (/Germany warns/.test(t)) st.GER = 1; }
-  for (const k in POW) { const p = POW[k], r = k === "BEL" || k === "SER" ? 15 : 24; c.fillStyle = STC[st[k]]; c.beginPath(); c.arc(X(p.pos), Y(p.pos), r, 0, 6.3); c.fill(); c.strokeStyle = p.col; c.lineWidth = 3; c.stroke();
+  for (const k in POW) { const p = POW[k], r = k === "BEL" || k === "SER" ? 15 : 24; LOOK.disc(c, X(p.pos), Y(p.pos), r, STC[st[k]], { stroke: p.col, lw: 3 });
     c.fillStyle = "#eef2f8"; c.font = "600 13px " + FONT; c.textAlign = "center"; c.fillText(p.n, X(p.pos), Y(p.pos) + r + 16); c.font = "11px " + FONT; c.fillStyle = "#aab6cc"; c.fillText(ST[st[k]], X(p.pos), Y(p.pos) + r + 30); }
   // the diary of events
-  const lx = w - 320; c.textAlign = "left"; c.fillStyle = "rgba(20,27,46,0.92)"; c.fillRect(lx, 20, 300, h - 40); c.strokeStyle = "#3a4560"; c.strokeRect(lx, 20, 300, h - 40);
+  const lx = w - 320; c.textAlign = "left"; LOOK.card(c, lx, 20, 300, h - 40, { r: 10, fill: "#141b2e", stroke: "#3a4560" });
   c.fillStyle = "#eef2f8"; c.font = "600 13px " + FONT; c.fillText("Diary of the crisis", lx + 12, 42); c.font = "12px " + FONT;
   let yy = 64; for (const [d, t] of shown) { const dt = new Date(Date.UTC(1914, 5, 28 + d)); c.fillStyle = "#ffd166"; c.fillText(dt.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }), lx + 12, yy); c.fillStyle = "#dfe6f3"; yy = wrap(c, t.replace(/^\d+ (July|August): /, "").replace(/^./, ch => ch.toUpperCase()), lx + 64, yy, 226, 15) + 21; }
   if (jDay > J.log[J.log.length - 1][0] + 1) { const lab = { peace: "No war", local: "A local Balkan war", cont: "A continental war", gen: "A general European war" }[J.out]; c.fillStyle = J.out === "gen" ? "#ff5d6c" : J.out === "peace" ? "#7fe3a0" : "#ffb347"; c.font = "600 15px " + FONT; c.fillText("Outcome: " + lab, lx + 12, h - 34); }
