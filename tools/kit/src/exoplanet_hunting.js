@@ -157,21 +157,43 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, { title: "Light curve: brightness against time", xLabel: "days", yLabel: "relative brightness" }), chB = K.chart(ui.dock, {});
 const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const PCOL = ["#ffd166", "#6fb1ff", "#c58cff"];
+// ---------------- Artwork (look only: none of this changes the model) ----------------
+// The starfield, the star's disc (darker towards its edge, "limb darkening", with a mottled surface) and a
+// small space telescope are painted ONCE with K.fx.sprite and copied each frame with drawImage.
+const hashE = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+function skyArt(w, h) { return K.fx.sprite("eh-sky|" + w + "|" + h, w, h, g => { g.fillStyle = "#03050b"; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(${215 + 40 * hashE(i)},225,255,${(0.15 + 0.55 * hashE(i * 7)).toFixed(2)})`; g.beginPath(); g.arc(hashE(i * 3) * w, hashE(i * 11) * h, hashE(i * 5) > 0.95 ? 1.4 : 0.7, 0, 6.3); g.fill(); } }); }
+function starDisc(col, R) { return K.fx.sprite("eh-star|" + col + "|" + Math.round(R), 2 * R, 2 * R, g => {
+  const gr = g.createRadialGradient(R, R, R * 0.05, R, R, R); gr.addColorStop(0, "#fff"); gr.addColorStop(0.15, "#fff"); gr.addColorStop(0.7, col); gr.addColorStop(1, col); g.fillStyle = gr; g.beginPath(); g.arc(R, R, R, 0, 6.3); g.fill();
+  g.save(); g.beginPath(); g.arc(R, R, R, 0, 6.3); g.clip();
+  // granulation: hot rising cells (bright) and cooler sinking lanes (dark) all over the surface
+  for (let i = 0; i < 2500; i++) { const a = hashE(i) * 6.283, d = Math.sqrt(hashE(i + 1)) * R, r = R * (0.005 + 0.009 * hashE(i + 2)); g.fillStyle = hashE(i + 3) > 0.5 ? "rgba(255,255,255,0.05)" : "rgba(120,60,20,0.035)"; g.beginPath(); g.arc(R + d * Math.cos(a), R + d * Math.sin(a), r, 0, 6.3); g.fill(); }
+  // limb darkening: the edge looks darker because we see cooler, higher layers there
+  const ld = g.createRadialGradient(R, R, R * 0.5, R, R, R); ld.addColorStop(0, "rgba(0,0,0,0)"); ld.addColorStop(0.75, "rgba(80,30,0,0.08)"); ld.addColorStop(1, "rgba(80,30,0,0.32)"); g.fillStyle = ld; g.fillRect(0, 0, 2 * R, 2 * R);
+  g.restore(); }); }
+// a generic space telescope (not any real one): a tube with a sunshade and two solar panels
+const scopeArt = K.fx.sprite("eh-scope", 90, 50, g => { g.translate(45, 25); g.rotate(-0.35);
+  g.fillStyle = "#2a3c66"; g.fillRect(-40, -8, 22, 16); g.fillRect(18, -8, 22, 16); g.strokeStyle = "rgba(150,180,255,0.5)"; for (const x0 of [-40, 18]) for (let k = 1; k < 4; k++) { g.beginPath(); g.moveTo(x0 + k * 5.5, -8); g.lineTo(x0 + k * 5.5, 8); g.stroke(); }
+  const tg = g.createLinearGradient(0, -9, 0, 9); tg.addColorStop(0, "#e8ecf2"); tg.addColorStop(1, "#8a92a0"); g.fillStyle = tg; g.fillRect(-16, -9, 32, 18); g.fillStyle = "#c9a24a"; g.fillRect(-18, -10, 5, 20); g.fillStyle = "#111"; g.beginPath(); g.ellipse(16, 0, 3, 8, 0, 0, 6.3); g.fill(); });
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, st = sys.star; c.fillStyle = "#04060c"; c.fillRect(0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h, st = sys.star; c.drawImage(skyArt(w, h), 0, 0, w, h);
   // left: the star seen from Earth, with planets crossing its face (sizes to scale with the star)
   const cx = w * 0.25, cy = h * 0.48, Rs = Math.min(w * 0.18, h * 0.32), vr = rv(t, sys), shift = K.clamp(vr / 150, -1, 1);
-  const gr = c.createRadialGradient(cx, cy, Rs * 0.1, cx, cy, Rs); gr.addColorStop(0, "#fff"); gr.addColorStop(1, st.T > 7000 ? "#bcd4ff" : st.T > 5000 ? "#ffe9b0" : st.T > 3000 ? "#ffb070" : "#ff7a50"); c.fillStyle = gr; c.beginPath(); c.arc(cx, cy, Rs, 0, 6.3); c.fill();
+  const scol = st.T > 7000 ? "#bcd4ff" : st.T > 5000 ? "#ffe9b0" : st.T > 3000 ? "#ffb070" : "#ff7a50";
+  // a faint corona just outside the edge of the star
+  c.drawImage(K.fx.sprite("eh-corona|" + scol, 200, 200, g => { const cg = g.createRadialGradient(100, 100, 70, 100, 100, 100); cg.addColorStop(0, scol); cg.addColorStop(0.05, scol); cg.addColorStop(1, "rgba(0,0,0,0)"); g.globalAlpha = 0.3; g.fillStyle = cg; g.fillRect(0, 0, 200, 200); }), cx - Rs * 200 / 140, cy - Rs * 200 / 140, Rs * 400 / 140, Rs * 400 / 140); c.drawImage(starDisc(scol, Rs), cx - Rs, cy - Rs, 2 * Rs, 2 * Rs);
   c.fillStyle = shift > 0 ? `rgba(255,60,60,${0.25 * shift})` : `rgba(60,120,255,${-0.25 * shift})`; c.beginPath(); c.arc(cx, cy, Rs, 0, 6.3); c.fill();
-  sys.planets.forEach((pl, i) => { if (!pl.on) return; const a = aAU(pl.P, st.M), ph = 2 * Math.PI * ((t - pl.t0) / pl.P), aR = a / (st.R * RSUN_AU), x = Math.sin(ph) * aR, z = Math.cos(ph), y = aR * Math.cos(sys.inc * Math.PI / 180) * Math.cos(ph); if (z < 0 || Math.abs(x) > 3) return; c.fillStyle = "#000"; c.beginPath(); c.arc(cx + x * Rs, cy + y * Rs, Math.max(1.5, pl.R * REARTH_RSUN / st.R * Rs), 0, 6.3); c.fill(); c.strokeStyle = PCOL[i]; c.lineWidth = 1; c.stroke(); });
+  sys.planets.forEach((pl, i) => { if (!pl.on) return; const a = aAU(pl.P, st.M), ph = 2 * Math.PI * ((t - pl.t0) / pl.P), aR = a / (st.R * RSUN_AU), x = Math.sin(ph) * aR, z = Math.cos(ph), y = aR * Math.cos(sys.inc * Math.PI / 180) * Math.cos(ph); if (z < 0 || Math.abs(x) > 3) return; const pr = Math.max(1.5, pl.R * REARTH_RSUN / st.R * Rs); c.fillStyle = "#000"; c.beginPath(); c.arc(cx + x * Rs, cy + y * Rs, pr, 0, 6.3); c.fill(); c.strokeStyle = PCOL[i]; c.lineWidth = 1; c.stroke(); c.strokeStyle = "rgba(255,240,220,0.35)"; c.beginPath(); c.arc(cx + x * Rs, cy + y * Rs, pr + 1.2, 0, 6.3); c.stroke(); });   /* a thin lit ring: starlight through the planet's atmosphere */
   T(c, `${st.name} seen from Earth`, cx, cy + Rs + 24, "#eef2f8", "center", "600 12.5px"); T(c, vr > 1 ? "moving away: light red-shifted" : vr < -1 ? "moving towards us: blue-shifted" : "", cx, cy + Rs + 42, "#aab6cc", "center", "11.5px");
   // right: top view with the habitable zone
   const ox = w * 0.72, oy = h * 0.48, maxA = Math.max(...sys.planets.filter(p => p.on).map(p => aAU(p.P, st.M)), 0.01) * 1.3, sc = Math.min(w * 0.25, h * 0.4) / maxA, [h1, h2] = hz(st);
   const edge = Math.min(w * 0.25, h * 0.4); c.save(); c.beginPath(); c.rect(ox - edge - 4, oy - edge - 4, 2 * edge + 8, 2 * edge + 8); c.clip(); c.fillStyle = "rgba(127,227,160,0.15)"; c.beginPath(); c.arc(ox, oy, h2 * sc, 0, 6.3); c.moveTo(ox + h1 * sc, oy); c.arc(ox, oy, h1 * sc, 0, 6.3, true); c.fill(); c.restore();
   T(c, h1 * sc > edge ? `habitable zone: further out (${h1.toPrecision(2)}–${h2.toPrecision(2)} AU)` : "green: habitable zone", ox, oy + edge + 36, "#7fe3a0", "center", "11px");
-  c.fillStyle = "#ffd166"; c.beginPath(); c.arc(ox, oy, 5, 0, 6.3); c.fill();
-  sys.planets.forEach((pl, i) => { if (!pl.on) return; const a = aAU(pl.P, st.M) * sc, ph = 2 * Math.PI * (t - pl.t0) / pl.P; c.strokeStyle = "rgba(255,255,255,0.2)"; c.beginPath(); c.arc(ox, oy, a, 0, 6.3); c.stroke(); c.fillStyle = PCOL[i]; c.beginPath(); c.arc(ox + a * Math.sin(ph), oy + a * Math.cos(ph), 5, 0, 6.3); c.fill(); });
+  K.fx.stamp(c, K.fx.glow(scol, 4.5, { halo: 4 }), ox, oy);
+  sys.planets.forEach((pl, i) => { if (!pl.on) return; const a = aAU(pl.P, st.M) * sc, ph = 2 * Math.PI * (t - pl.t0) / pl.P; c.strokeStyle = "rgba(255,255,255,0.2)"; c.beginPath(); c.arc(ox, oy, a, 0, 6.3); c.stroke(); K.fx.stamp(c, K.fx.ball(PCOL[i], 5, { shadow: 0 }), ox + a * Math.sin(ph), oy + a * Math.cos(ph)); });
   T(c, "↓ to Earth", ox, oy + Math.min(w * 0.25, h * 0.4) + 18, "#aab6cc", "center", "11px"); T(c, `top view (scale: ${maxA.toPrecision(2)} AU to the edge)`, ox, 30, "#aab6cc", "center", "11.5px");
+  c.drawImage(scopeArt, 14, h - 64);   // the telescope watching the star (decoration)
+  K.fx.vignette(c, w, h, 0.3);
   T(c, `day ${t.toFixed(1)} of ${P.days}`, 20, 30, "#eef2f8", "left", "600 14px");
 }
 
@@ -186,7 +208,7 @@ ui.run(dt => { if (!(dt > 0)) return; t = Math.min(P.days, t + dt * speed); }, (
   else if (P.chartB === "rv") { const R = rvd.filter(q => q[0] <= t), pl = sys.planets[0]; chB.opts.title = "Radial velocity (folded at planet b's period)"; chB.opts.xLabel = "phase"; chB.opts.yLabel = "velocity (m/s)"; const curve = []; for (let ph = 0; ph <= 1; ph += 0.01) curve.push([ph, rv(pl.t0 + ph * pl.P, sys)]); chB.draw([{ pts: curve, color: "#7d8aa5", dash: [5, 4], label: "true" }, { pts: R.map(q => [(((q[0] - pl.t0) / pl.P) % 1 + 1) % 1, q[1]]), type: "dots", r: 4, color: "#ff8a70", label: `measured (±${P.prec} m/s)` }], { xMin: 0, xMax: 1 }); }
   else { chB.opts.title = "Box search: how strong a dip at each period"; chB.opts.xLabel = "trial period (days)"; chB.opts.yLabel = "signal"; chB.draw(search ? [{ pts: search.spec, color: "#7fe3a0", label: "signal" }] : [], search ? { vlines: [{ x: search.best.P, color: "#ffd166", label: `best ${search.best.P.toFixed(3)} d` }] } : {}); }
   const pl = sys.planets.find(p => p.on) || sys.planets[0], a = aAU(P.trialP, st.M), Rp = Math.sqrt(Math.max(0, fd.depth)) * st.R / REARTH_RSUN, Kfit = Math.abs(fit.m), Mest = Kfit / 28.43 * MJ_ME * Math.pow(st.M, 2 / 3) * Math.pow(P.trialP / 365.25, 1 / 3), tq = teq(st, a);
-  read.set("depth", isFinite(fd.depth) ? (100 * fd.depth).toFixed(3) + "%" : "–");   // "–" until the first transit has been recorded read.set("rad", isFinite(Rp) ? Rp.toFixed(1) + " × Earth" : "–"); read.set("a", a.toPrecision(3) + " AU"); read.set("T", Math.round(tq - 273) + " °C" + (a > hz(st)[0] && a < hz(st)[1] ? " (habitable zone)" : ""));
+  read.set("depth", isFinite(fd.depth) ? (100 * fd.depth).toFixed(3) + "%" : "–");   /* "–" until the first transit has been recorded */ read.set("rad", isFinite(Rp) ? Rp.toFixed(1) + " × Earth" : "–"); read.set("a", a.toPrecision(3) + " AU"); read.set("T", Math.round(tq - 273) + " °C" + (a > hz(st)[0] && a < hz(st)[1] ? " (habitable zone)" : ""));
   read.set("K", ui.level === "adv" ? Kfit.toFixed(1) + " m/s" : "A level"); read.set("mass", ui.level === "adv" ? Mest.toFixed(1) + " × Earth" : "A level");
   ui.hud(`${seen.length} measurements${sys.planets.some(p => p.on && !transits(p, st, P.inc)) ? '<br><b style="color:#ff8a70">some orbits do not transit</b>' : ""}`);
   ctl.chartB.el.querySelectorAll("button")[1].style.display = ui.level === "adv" ? "" : "none";
