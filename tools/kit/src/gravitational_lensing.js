@@ -379,6 +379,17 @@ function renderGL(dt) {
 
 // ---------------- 5. Overlay drawing (labels, rings, and the two views that need no ray tracing) ----------------
 const cv = ui.canvas(() => mark());
+/* Sharp text labels (K.labels): the words on the stage are real web text in a layer over the canvas, so they stay crisp
+   when the page is zoomed or projected. LT() is used where fillText was: it takes the canvas's current font, colour,
+   alignment and baseline. Each label is keyed by its words with the numbers taken out, so it keeps its place while its
+   numbers change. (The small photon-path picture under the stage still paints its words.) */
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+function LT(ctx, txt, x, y) {
+  const m = ctx.getTransform(), d = cv.dpr, sy = (m.d * y + m.f) / d;
+  lab.put((m.a * x + m.e) / d, sy, escH(txt), { key: labKey(txt), font: ctx.font, color: ctx.fillStyle, align: ctx.textAlign, base: ctx.textBaseline, avoid: sy < 44 ? false : "fade" });
+}
 const dockH = document.createElement("div"); dockH.style.position = "relative"; ui.dock.append(dockH); let pc = null;
 const chDef = K.chart(ui.dock, { title: "How far is light turned?", xLabel: "aimed this far from the centre (r_s)", yLabel: "angle turned (degrees)", xMin: 0, xMax: 12, yMin: 0, yMax: 200 });
 const chMag = K.chart(ui.dock, { title: "Brightness of the source as it moves", xLabel: "source position (Einstein radii from the centre)", yLabel: "magnification", yMin: 0 });
@@ -407,9 +418,9 @@ function drawHole() {
   const sinA = BCRIT * Math.sqrt(1 - 1 / S.dist) / S.dist, shadowPx = sinA / Math.sqrt(1 - sinA * sinA) * S.dist / S.view * h / 2;
   if (S.rings) {
     c.setLineDash([5, 5]); c.lineWidth = 1.3; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left";
-    c.strokeStyle = c.fillStyle = "rgba(255,216,102,.9)"; c.beginPath(); c.arc(w / 2, h / 2, shadowPx, 0, 6.3); c.stroke(); c.setLineDash([]); c.beginPath(); c.moveTo(w / 2 + shadowPx * 0.71, h / 2 - shadowPx * 0.71); c.lineTo(w / 2 + shadowPx * 0.71 + 60, h / 2 - shadowPx * 0.71 - 60); c.stroke(); c.fillText("edge of the shadow, 2.6 r_s", w / 2 + shadowPx * 0.71 + 64, h / 2 - shadowPx * 0.71 - 62); c.setLineDash([5, 5]);
-    c.strokeStyle = c.fillStyle = "rgba(150,170,210,.8)"; c.beginPath(); c.arc(w / 2, h / 2, px(1), 0, 6.3); c.stroke(); if (px(1) > 14) { c.textAlign = "center"; c.fillText("horizon", w / 2, h / 2 - 2); c.fillText("1 r_s", w / 2, h / 2 + 12); c.textAlign = "left"; }
-    if (S.sky === 2 && !S.disc) { const rE = Math.sqrt(2 * S.dist); c.strokeStyle = c.fillStyle = "rgba(126,231,135,.9)"; c.beginPath(); c.arc(w / 2, h / 2, px(rE), 0, 6.3); c.stroke(); c.fillText("Einstein ring, √(2 r_s d)", w / 2 + px(rE) * 0.72 + 6, h / 2 + px(rE) * 0.72 + 14); }
+    c.strokeStyle = c.fillStyle = "rgba(255,216,102,.9)"; c.beginPath(); c.arc(w / 2, h / 2, shadowPx, 0, 6.3); c.stroke(); c.setLineDash([]); c.beginPath(); c.moveTo(w / 2 + shadowPx * 0.71, h / 2 - shadowPx * 0.71); c.lineTo(w / 2 + shadowPx * 0.71 + 60, h / 2 - shadowPx * 0.71 - 60); c.stroke(); LT(c, "edge of the shadow, 2.6 r_s", w / 2 + shadowPx * 0.71 + 64, h / 2 - shadowPx * 0.71 - 62); c.setLineDash([5, 5]);
+    c.strokeStyle = c.fillStyle = "rgba(150,170,210,.8)"; c.beginPath(); c.arc(w / 2, h / 2, px(1), 0, 6.3); c.stroke(); if (px(1) > 14) { c.textAlign = "center"; LT(c, "horizon", w / 2, h / 2 - 2); LT(c, "1 r_s", w / 2, h / 2 + 12); c.textAlign = "left"; }
+    if (S.sky === 2 && !S.disc) { const rE = Math.sqrt(2 * S.dist); c.strokeStyle = c.fillStyle = "rgba(126,231,135,.9)"; c.beginPath(); c.arc(w / 2, h / 2, px(rE), 0, 6.3); c.stroke(); LT(c, "Einstein ring, √(2 r_s d)", w / 2 + px(rE) * 0.72 + 6, h / 2 + px(rE) * 0.72 + 14); }
     c.setLineDash([]);
   }
   const fmtLen = m => m < 1e6 ? (m / 1e3).toFixed(0) + " km" : m < AU * 0.05 ? K.sig(m / 1e9, 2) + " million km" : K.sig(m / AU, 2) + " AU";
@@ -426,12 +437,12 @@ function magnification() {
 }
 function drawSky() {
   const c = cv.ctx, w = cv.w, h = cv.h, tE = thetaE(), pxE = tE / S.fov * h / 2 * (S.lens === 0 ? Math.sqrt(massF()) : massF()); c.clearRect(0, 0, w, h);
-  if (S.lens < 2) { c.setLineDash([5, 5]); c.strokeStyle = "rgba(126,231,135,.75)"; c.lineWidth = 1.2; c.beginPath(); c.arc(w / 2, h / 2, pxE, 0, 6.3); c.stroke(); c.setLineDash([]); c.fillStyle = "rgba(126,231,135,.9)"; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("Einstein radius", w / 2 + pxE * .72 + 5, h / 2 - pxE * .72 - 4); }
+  if (S.lens < 2) { c.setLineDash([5, 5]); c.strokeStyle = "rgba(126,231,135,.75)"; c.lineWidth = 1.2; c.beginPath(); c.arc(w / 2, h / 2, pxE, 0, 6.3); c.stroke(); c.setLineDash([]); c.fillStyle = "rgba(126,231,135,.9)"; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; LT(c, "Einstein radius", w / 2 + pxE * .72 + 5, h / 2 - pxE * .72 - 4); }
   // where the source really is
   const sx = w / 2 + S.sx * tE / S.fov * h / 2, sy = h / 2 - S.sy * tE / S.fov * h / 2; if (S.src !== 2) { c.strokeStyle = "rgba(255,216,102,.95)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(sx - 8, sy); c.lineTo(sx + 8, sy); c.moveTo(sx, sy - 8); c.lineTo(sx, sy + 8); c.stroke();
-  c.fillStyle = "rgba(255,216,102,.95)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("true position", sx, sy + 21); }
+  c.fillStyle = "rgba(255,216,102,.95)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; LT(c, "true position", sx, sy + 21); }
   // scale bar
-  const nice = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].find(v => v / S.fov * h / 2 > 70) || 100, bl = nice / S.fov * h / 2; c.strokeStyle = c.fillStyle = "#dfe8f7"; c.lineWidth = 2; c.beginPath(); c.moveTo(16, h - 18); c.lineTo(16 + bl, h - 18); c.stroke(); c.textAlign = "left"; c.fillText(nice + " arcsec", 16, h - 24);
+  const nice = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].find(v => v / S.fov * h / 2 > 70) || 100, bl = nice / S.fov * h / 2; c.strokeStyle = c.fillStyle = "#dfe8f7"; c.lineWidth = 2; c.beginPath(); c.moveTo(16, h - 18); c.lineTo(16 + bl, h - 18); c.stroke(); c.textAlign = "left"; LT(c, nice + " arcsec", 16, h - 24);
   const d = distances(S.zl, S.zs); lastMag = magnification(); if ((S.src === 0 || S.src === 3) && !grab && !S.drift && (!magLog.length || magLog[magLog.length - 1][0] !== S.sx)) magLog.push([S.sx, lastMag]);
   readS.set("te", K.sig(tE * (S.lens === 0 ? Math.sqrt(massF()) : massF()), 3) + "″"); readS.set("kpc", K.sig(tE * ARCSEC * d.Dl / PC / 1e3, 3) + " kpc"); readS.set("mag", S.src === 1 || S.src === 2 ? "–" : "× " + K.sig(lastMag, 3)); readS.set("dl", K.sig(d.Dl / PC / 1e9 * 3.262, 3) + " Gly");
   const u = Math.hypot(S.sx, S.sy), th = []; if (S.lens === 0) for (let x = -3; x <= 3.001; x += 0.02) th.push([x, paczynski(Math.hypot(x, S.sy) + 1e-3)]);
@@ -470,10 +481,10 @@ function drawMicro() {
   const imgs = q > 0 ? binaryImages(B, p[3], p[4]).imgs : (() => { const u = Math.hypot(p[3], p[4]) || 1e-3, a = (u + Math.sqrt(u * u + 4)) / 2, b = (u - Math.sqrt(u * u + 4)) / 2, m = paczynski(u); return [[p[3] / u * a, p[4] / u * a, (m + 1) / 2], [p[3] / u * b, p[4] / u * b, (m - 1) / 2]]; })();
   for (const [x, y, mu] of imgs) { const an = Math.atan2(y - 0, x - B.z1), m = Math.min(Math.abs(mu), 40); c.save(); c.translate(X(x), Y(y)); c.rotate(-an); c.fillStyle = "rgba(160,205,255,.92)"; c.shadowColor = "#8cc4ff"; c.shadowBlur = 12; c.beginPath(); c.ellipse(0, 0, 4.5, 4.5 * Math.max(0.35, m), 0, 0, 6.3); c.fill(); c.restore(); }
   c.fillStyle = "#ffe9a8"; c.shadowColor = "#ffd866"; c.shadowBlur = 16; c.beginPath(); c.arc(X(B.z1), oy, 6, 0, 6.3); c.fill(); c.shadowBlur = 0;
-  if (q > 0) { c.fillStyle = "#ff9d6b"; c.beginPath(); c.arc(X(B.z2), oy, 3.5, 0, 6.3); c.fill(); c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("planet", X(B.z2), oy + 16); }
+  if (q > 0) { c.fillStyle = "#ff9d6b"; c.beginPath(); c.arc(X(B.z2), oy, 3.5, 0, 6.3); c.fill(); c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; LT(c, "planet", X(B.z2), oy + 16); }
   c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.beginPath(); c.arc(X(p[3]), Y(p[4]), 5, 0, 6.3); c.stroke();
-  c.fillStyle = "#dfe8f7"; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("lens star", X(B.z1) + 9, oy - 9); c.fillText("true position of the far star", X(p[3]) + 9, Y(p[4]) - 8);
-  c.fillStyle = "#8b98b8"; c.fillText("Blue glow: how bright the far star looks at each position with the lens star alone. Orange: where the planet adds extra brightness.", 12, h - 10);
+  c.fillStyle = "#dfe8f7"; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; LT(c, "lens star", X(B.z1) + 9, oy - 9); LT(c, "true position of the far star", X(p[3]) + 9, Y(p[4]) - 8);
+  c.fillStyle = "#8b98b8"; LT(c, "Blue glow: how bright the far star looks at each position with the lens star alone. Orange: where the planet adds extra brightness.", 12, h - 10);
   const T = sc.tE, now = S.t * T;
   chLc.draw([{ pts: curve.map(p => [p[0] * T, p[2]]), color: K.cssVar("--s1"), dash: [6, 4], label: "star alone" }, { pts: curve.map(p => [p[0] * T, p[1]]), color: K.cssVar("--s2"), label: "with planet", alpha: q > 0 ? 1 : 0 }, { pts: data.filter(d => d[0] <= S.t).map(d => [d[0] * T, d[1]]), type: "dots", r: 2.3, color: K.cssVar("--s0"), label: "measurements" }], { xMin: -2 * T, xMax: 2 * T, yMin: 0.8, vlines: [{ x: now, color: "#ffd866" }] });
   let dev = 0, peak = 0; for (const p of curve) { dev = Math.max(dev, Math.abs(p[1] - p[2]) / p[2]); peak = Math.max(peak, p[1]); }
@@ -496,7 +507,7 @@ function drawEclipse() {
     c.strokeStyle = "rgba(160,175,205,.7)"; c.lineWidth = 1; c.beginPath(); c.arc(x0, y0, 4, 0, 6.3); c.stroke(); c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
     c.fillStyle = "#fff"; c.shadowColor = "#bcd6ff"; c.shadowBlur = 8; c.beginPath(); c.arc(x1, y1, 1.6 + s.mag, 0, 6.3); c.fill(); c.shadowBlur = 0;
   });
-  c.fillStyle = "#5d6a8c"; c.fillText("the Moon", ox, oy - 2); c.fillText("hiding the Sun", ox, oy + 11);
+  c.fillStyle = "#5d6a8c"; LT(c, "the Moon", ox, oy - 2); LT(c, "hiding the Sun", ox, oy + 11);
   if (!plate) return; const curveOf = k => { const a = []; for (let b = 1; b <= 8.5; b += 0.1) a.push([b, k / b]); return a; };
   chEd.draw([{ pts: curveOf(1.75), color: K.cssVar("--s1"), label: "Einstein" }, { pts: curveOf(0.875), color: K.cssVar("--s3"), dash: [6, 4], label: "Newton" }, { pts: curveOf(plate.fit), color: K.cssVar("--s2"), dash: [2, 3], label: "best fit to your plates" }, { pts: plate.pts.map(p => [p[0], p[1], S.plateNoise]), type: "err", color: K.cssVar("--s0"), r: 3, label: "your stars" }]);
   readE.set("fit", plate.fit.toFixed(2) + " ± " + plate.err.toFixed(2) + "″"); readE.set("sig", ((plate.fit - 0.875) / plate.err).toFixed(1) + " uncertainties"); readE.set("n", STARS.length); readE.set("sun", "960″");
@@ -522,6 +533,6 @@ ui.run(dt => {
   if (S.mode === "micro") { S.t += dt * 0.28; if (S.t > 2.3) S.t = -2; dirty = true; }
 }, dt => {
   if (!dirty) return; dirty = false;
-  if (S.mode === "hole") { renderGL(dt); drawHole(); } else if (S.mode === "sky") { renderGL(dt); drawSky(); } else if (S.mode === "micro") drawMicro(); else drawEclipse();
+  lab.begin(); if (S.mode === "hole") { renderGL(dt); drawHole(); } else if (S.mode === "sky") { renderGL(dt); drawSky(); } else if (S.mode === "micro") drawMicro(); else drawEclipse(); lab.end();
 });
 setMode("hole");
