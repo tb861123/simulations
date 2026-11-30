@@ -1412,7 +1412,48 @@ function glowGL(w, h, groups, gain) {
   K.gl.bindTarget(gl, null); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
   wgl.add.set({ uA: wgl.A, uB: wgl.C, uGain: gain }); wgl.quad.draw(wgl.add); gl.disable(gl.BLEND);
 }
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(c => makeClouds(c));
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const fimg = document.createElement("canvas"); fimg.width = NX; fimg.height = NY; const fctx = fimg.getContext("2d"), fdata = fctx.createImageData(NX, NY);
 const drops = []; for (let i = 0; i < 140; i++) drops.push([Math.random(), Math.random(), 0.6 + Math.random() * 0.8]);
 // each grid cell is drawn slightly off-centre so the bolt does not look like graph paper
@@ -1466,10 +1507,10 @@ function draw(dt) {
   c.globalCompositeOperation = "source-over";
   if (clouds) { c.drawImage(clouds, 0, -40); if (flash > 0.02) { c.globalCompositeOperation = "lighter"; c.globalAlpha = flash; for (let k = 0; k < 3; k++) c.drawImage(clouds, 0, -40); c.globalAlpha = 1; c.globalCompositeOperation = "source-over"; } }
   if (flash > 0.02) { c.fillStyle = `rgba(200,215,255,${flash * 0.3})`; c.fillRect(0, 0, w, h); }
-  if (startMode === "fixed") { const x = (startX + .5) * sx; c.fillStyle = "#ffd866"; c.beginPath(); c.moveTo(x, 20); c.lineTo(x - 6, 8); c.lineTo(x + 6, 8); c.fill(); c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("leader starts here", x, 34); }
-  c.fillStyle = "#aab4d0"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("cloud base and bolt: voltage 0", 10, 16); c.fillStyle = "#8b98b8"; c.fillText("ground and everything on it: voltage 1 (model units)", 10, gy * sy + 12);
+  if (startMode === "fixed") { const x = (startX + .5) * sx; c.fillStyle = "#ffd866"; c.beginPath(); c.moveTo(x, 20); c.lineTo(x - 6, 8); c.lineTo(x + 6, 8); c.fill(); c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; sharp.text(c, "leader starts here", x, 34); }
+  c.fillStyle = "#aab4d0"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, "cloud base and bolt: voltage 0", 10, 16); c.fillStyle = "#8b98b8"; sharp.text(c, "ground and everything on it: voltage 1 (model units)", 10, gy * sy + 12);
   // scale bar
-  c.strokeStyle = c.fillStyle = "#aab4d0"; c.lineWidth = 2; c.beginPath(); c.moveTo(w - 20 - 50 / CELL * sx, gy * sy + 8); c.lineTo(w - 20, gy * sy + 8); c.stroke(); c.textAlign = "right"; c.fillText("50 m", w - 22 - 50 / CELL * sx, gy * sy + 12);
+  c.strokeStyle = c.fillStyle = "#aab4d0"; c.lineWidth = 2; c.beginPath(); c.moveTo(w - 20 - 50 / CELL * sx, gy * sy + 8); c.lineTo(w - 20, gy * sy + 8); c.stroke(); c.textAlign = "right"; sharp.text(c, "50 m", w - 22 - 50 / CELL * sx, gy * sy + 12);
 }
 const chHit = K.chart(ui.dock, { title: "Where the strikes have landed", xLabel: "position along the ground (m)", yLabel: "strikes" });
 const chField = K.chart(ui.dock, { title: "Electric field at the surface, right now", xLabel: "position along the ground (m)", yLabel: "field (× open-field value)", yMin: 0 });

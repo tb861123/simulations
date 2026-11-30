@@ -361,7 +361,48 @@ if (gv.ok && K.gl.floatType(gv.gl).kind !== "byte") {
   catch (e) { console.warn(e.message); K.gl.notice(ui.stage, "WebGL did not start properly: drawing the tank without it."); }
 } else if (gv.ok) K.gl.notice(ui.stage, "This graphics card cannot store decimal numbers in textures: drawing the tank without it.");
 window.__glInfo = () => ({ gpu: wgl.on, grid: GW + " × " + GH, model: "CPU", webgl: gv.ok ? (gv.gl2 ? 2 : 1) : 0 });
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas();
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 function paint() {
   const u = tank.u, I = tank.inten, wall = tank.wall, glass = tank.matl;
   // the intensity picture rescales itself so that the brightest region (beyond the dipper) is just white
@@ -398,12 +439,12 @@ function paint() {
   const X = x => ox + (x + .5) * s, Y = y => oy + (y + .5) * s;
   // screen line
   c.setLineDash([6, 5]); c.strokeStyle = "rgba(255,255,255,.75)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(X(screenX), oy); c.lineTo(X(screenX), oy + GH * s); c.stroke(); c.setLineDash([]);
-  c.font = "600 11px Segoe UI,sans-serif"; c.fillStyle = "rgba(255,255,255,.85)"; c.textAlign = "center"; c.fillText("screen ↔", X(screenX), oy + 14);
+  c.font = "600 11px Segoe UI,sans-serif"; c.fillStyle = "rgba(255,255,255,.85)"; c.textAlign = "center"; sharp.text(c, "screen ↔", X(screenX), oy + 14);
   // blocks of material: outline, refractive index, and (for the one being edited) its handles
   for (const b of tank.blocks) {
     const P = blockCorners(b), sel = b === selB; c.strokeStyle = sel ? "#ffe66d" : "rgba(170,255,200,.8)"; c.lineWidth = sel ? 2 : 1.3;
     c.beginPath(); P.forEach((q, k) => k ? c.lineTo(X(q.x), Y(q.y)) : c.moveTo(X(q.x), Y(q.y))); c.closePath(); c.stroke();
-    c.fillStyle = "rgba(255,255,255,.9)"; c.textAlign = "center"; const lp = toWorld(b, 0, b.shape === "prism" ? b.h / 4 : -b.h / 2 + 10); c.fillText("n = " + b.n.toFixed(2), X(lp.x), Y(lp.y) + 4);   // label just inside the top edge (the base of a prism)
+    c.fillStyle = "rgba(255,255,255,.9)"; c.textAlign = "center"; const lp = toWorld(b, 0, b.shape === "prism" ? b.h / 4 : -b.h / 2 + 10); sharp.text(c, "n = " + b.n.toFixed(2), X(lp.x), Y(lp.y) + 4);   // label just inside the top edge (the base of a prism)
     if (sel && tool === "block") {
       const h = blockHandles(b); c.fillStyle = "#ffe66d"; c.fillRect(X(h.size.x) - 5, Y(h.size.y) - 5, 10, 10);
       c.strokeStyle = "#ffe66d"; c.lineWidth = 1.2; const top = toWorld(b, 0, -b.h / 2); c.beginPath(); c.moveTo(X(top.x), Y(top.y)); c.lineTo(X(h.rot.x), Y(h.rot.y)); c.stroke();
@@ -413,9 +454,9 @@ function paint() {
   c.lineWidth = 1;
   // sources and probes
   for (const sc of tank.sources) { const p = 3 + 2 * Math.sin(sc.ph || 0); c.fillStyle = "#fff"; c.beginPath(); c.arc(X(sc.x), Y(sc.y), 4, 0, 6.3); c.fill(); c.strokeStyle = "rgba(255,255,255,.6)"; c.beginPath(); c.arc(X(sc.x), Y(sc.y), 6 + p, 0, 6.3); c.stroke(); }
-  probes.forEach((p, k) => { const col = k ? "#ffb454" : "#7ee787"; c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(X(p.x), Y(p.y), 7, 0, 6.3); c.stroke(); c.fillStyle = col; c.textAlign = "left"; c.fillText(k ? "B" : "A", X(p.x) + 10, Y(p.y) + 4); });
+  probes.forEach((p, k) => { const col = k ? "#ffb454" : "#7ee787"; c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(X(p.x), Y(p.y), 7, 0, 6.3); c.stroke(); c.fillStyle = col; c.textAlign = "left"; sharp.text(c, k ? "B" : "A", X(p.x) + 10, Y(p.y) + 4); });
   // scale bar: 50 mm
-  c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.moveTo(ox + 14, oy + GH * s - 14); c.lineTo(ox + 14 + 50 * s, oy + GH * s - 14); c.stroke(); c.fillStyle = "#fff"; c.textAlign = "left"; c.fillText("5 cm", ox + 14, oy + GH * s - 20);
+  c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath(); c.moveTo(ox + 14, oy + GH * s - 14); c.lineTo(ox + 14 + 50 * s, oy + GH * s - 14); c.stroke(); c.fillStyle = "#fff"; c.textAlign = "left"; sharp.text(c, "5 cm", ox + 14, oy + GH * s - 20);
   if (hover) {
     // A level: path difference from the first two dippers, in wavelengths
     const d = tank.sources.filter(q => !q.fixed); let pd = "";
