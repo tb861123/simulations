@@ -1390,9 +1390,50 @@ function fieldGL(x, y, w, h) {
   K.gl.bindTarget(gl, null); gl.clearColor(11 / 255, 16 / 255, 32 / 255, 1); gl.clear(gl.COLOR_BUFFER_BIT); K.gl.viewportRect(gv, x, y, w, h);
   wgl.prog.set({ uP: wgl.tex, uN: N, uGam: S.gam, uView: P.view === "speed" ? 0 : 1, uBox: [X0, X1, Y0, Y1] }); wgl.quad.draw(wgl.prog);
 }
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(() => { img = null; });
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; sharp.text(c, s, x, y); };
 function ramp(t) { t = Math.max(0, Math.min(1, t)); const st = [[0, [40, 60, 160]], [0.35, [60, 170, 220]], [0.5, [90, 200, 120]], [0.7, [240, 220, 80]], [1, [230, 60, 50]]]; for (let i = 1; i < st.length; i++) if (t <= st[i][0]) { const f = (t - st[i - 1][0]) / (st[i][0] - st[i - 1][0]); return st[i - 1][1].map((v, k) => v + (st[i][1][k] - v) * f); } return st[st.length - 1][1]; }
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; if (wgl.on) c.clearRect(0, 0, w, h); else { c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); } if (!grid) return;

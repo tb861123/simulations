@@ -1452,6 +1452,18 @@ function restart() { timeInput.max = P.loop; reset(); ui.setPlaying(true); }
 
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => draw());
+/* Sharp text labels (K.labels): the words on the stage are real web text in a layer over the canvas, so they stay crisp
+   when the page is zoomed or projected. LT() is used where fillText was: it takes the canvas's current font, colour,
+   alignment and baseline, and allows for the translate used to draw the cross-section below the map. The dark boxes
+   behind the words are still drawn on the canvas, sized with measureText as before. Each label is keyed by its words
+   with the numbers taken out, so it keeps its place while its numbers change. */
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+function LT(ctx, txt, x, y) {
+  const m = ctx.getTransform(), d = cv.dpr, sy = (m.d * y + m.f) / d;
+  lab.put((m.a * x + m.e) / d, sy, escH(txt), { key: labKey(txt), font: ctx.font, color: ctx.fillStyle, align: ctx.textAlign, base: ctx.textBaseline, avoid: sy < 44 ? false : "fade" });
+}
 const chAD = K.chart(ui.dock, { title: "Age v. distance", xLabel: "distance from hotspot (km)", yLabel: "age (Myr)" });
 const chHA = K.chart(ui.dock, { title: "Summit height", xLabel: "volcano age (Myr)", yLabel: "summit height (m)" });
 const VCOL = ["#88CCEE", "#44AA99", "#CC79A7", "#A58BFF", "#9BD770"], VSHAPE = ["circle", "square", "triangle", "diamond"];
@@ -1478,7 +1490,7 @@ function arrow(ctx, x1, y1, x2, y2, col, lw = 2) {
 function tag(ctx, txt, x, y, col, align, size) {
   ctx.font = (size || 12) + "px Segoe UI,system-ui,sans-serif"; ctx.textAlign = align || "left"; ctx.textBaseline = "middle";
   const m = ctx.measureText(txt).width, bx = align === "right" ? x - m - 4 : align === "center" ? x - m / 2 - 4 : x - 4;
-  ctx.fillStyle = "rgba(10,14,20,0.62)"; ctx.fillRect(bx, y - 9, m + 8, 18); ctx.fillStyle = col || "#e6edf3"; ctx.fillText(txt, x, y);
+  ctx.fillStyle = "rgba(10,14,20,0.62)"; ctx.fillRect(bx, y - 9, m + 8, 18); ctx.fillStyle = col || "#e6edf3"; LT(ctx, txt, x, y);
 }
 // Cross-section geometry: an exaggerated upper zone (ocean and islands) above a true-scale (or squeezed) plate and mantle
 function xsGeom(w, h) {
@@ -1558,7 +1570,7 @@ function drawXS(ctx, w, h) {
     if (lx > -20 && lx < w + 20) {
       const txt = "V" + v.id + " · " + fmt(volcAge(v), 1) + " Myr"; ctx.font = (sel ? "bold " : "") + "11.5px Segoe UI,sans-serif"; const tw = ctx.measureText(txt).width;
       ctx.fillStyle = "rgba(10,14,20,0.7)"; ctx.fillRect(lx - tw / 2 - 12, ly - 8, tw + 18, 16); drawMarker(ctx, vShape(v.id), lx - tw / 2 - 5, ly, 3.5, vCol(v.id), true);
-      ctx.fillStyle = sel ? "#ffffff" : vCol(v.id); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(txt, lx - tw / 2 + 2, ly);
+      ctx.fillStyle = sel ? "#ffffff" : vCol(v.id); ctx.textAlign = "left"; ctx.textBaseline = "middle"; LT(ctx, txt, lx - tw / 2 + 2, ly);
       if (sel) { ctx.strokeStyle = "#ffffff"; ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(lx, ly + 8); ctx.lineTo(lx, Y(zs) - 2); ctx.stroke(); ctx.setLineDash([]); }
     }
   }
@@ -1570,8 +1582,8 @@ function drawXS(ctx, w, h) {
   ctx.strokeStyle = "#e6edf3"; ctx.lineWidth = 1.2; ctx.beginPath(); for (let px = 0; px <= w; px += 8) { const yy = yB + ((px / 8) % 2 ? 3 : -3); if (px === 0) ctx.moveTo(px, yy); else ctx.lineTo(px, yy); } ctx.stroke();
   tag(ctx, "▲ heights ×" + fmt(gm.veEff, 0) + " vertical exaggeration   ▼ depths " + (gm.lowerTrue ? "true scale" : "squeezed to fit"), w - 8, yB + 12, "#e6edf3", "right", 10.5);
   ctx.font = "10px Segoe UI,sans-serif"; ctx.fillStyle = "#c9d1d9"; ctx.strokeStyle = "#c9d1d9"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-  for (const z of [4, 2, 0, -2, -4, -6, -8]) { const yy = Y(z); if (yy < gm.top || yy > yB - 4) continue; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(5, yy); ctx.stroke(); ctx.fillText((z > 0 ? "+" : z < 0 ? "−" : "") + Math.abs(z) + " km", 7, yy); }
-  for (let d = 50; d <= gm.dBot - 5; d += 50) { const yy = Y(-d); ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(5, yy); ctx.stroke(); ctx.fillText(d + " km", 7, yy); }
+  for (const z of [4, 2, 0, -2, -4, -6, -8]) { const yy = Y(z); if (yy < gm.top || yy > yB - 4) continue; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(5, yy); ctx.stroke(); LT(ctx, (z > 0 ? "+" : z < 0 ? "−" : "") + Math.abs(z) + " km", 7, yy); }
+  for (let d = 50; d <= gm.dBot - 5; d += 50) { const yy = Y(-d); ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(5, yy); ctx.stroke(); LT(ctx, d + " km", 7, yy); }
   const xh = X(0); ctx.strokeStyle = "rgba(255,140,60,0.65)"; ctx.setLineDash([5, 5]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xh, 18); ctx.lineTo(xh, yBot); ctx.stroke(); ctx.setLineDash([]);
   tag(ctx, "▼ Hotspot (fixed)", xh, 10, "#ffb070", "center", 11);
   const adv = ui.level === "adv";
@@ -1590,7 +1602,7 @@ function drawXS(ctx, w, h) {
   const ky = yBot - 82; ctx.fillStyle = "rgba(10,14,20,0.7)"; ctx.fillRect(48, ky - 6, 200, 82);
   const keyItems = [["fill", C_PLUME, "Mantle plume (dashed edge)"], ["dots", C_MELT, "Partial-melt zone (dotted)"], ["dash", C_MAGMA, "Magma conduit (dashed)"], ["fill", C_REEF, "Coral reef (grey = dead)"], ["fill", "#45454d", "Lithosphere; ◂ marks move with plate"]];
   ctx.font = "10.5px Segoe UI,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-  keyItems.forEach((k, i) => { const yy = ky + 4 + i * 15; if (k[0] === "fill") { ctx.fillStyle = k[1]; ctx.fillRect(54, yy - 5, 18, 10); } else if (k[0] === "dots") { ctx.fillStyle = k[1]; for (let j = 0; j < 4; j++) { ctx.beginPath(); ctx.arc(56 + j * 5, yy, 1.6, 0, Math.PI * 2); ctx.fill(); } } else { ctx.strokeStyle = k[1]; ctx.lineWidth = 2.5; ctx.setLineDash([5, 3]); ctx.beginPath(); ctx.moveTo(54, yy); ctx.lineTo(72, yy); ctx.stroke(); ctx.setLineDash([]); } ctx.fillStyle = "#e6edf3"; ctx.fillText(k[2], 78, yy); });
+  keyItems.forEach((k, i) => { const yy = ky + 4 + i * 15; if (k[0] === "fill") { ctx.fillStyle = k[1]; ctx.fillRect(54, yy - 5, 18, 10); } else if (k[0] === "dots") { ctx.fillStyle = k[1]; for (let j = 0; j < 4; j++) { ctx.beginPath(); ctx.arc(56 + j * 5, yy, 1.6, 0, Math.PI * 2); ctx.fill(); } } else { ctx.strokeStyle = k[1]; ctx.lineWidth = 2.5; ctx.setLineDash([5, 3]); ctx.beginPath(); ctx.moveTo(54, yy); ctx.lineTo(72, yy); ctx.stroke(); ctx.setLineDash([]); } ctx.fillStyle = "#e6edf3"; LT(ctx, k[2], 78, yy); });
   const sbw = 200 * gm.sx, sbx = 270, sby = yBot - 12; ctx.strokeStyle = "#e6edf3"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(sbx, sby - 4); ctx.lineTo(sbx, sby); ctx.lineTo(sbx + sbw, sby); ctx.lineTo(sbx + sbw, sby - 4); ctx.stroke();
   tag(ctx, "200 km (horizontal)", sbx + sbw / 2, sby - 12, "#e6edf3", "center", 10.5);
 }
@@ -1604,8 +1616,8 @@ function drawMap(ctx, w, h) {
   tag(ctx, "Map view (from above), same horizontal scale as the cross-section", 160, 12, "#c9d1d9", "left", 11);
   tag(ctx, "← NW (older)", 8, h - 11, "#c9d1d9", "left", 10.5); tag(ctx, "SE (younger) →", w - 8, 11, "#c9d1d9", "right", 10.5);
   let row = 0;
-  for (const r of HAWAII) { if (MAP_LABELS.indexOf(r.n) < 0) continue; const px = X(-r.d); if (px < 0 || px > w) continue; drawMarker(ctx, "cross", px, yc + 16, 3.5, C_REAL, false); ctx.font = "10px Segoe UI,sans-serif"; ctx.fillStyle = C_REAL; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillText(r.n, px, yc + 22 + (row % 2) * 11); row++; }
-  ctx.font = "10px Segoe UI,sans-serif"; ctx.fillStyle = C_REAL; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("× real Hawaiian volcano (approx. distance from Kīlauea). Necker (1058 km) is off-screen ←", 120, h - 4);
+  for (const r of HAWAII) { if (MAP_LABELS.indexOf(r.n) < 0) continue; const px = X(-r.d); if (px < 0 || px > w) continue; drawMarker(ctx, "cross", px, yc + 16, 3.5, C_REAL, false); ctx.font = "10px Segoe UI,sans-serif"; ctx.fillStyle = C_REAL; ctx.textAlign = "center"; ctx.textBaseline = "top"; LT(ctx, r.n, px, yc + 22 + (row % 2) * 11); row++; }
+  ctx.font = "10px Segoe UI,sans-serif"; ctx.fillStyle = C_REAL; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; LT(ctx, "× real Hawaiian volcano (approx. distance from Kīlauea). Necker (1058 km) is off-screen ←", 120, h - 4);
   const hx = X(0), rg = ctx.createRadialGradient(hx, yc, 0, hx, yc, M.SIGMA * sx); rg.addColorStop(0, "rgba(255,140,60,0.55)"); rg.addColorStop(1, "rgba(255,140,60,0)");
   ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(hx, yc, M.SIGMA * sx, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = "#ffb070"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hx, yc, 6, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(hx - 9, yc); ctx.lineTo(hx + 9, yc); ctx.moveTo(hx, yc - 9); ctx.lineTo(hx, yc + 9); ctx.stroke();
@@ -1623,19 +1635,19 @@ function drawMap(ctx, w, h) {
     const ly = Math.max(9, yc - rad - 10 - (v.id % 2) * 13), txt = "V" + v.id + " " + fmt(volcAge(v), 1) + " Myr";
     ctx.font = (sel ? "bold " : "") + "11px Segoe UI,sans-serif"; const tw = ctx.measureText(txt).width;
     ctx.fillStyle = "rgba(10,14,20,0.65)"; ctx.fillRect(px - tw / 2 - 12, ly - 7, tw + 18, 14); drawMarker(ctx, vShape(v.id), px - tw / 2 - 5, ly, 3.2, col, true);
-    ctx.fillStyle = sel ? "#ffffff" : col; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(txt, px - tw / 2 + 2, ly);
+    ctx.fillStyle = sel ? "#ffffff" : col; ctx.textAlign = "left"; ctx.textBaseline = "middle"; LT(ctx, txt, px - tw / 2 + 2, ly);
   }
   const ax = w * 0.55, ay = h - 14; arrow(ctx, ax + 70, ay, ax - 30, ay, "#e6edf3", 2.5); tag(ctx, "Plate " + fmt(P.v, 1) + " cm/yr", ax + 78, ay, "#e6edf3", "left", 10.5);
   const sbw = 200 * sx, sbx = w - 14 - sbw, sby = h - 8; ctx.strokeStyle = "#e6edf3"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(sbx, sby - 4); ctx.lineTo(sbx, sby); ctx.lineTo(sbx + sbw, sby); ctx.lineTo(sbx + sbw, sby - 4); ctx.stroke();
-  ctx.font = "10px Segoe UI,sans-serif"; ctx.fillStyle = "#e6edf3"; ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.fillText("200 km", sbx + sbw / 2, sby - 5);
+  ctx.font = "10px Segoe UI,sans-serif"; ctx.fillStyle = "#e6edf3"; ctx.textAlign = "center"; ctx.textBaseline = "bottom"; LT(ctx, "200 km", sbx + sbw / 2, sby - 5);
 }
 const mapH = h => Math.max(105, Math.round(h * 0.22));
 function draw() {
-  if (!S) return; const ctx = cv.ctx, w = cv.w, h = cv.h, mh = mapH(h);
+  if (!S) return; const ctx = cv.ctx, w = cv.w, h = cv.h, mh = mapH(h); lab.begin();
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, mh); ctx.clip(); drawMap(ctx, w, mh); ctx.restore();
   ctx.fillStyle = "#2b3440"; ctx.fillRect(0, mh, w, 1);
   ctx.save(); ctx.translate(0, mh + 1); ctx.beginPath(); ctx.rect(0, 0, w, h - mh - 1); ctx.clip(); drawXS(ctx, w, h - mh - 1); ctx.restore();
-  K.fx.vignette(ctx, w, h, 0.22);
+  K.fx.vignette(ctx, w, h, 0.22); lab.end();
 }
 K.pointer(cv.el, {
   down(p) {
