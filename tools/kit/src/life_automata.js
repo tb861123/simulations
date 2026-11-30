@@ -179,7 +179,12 @@ function step() {
 function copyRow() { K.gl.bindTarget(gl, grid.write); gl.viewport(0, row1, GW, 1); prRow.set({ uS: grid.read, uTex: [1 / GW, 1 / GH], uRow: row1, uRule: rule1 }); quad.draw(prRow); }
 
 // ---------------- Mouse ----------------
-const toCell = p => ({ x: pan.x + (p.x - cv.w / 2) / zoom, y: pan.y + (p.y - cv.h / 2) / zoom });
+/* Smoother camera: zoom and pan are where the camera is heading; the picture uses "shown", which glides after them
+   (K.ease.follow, zoom in equal ratios). toCell finds the cell under the mouse in the picture as it is now (for drawing
+   and stamping); toCellT uses where the camera is heading (so a mouse-wheel zoom stays centred on the mouse). */
+const shown = { zoom: 1, x: 0, y: 0, t: 0 };
+const toCell = p => ({ x: shown.x + (p.x - cv.w / 2) / shown.zoom, y: shown.y + (p.y - cv.h / 2) / shown.zoom });
+const toCellT = p => ({ x: pan.x + (p.x - cv.w / 2) / zoom, y: pan.y + (p.y - cv.h / 2) / zoom });
 let drag = null;
 function paint(p, val) { if (!ok || mode !== "2d") return; const c = toCell(p); prPaint.set({ uS: grid.read, uC: [c.x, c.y], uGrid: [GW, GH], uR: Math.max(0.5, 1.5 / Math.sqrt(zoom)), uVal: val }); quad.draw(prPaint, grid.write); grid.swap(); }
 K.pointer(cv.el, {
@@ -188,17 +193,21 @@ K.pointer(cv.el, {
   drag(p) { hover = p; if (!drag) return; if (drag.pan_) { pan.x = drag.pan.x - (p.x - drag.x) / zoom; pan.y = drag.pan.y - (p.y - drag.y) / zoom; } else paint(p, tool === "draw" ? 1 : 0); },
   up() { drag = null; }, hover(p) { hover = p; }, leave() { hover = null; }
 });
-cv.el.addEventListener("wheel", e => { e.preventDefault(); const r = cv.el.getBoundingClientRect(), p = { x: e.clientX - r.left, y: e.clientY - r.top }, before = toCell(p); zoom = K.clamp(zoom * Math.exp(-e.deltaY * 0.0015), 0.2, 64); const after = toCell(p); pan.x += before.x - after.x; pan.y += before.y - after.y; }, { passive: false });
+cv.el.addEventListener("wheel", e => { e.preventDefault(); const r = cv.el.getBoundingClientRect(), p = { x: e.clientX - r.left, y: e.clientY - r.top }, before = toCellT(p); zoom = K.clamp(zoom * Math.exp(-e.deltaY * 0.0015), 0.2, 64); const after = toCellT(p); pan.x += before.x - after.x; pan.y += before.y - after.y; }, { passive: false });
 
 // ---------------- Drawing and counting ----------------
 function draw() {
+  const now = performance.now(), fdt = shown.t ? Math.min(0.1, (now - shown.t) / 1000) : 0; shown.t = now;
+  if (!fdt) { shown.zoom = zoom; shown.x = pan.x; shown.y = pan.y; }   // the first frame: start where the camera is
+  shown.zoom = Math.exp(K.ease.follow(Math.log(shown.zoom), Math.log(zoom), fdt, 0.2)); shown.x = K.ease.follow(shown.x, pan.x, fdt, 0.12); shown.y = K.ease.follow(shown.y, pan.y, fdt, 0.12);
+  const zoom_ = shown.zoom, pan_ = shown;   // what this frame shows
   const c = cv.ctx; c.clearRect(0, 0, cv.w, cv.h); if (!ok) return; const d = view.dpr;
-  K.gl.bindTarget(gl, null); prShow.set({ uS: grid.read, uGrid: [GW, GH], uCanvas: [view.el.width, view.el.height], uPan: [pan.x, pan.y], uZoom: zoom * d, uTrails: trails ? 1 : 0, uPal: palette, uMode: mode === "1d" ? 1 : 0, uRow: row1 });
+  K.gl.bindTarget(gl, null); prShow.set({ uS: grid.read, uGrid: [GW, GH], uCanvas: [view.el.width, view.el.height], uPan: [pan_.x, pan_.y], uZoom: zoom_ * d, uTrails: trails ? 1 : 0, uPal: palette, uMode: mode === "1d" ? 1 : 0, uRow: row1 });
   quad.draw(prShow);
   K.fx.vignette(c, cv.w, cv.h, 0.3);   // look only (2D overlay): soft dark corners
   if (hover && tool === "stamp" && mode === "2d") {   // a ghost of the pattern under the mouse
     const cells = parseRLE(PATTERNS[stamp][1]), w = Math.max(...cells.map(q => q[0])) + 1, h = Math.max(...cells.map(q => q[1])) + 1, q = toCell(hover);
-    c.fillStyle = "rgba(255,255,255,.45)"; for (const [x, y] of cells) { const X = (Math.round(q.x - w / 2) + x - pan.x) * zoom + cv.w / 2, Y = (Math.round(q.y - h / 2) + y - pan.y) * zoom + cv.h / 2; c.fillRect(X, Y, Math.max(1, zoom - (zoom > 4 ? 1 : 0)), Math.max(1, zoom - (zoom > 4 ? 1 : 0))); }
+    c.fillStyle = "rgba(255,255,255,.45)"; for (const [x, y] of cells) { const X = (Math.round(q.x - w / 2) + x - pan_.x) * zoom_ + cv.w / 2, Y = (Math.round(q.y - h / 2) + y - pan_.y) * zoom_ + cv.h / 2; c.fillRect(X, Y, Math.max(1, zoom_ - (zoom_ > 4 ? 1 : 0)), Math.max(1, zoom_ - (zoom_ > 4 ? 1 : 0))); }
   }
 }
 function countPop() { if (!ok) return; try { const d = grid.read.read(); let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i] > 0.5; pop = mode === "1d" ? null : n; if (mode === "2d") { popLog.push([gens, n]); if (popLog.length > 600) popLog = popLog.filter((v, i) => i % 2 === 0); } } catch (e) { } }

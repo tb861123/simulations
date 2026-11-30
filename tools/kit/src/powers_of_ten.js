@@ -297,8 +297,13 @@ function glDraw(L) {
 }
 // ---------------------------------------------------------------- the 2D layer: labels, the scale bar, the big power of ten, the comparison panel
 let labelHits = [];
+/* Sharp text labels (K.labels): object names, sizes, the scale bar and the big power of ten are real web text in a layer
+   over the canvas, crisp at any zoom. LT() is used where fillText was: it takes the canvas's current font, colour,
+   alignment and baseline. The dark pills behind the names are still drawn on the canvas, sized with measureText. */
+const lab = K.labels(cv);
+const LT = (ctx, txt, x, y, key, o) => lab.put(x, y, txt, Object.assign({ key, font: ctx.font, color: ctx.fillStyle, align: ctx.textAlign, base: ctx.textBaseline }, o));
 function drawOverlay() {
-  const c = cv.ctx, Wd = cv.w, H = cv.h, L = layers(); c.clearRect(0, 0, Wd, H);
+  const c = cv.ctx, Wd = cv.w, H = cv.h, L = layers(); c.clearRect(0, 0, Wd, H); lab.begin();
   if (glOn && gv.ok) glDraw(L);
   K.fx.vignette(c, Wd, H, 0.3);   // look only (2D overlay): soft dark corners give a sense of looking through a lens
   labelHits = [];
@@ -309,7 +314,7 @@ function drawOverlay() {
       let ly = l.y + l.r + 16; if (ly > H - 40) ly = l.y - l.r - 16; const lx = K.clamp(l.x, 90, Wd - 90), size = l.o.k === "quark" ? "smaller than 10⁻¹⁸ m" : fmtLen(l.o.d);
       const t1 = l.o.name, w = Math.max(c.measureText(t1).width, c.measureText(size).width) + 16;
       c.fillStyle = "rgba(6,10,22,.7)"; c.beginPath(); c.roundRect(lx - w / 2, ly - 11, w, 36, 6); c.fill();
-      c.fillStyle = "#f2f5fb"; c.fillText(t1, lx, ly); c.fillStyle = "#9fd0ff"; c.font = "12px Segoe UI,system-ui,sans-serif"; c.fillText(size, lx, ly + 15); c.font = "13px Segoe UI,system-ui,sans-serif";
+      c.fillStyle = "#f2f5fb"; LT(c, t1, lx, ly, "n:" + l.o.k); c.fillStyle = "#9fd0ff"; c.font = "12px Segoe UI,system-ui,sans-serif"; LT(c, size, lx, ly + 15, "s:" + l.o.k); c.font = "13px Segoe UI,system-ui,sans-serif";
       labelHits.push([lx - w / 2, ly - 11, w, 36, l.o.k]);
     }
   }
@@ -318,14 +323,14 @@ function drawOverlay() {
   // scale bar: the biggest 1, 2 or 5 × 10ⁿ that fits in 160 pixels
   const mpp = 10 ** z / Wd; let e = Math.floor(Math.log10(160 * mpp)), len = 10 ** e; for (const m of [5, 2]) if (m * 10 ** e <= 160 * mpp) { len = m * 10 ** e; break; }
   const bw = len / mpp; c.strokeStyle = c.fillStyle = "#e8edf6"; c.lineWidth = 2; c.beginPath(); c.moveTo(20, H - 24); c.lineTo(20 + bw, H - 24); c.moveTo(20, H - 30); c.lineTo(20, H - 18); c.moveTo(20 + bw, H - 30); c.lineTo(20 + bw, H - 18); c.stroke();
-  c.textAlign = "left"; c.font = "13px Segoe UI,system-ui,sans-serif"; c.fillText(`${fmtLen(len)}  (${len / 10 ** e === 1 ? "" : len / 10 ** e + " × "}${pow10(e)} m)`, 28 + bw, H - 24);
+  c.textAlign = "left"; c.font = "13px Segoe UI,system-ui,sans-serif"; LT(c, `${fmtLen(len)}  (${len / 10 ** e === 1 ? "" : len / 10 ** e + " × "}${pow10(e)} m)`, 28 + bw, H - 24, "bar");
   // the big power of ten
   const bigY = (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 14;   // below an investigation's question box, if one is showing
   { const gl2 = c.createLinearGradient(0, bigY - 8, 0, bigY + 66); gl2.addColorStop(0, "rgba(6,10,22,0.55)"); gl2.addColorStop(1, "rgba(6,10,22,0)"); c.fillStyle = gl2; c.fillRect(0, bigY - 14, 300, 80); }   // a soft dark backing so the big number reads on any picture
-  c.font = "600 34px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(255,255,255,.9)"; c.textBaseline = "top"; c.fillText(pow10(Math.round(z)) + " m", 18, bigY);
-  c.font = "13px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(200,215,240,.85)"; c.fillText("width of the view: " + fmtLen(10 ** z), 20, bigY + 40); c.textBaseline = "middle";
+  c.font = "600 34px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(255,255,255,.9)"; c.textBaseline = "top"; LT(c, pow10(Math.round(z)) + " m", 18, bigY, "big", { avoid: false });
+  c.font = "13px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(200,215,240,.85)"; LT(c, "width of the view: " + fmtLen(10 ** z), 20, bigY + 40, "width", { avoid: false }); c.textBaseline = "middle";
   if (cmp) comparePanel(c);
-  hud(L);
+  hud(L); lab.end();
 }
 function comparePanel(c) {
   const A = BYKEY[cmp.a], B = BYKEY[cmp.b], [s, l] = A.d <= B.d ? [A, B] : [B, A], Wd = cv.w, H = cv.h, pw = Math.min(520, Wd - 40), ph = 220, x0 = (Wd - pw) / 2, y0 = H - ph - 46;
@@ -334,11 +339,11 @@ function comparePanel(c) {
   c.fillStyle = "rgba(255,200,120,.25)"; c.strokeStyle = "#ffc878"; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.fill(); c.stroke();
   K.fx.stamp(c, K.fx.ball("#7fd0ff", Math.max(1.5, Math.min(R, r)), { shadow: 0 }), cx + R + 30, cy);
   if (r < 3) { c.strokeStyle = "#7fd0ff"; c.lineWidth = 1; c.beginPath(); c.arc(cx + R + 30, cy, 9, 0, 6.3); c.stroke(); }
-  c.textAlign = "left"; c.fillStyle = "#ffc878"; c.font = "600 13px Segoe UI,system-ui,sans-serif"; c.fillText(l.name + ": " + fmtLen(l.d), x0 + 250, y0 + 34);
-  c.fillStyle = "#7fd0ff"; c.fillText(s.name + ": " + (s.k === "quark" ? "< 10⁻¹⁸ m" : fmtLen(s.d)), x0 + 250, y0 + 56);
+  c.textAlign = "left"; c.fillStyle = "#ffc878"; c.font = "600 13px Segoe UI,system-ui,sans-serif"; LT(c, l.name + ": " + fmtLen(l.d), x0 + 250, y0 + 34, "cmpL");
+  c.fillStyle = "#7fd0ff"; LT(c, s.name + ": " + (s.k === "quark" ? "&lt; 10⁻¹⁸ m" : fmtLen(s.d)), x0 + 250, y0 + 56, "cmpS");
   c.fillStyle = "#e8edf6"; c.font = "13px Segoe UI,system-ui,sans-serif";
   const lines = [`${sci(ratio)} times wider`, `${sci(ratio)} side by side across it`, `${sci(ratio ** 3)} would fit inside (by volume)`, `${Math.log10(ratio).toFixed(1)} powers of ten apart`, r < 1 ? `(the small one is far less than a pixel here)` : ""];
-  lines.forEach((t, i) => c.fillText(t, x0 + 250, y0 + 88 + i * 22));
+  lines.forEach((t, i) => LT(c, t, x0 + 250, y0 + 88 + i * 22, "cmp" + i));
 }
 function hud(L) {
   const main = L.filter(l => l.r < 0.42 * Math.min(cv.w, cv.h) && CHAIN.includes(l.o)).sort((a, b) => b.r - a.r)[0];
@@ -349,12 +354,15 @@ function hud(L) {
 }
 
 // ---------------------------------------------------------------- mouse, loop
-cv.el.addEventListener("wheel", e => { e.preventDefault(); z = K.clamp(z + (e.deltaY > 0 ? 0.08 : -0.08), ZMIN, ZMAX); zTarget = null; playDir = 0; }, { passive: false });
+// the mouse wheel sets where the zoom is heading (zWheel); the picture glides there (K.ease.follow) instead of stepping
+let zWheel = null;
+cv.el.addEventListener("wheel", e => { e.preventDefault(); zWheel = K.clamp((zWheel ?? z) + (e.deltaY > 0 ? 0.08 : -0.08), ZMIN, ZMAX); zTarget = null; playDir = 0; }, { passive: false });
 K.pointer(cv.el, { down(p) { for (const [x, y, w, h, k] of labelHits) if (p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h) { jump(k); return; } } });
 ui.run(dt => {
   if (playDir) { z = K.clamp(z + playDir * rate * dt, ZMIN, ZMAX); if (z === ZMIN || z === ZMAX) playDir = 0; }
   if (zTarget != null) { const d = zTarget - z, stepz = Math.sign(d) * Math.min(Math.abs(d), Math.max(0.02, Math.abs(d) * 3 * dt) * rate * 1.5); z += stepz; if (Math.abs(zTarget - z) < 0.002) { z = zTarget; zTarget = null; } }
-}, () => {
+}, dt => {
+  if (zWheel != null) { if (playDir || zTarget != null) zWheel = null; else { z = K.ease.follow(z, zWheel, dt, 0.18); if (Math.abs(z - zWheel) < 0.001) { z = zWheel; zWheel = null; } } }
   frame++; drawOverlay();
   if (frame % 6 === 0) {
     S.z.set(z);
