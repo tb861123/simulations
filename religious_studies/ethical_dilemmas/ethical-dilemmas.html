@@ -1045,6 +1045,80 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    utilitarians break a promise whenever breaking it does more good right
    now; RULE utilitarians and Kantians keep them. Who ends up happier?
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
+/* A drawn person from the waist up (appearance only): shaded shoulders in a shirt colour, neck, head and hair.
+   Drawn once for each size and colour and then copied. (x, y) is the middle of the shoulders' base; s is the
+   height of the figure; k picks one of four skin tones and hair styles. */
+const SKINS = ["#e0ac85", "#8d5a3b", "#c68b63", "#f1c9a5"], HAIRS = ["#3b2a1f", "#1b1410", "#6b4a2b", "#b07a3a"];
+function bust(c, x, y, s, shirt, k = 0, a = 1) {
+  k = ((k % 4) + 4) % 4; const S = Math.round(s), W = Math.ceil(S * 0.9);
+  const im = LOOK.sprite(`bust${S}|${shirt}|${k}`, W, S + 2, (g) => { const cx = W / 2, hr = S * 0.2;
+    const sg = g.createLinearGradient(0, S * 0.45, 0, S); sg.addColorStop(0, LOOK.shade(shirt, 0.18)); sg.addColorStop(1, LOOK.shade(shirt, -0.3)); g.fillStyle = sg;
+    g.beginPath(); g.moveTo(cx - S * 0.42, S); g.quadraticCurveTo(cx - S * 0.44, S * 0.5, cx, S * 0.5); g.quadraticCurveTo(cx + S * 0.44, S * 0.5, cx + S * 0.42, S); g.closePath(); g.fill();   /* shoulders */
+    g.fillStyle = LOOK.shade(SKINS[k], -0.2); g.fillRect(cx - hr * 0.4, S * 0.38, hr * 0.8, S * 0.14);                                                                       /* neck */
+    const hg = g.createRadialGradient(cx - hr * 0.35, S * 0.27 - hr * 0.4, hr * 0.1, cx, S * 0.27, hr); hg.addColorStop(0, LOOK.shade(SKINS[k], 0.35)); hg.addColorStop(1, LOOK.shade(SKINS[k], -0.25));
+    g.fillStyle = hg; g.beginPath(); g.arc(cx, S * 0.27, hr, 0, 6.2832); g.fill();                                                                                         /* head */
+    g.fillStyle = HAIRS[k]; g.beginPath(); g.arc(cx, S * 0.25, hr * 1.04, Math.PI * 1.02, Math.PI * 1.98); g.quadraticCurveTo(cx, S * 0.2, cx - hr * 1.02, S * 0.27); g.fill();   /* hair */
+  });
+  const o = c.globalAlpha; c.globalAlpha = o * a; c.drawImage(im, x - W / 2, y - S, W, S + 2); c.globalAlpha = o;
+}
 const THEORIES = [["nl", "Natural law", "#ffd166"], ["kant", "Kantian ethics", "#5ad1ff"], ["util", "Utilitarianism", "#7ee787"], ["se", "Situation ethics", "#f78fd6"]];
 const V = { yes: ["✔", "#7ee787"], no: ["✘", "#ff8a70"], dis: ["?", "#ffd166"] };
 /* ---------------- The dilemmas ----------------
@@ -1220,15 +1294,20 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function wrap(c, text, x, y, maxW, lh, col, f) { c.font = f + " Segoe UI,sans-serif"; const words = text.split(" "); let line = ""; for (const wd of words) { const t = line ? line + " " + wd : wd; if (c.measureText(t).width > maxW && line) { TX(c, line, x, y, col, "left", f); y += lh; line = wd; } else line = t; } if (line) { TX(c, line, x, y, col, "left", f); y += lh; } return y; }
-const person = (c, x, y, col, s = 1) => { c.fillStyle = col; c.beginPath(); c.arc(x, y - 18 * s, 5 * s, 0, 6.3); c.fill(); c.fillRect(x - 3 * s, y - 13 * s, 6 * s, 13 * s); };
+// a person in the scene: a drawn figure from the waist up (shirt in the given colour)
+const person = (c, x, y, col, s = 1) => bust(c, x, y, 24 * s, col, Math.round(x / 12));
+// the trolley: a little tram car (inline SVG, decoded once)
+const TRAM = LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="48" viewBox="0 0 48 24"><defs><linearGradient id="t" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffb09a"/><stop offset="1" stop-color="#c2503a"/></linearGradient></defs><rect x="2" y="3" width="44" height="15" rx="4" fill="url(#t)"/><rect x="6" y="6" width="8" height="6" rx="1" fill="#cfe6ff"/><rect x="17" y="6" width="8" height="6" rx="1" fill="#cfe6ff"/><rect x="28" y="6" width="8" height="6" rx="1" fill="#cfe6ff"/><rect x="39" y="6" width="5" height="9" rx="1" fill="#cfe6ff"/><rect x="2" y="15" width="44" height="2" fill="#7a2a1a"/><circle cx="11" cy="20" r="3" fill="#2a2f3a"/><circle cx="37" cy="20" r="3" fill="#2a2f3a"/></svg>`);
+// railway track along a list of points: dark sleepers under two steel rails
+function rails(c, pts) { c.lineCap = "round"; c.strokeStyle = "#5a4630"; c.lineWidth = 7; c.setLineDash([3, 6]); c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); c.setLineDash([]); c.strokeStyle = "#aab3c2"; c.lineWidth = 2; c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y - 1.5) : c.moveTo(x, y - 1.5)); c.stroke(); c.lineCap = "butt"; }
 function drawScene(c, x, y, w, h) { // a small picture of the dilemma
   const k = P.dil; c.strokeStyle = "#55627f"; c.lineWidth = 3;
   if (k === "trolley" || k === "bridge") {
-    const ty = y + h * 0.6; c.beginPath(); c.moveTo(x, ty); c.lineTo(x + w, ty); c.stroke();
-    if (k === "trolley") { c.beginPath(); c.moveTo(x + w * 0.35, ty); c.lineTo(x + w * 0.7, ty - h * 0.35); c.lineTo(x + w, ty - h * 0.35); c.stroke(); person(c, x + w * 0.85, ty - h * 0.35, "#ffd166"); TX(c, "lever", x + w * 0.33, ty + 22, "#8fa0bf", "center", "11px"); c.strokeStyle = "#ffd166"; c.beginPath(); c.moveTo(x + w * 0.33, ty + 6); c.lineTo(x + w * 0.33 + 10 * Math.sin(anim * 2), ty - 10); c.stroke(); }
-    else { c.fillStyle = "#3a4a6b"; c.fillRect(x + w * 0.45, ty - h * 0.5, w * 0.2, 8); person(c, x + w * 0.55, ty - h * 0.5, "#ffd166", 1.4); }
+    const ty = y + h * 0.6; rails(c, [[x, ty], [x + w, ty]]); c.strokeStyle = "#55627f"; c.lineWidth = 3;
+    if (k === "trolley") { rails(c, [[x + w * 0.35, ty], [x + w * 0.7, ty - h * 0.35], [x + w, ty - h * 0.35]]); c.strokeStyle = "#55627f"; c.lineWidth = 3; person(c, x + w * 0.85, ty - h * 0.35, "#ffd166"); TX(c, "lever", x + w * 0.33, ty + 22, "#8fa0bf", "center", "11px"); c.strokeStyle = "#ffd166"; c.beginPath(); c.moveTo(x + w * 0.33, ty + 6); c.lineTo(x + w * 0.33 + 10 * Math.sin(anim * 2), ty - 10); c.stroke(); }
+    else { LOOK.card(c, x + w * 0.45, ty - h * 0.5, w * 0.2, 8, { r: 2, fill: "#5a6a8b" }); person(c, x + w * 0.55, ty - h * 0.5, "#ffd166", 1.4); }
     for (let i = 0; i < Math.min(P.n, 12); i++) person(c, x + w * 0.75 + i * 12 - (i > 5 ? 72 : 0), ty - (i > 5 ? 22 : 0) + 0, "#cfd8ea");
-    const tx = x + ((anim * 30) % (w * 0.3)); c.fillStyle = "#ff8a70"; c.fillRect(tx, ty - 22, 40, 18); TX(c, "trolley", tx + 20, ty - 26, "#ff8a70", "center", "11px");
+    const tx = x + ((anim * 30) % (w * 0.3)); LOOK.blob(c, tx + 20, ty + 1, 22, 3, 0.5); LOOK.pic(c, TRAM, tx - 2, ty - 24, 44, 22); TX(c, "trolley", tx + 20, ty - 26, "#ff8a70", "center", "11px");
   } else {
     const icon = { door: "🚪", euth: "🏥", whistle: "📣", promise: "🤝" }[k]; c.font = `${Math.min(h * 0.6, 80)}px Segoe UI Emoji,sans-serif`; c.textAlign = "center"; c.fillText(icon, x + w / 2, y + h * 0.7);
   }
@@ -1243,7 +1322,7 @@ function drawDilemma(c, w, h) {
   // four verdict cards
   const top = Math.max(y + 24, 175), cw = (w - 50) / 4, chh = h - top - 20;
   THEORIES.forEach(([k, name, col], i) => {
-    const x = 20 + i * (cw + 3.3), r = R[k]; c.fillStyle = "#121a2e"; c.fillRect(x, top, cw - 6, chh); c.fillStyle = col; c.fillRect(x, top, cw - 6, 4);
+    const x = 20 + i * (cw + 3.3), r = R[k]; LOOK.card(c, x, top, cw - 6, chh, { r: 10, fill: "#141d33", stroke: "#24304e" }); c.save(); LOOK.rr(c, x, top, cw - 6, chh, 10); c.clip(); c.fillStyle = col; c.fillRect(x, top, cw - 6, 4); c.restore();
     TX(c, k === "util" ? (P.rule ? "Rule utilitarianism" : "Act utilitarianism") : name, x + 10, top + 24, col, "left", "600 13.5px");
     const [sym, sc] = V[r.v]; TX(c, sym, x + cw - 20, top + 28, sc, "right", "700 24px"); TX(c, r.v === "yes" ? "do it" : r.v === "no" ? "don't" : "disputed", x + cw - 46, top + 26, sc, "right", "600 12px");
     let yy = top + 50; for (const s of r.steps) { yy = wrap(c, "• " + s, x + 10, yy, cw - 26, 16, "#cfd8ea", "12px") + 4; if (yy > top + chh - 10) break; }
@@ -1253,8 +1332,8 @@ function drawSociety(c, w, h) {
   TX(c, `A society of promises: round ${live.t}`, 20, 30, "#eef2f8", "left", "600 16px");
   TX(c, "Each square is a person. Blue: act utilitarian · pink: situation ethicist · grey: rule utilitarian / Kantian. Flashes: green = kept a promise, red = broke one, dark = no one trusted them enough to make a deal.", 20, 50, "#8fa0bf", "left", "11.5px");
   const cols = 20, cs = Math.min((w * 0.55) / cols, (h - 100) / 10), x0 = 20, y0 = 70, flash = new Map(live.last.map(([a, b]) => [a, b]));
-  live.kinds.forEach((kd, i) => { const x = x0 + (i % cols) * cs, y = y0 + Math.floor(i / cols) * cs; c.fillStyle = kd === "act" ? "#2f6fb0" : kd === "se" ? "#a3528c" : "#55627f"; c.fillRect(x, y, cs - 3, cs - 3); const f = flash.get(i); if (f) { c.strokeStyle = f === "kept" ? "#7ee787" : f === "broke" ? "#ff5c5c" : "#0b1020"; c.lineWidth = 3; c.strokeRect(x + 1.5, y + 1.5, cs - 6, cs - 6); c.lineWidth = 1; } });
-  const gx = x0 + cols * cs + 40, gw = w - gx - 30; TX(c, "Trust", gx, 100, "#eef2f8", "left", "600 14px"); c.fillStyle = "#1a2238"; c.fillRect(gx, 110, gw, 26); c.fillStyle = live.trust > 0.6 ? "#7ee787" : live.trust > 0.3 ? "#ffd166" : "#ff5c5c"; c.fillRect(gx, 110, gw * live.trust, 26); TX(c, Math.round(live.trust * 100) + "%", gx + 8, 128, "#0b1020", "left", "600 13px");
+  live.kinds.forEach((kd, i) => { const x = x0 + (i % cols) * cs, y = y0 + Math.floor(i / cols) * cs; LOOK.card(c, x, y, cs - 3, cs - 3, { r: 4, fill: kd === "act" ? "#2f6fb0" : kd === "se" ? "#a3528c" : "#55627f", blur: 4, dy: 2, alpha: 0.4 }); const f = flash.get(i); if (f) { c.strokeStyle = f === "kept" ? "#7ee787" : f === "broke" ? "#ff5c5c" : "#0b1020"; c.lineWidth = 3; c.strokeRect(x + 1.5, y + 1.5, cs - 6, cs - 6); c.lineWidth = 1; } });
+  const gx = x0 + cols * cs + 40, gw = w - gx - 30; TX(c, "Trust", gx, 100, "#eef2f8", "left", "600 14px"); LOOK.bar(c, gx, 110, gw, 26, live.trust, live.trust > 0.6 ? "#7ee787" : live.trust > 0.3 ? "#ffd166" : "#ff5c5c"); TX(c, Math.round(live.trust * 100) + "%", gx + 8, 128, "#0b1020", "left", "600 13px");
   const wNow = live.W.length ? K.mean(live.W.slice(-20).map(q => q[1])) : 0; TX(c, `Average welfare (last 20 rounds): ${wNow.toFixed(2)}`, gx, 170, "#eef2f8", "left", "600 13px");
   y = 200; [["If everyone keeps promises", "trust stays high, deals happen, everyone gains the cooperation surplus."], ["Each act-utilitarian break", "does a little more good this time (saves its cost c > benefit)…"], ["…but trust falls", "and with it the deals, so the long-run total falls."]].forEach(([a, b]) => { TX(c, a, gx, y, "#ffd166", "left", "600 12px"); y = wrap(c, b, gx, y + 16, gw, 15, "#cfd8ea", "12px") + 8; });
 }
