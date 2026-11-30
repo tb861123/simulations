@@ -238,9 +238,17 @@ function retrace() {
   const P = prims(shapes); segsAll = []; events = []; const ms = mainSource();
   for (const s of sources) for (const r of raysOf(s)) { const mainRay = s === ms && r.main && r.wl === (COLS[s.col][Math.floor(COLS[s.col].length / 2)]); trace(P, Object.assign(r, { main: mainRay }), segsAll, mainRay ? events : null, { faint: weak ? 0.012 : 2 }); }
 }
+/* ---- Artwork (look only: nothing here changes the optics) ----
+   The bench background, the glass sheen and the ray box housing are painted once (K.fx.sprite) and stamped
+   each frame. The glass outlines themselves change as you edit them, so they are drawn afresh. */
+const benchArt = (w, h) => K.fx.sprite(`or-bg${w}x${h}`, w, h, (g) => { const b = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w * .7); b.addColorStop(0, "#0b1020"); b.addColorStop(1, "#020308"); g.fillStyle = b; g.fillRect(0, 0, w, h); });
+// a soft diagonal band of reflected light, clipped to each glass shape
+const sheenArt = () => K.fx.sprite("or-sheen", 128, 128, (g) => { const r = g.createLinearGradient(0, 0, 128, 128); r.addColorStop(0, "rgba(255,255,255,0)"); r.addColorStop(.28, "rgba(255,255,255,0)"); r.addColorStop(.34, "rgba(255,255,255,.13)"); r.addColorStop(.4, "rgba(255,255,255,0)"); r.addColorStop(.46, "rgba(255,255,255,.05)"); r.addColorStop(.5, "rgba(255,255,255,0)"); g.fillStyle = r; g.fillRect(0, 0, 128, 128); });
+// the ray box: a metal housing with cooling slots (light comes out of the right-hand end)
+const rayBoxArt = (bw) => K.fx.sprite("or-box" + bw, 28, bw + 4, (g) => { const m = g.createLinearGradient(0, 2, 0, bw + 2); m.addColorStop(0, "#5b6680"); m.addColorStop(.3, "#3a4358"); m.addColorStop(1, "#1a1f2c"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 2, 26, bw, 4); g.fill(); g.strokeStyle = "rgba(170,185,210,.6)"; g.lineWidth = 1; g.stroke(); g.fillStyle = "rgba(0,0,0,.45)"; for (let x = 6; x < 20; x += 4) g.fillRect(x, 4, 2, Math.min(6, bw / 3)); });
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, s = sc();
-  c.fillStyle = "#05070d"; c.fillRect(0, 0, w, h); c.strokeStyle = "rgba(120,140,180,.08)"; c.lineWidth = 1; c.beginPath(); for (let x = -30; x <= 30; x += 2) { c.moveTo(X(x), 0); c.lineTo(X(x), h); } for (let y = -16; y <= 16; y += 2) { c.moveTo(0, Y(y)); c.lineTo(w, Y(y)); } c.stroke();
+  c.drawImage(benchArt(w, h), 0, 0, w, h); c.strokeStyle = "rgba(120,140,180,.08)"; c.lineWidth = 1; c.beginPath(); for (let x = -30; x <= 30; x += 2) { c.moveTo(X(x), 0); c.lineTo(X(x), h); } for (let y = -16; y <= 16; y += 2) { c.moveTo(0, Y(y)); c.lineTo(w, Y(y)); } c.stroke();
   // the glass
   for (const S of shapes) {
     const { L, A } = localOutline(S), mir = S.kind === "mirror" || S.kind === "cmirror"; c.save(); c.translate(X(S.x), Y(S.y)); c.rotate(-S.rot); c.scale(s, -s); c.beginPath();
@@ -252,7 +260,15 @@ function draw() {
     else if (S.kind === "cmirror") c.arc(A[0][0], 0, A[0][2], A[0][3], A[0][4]);
     else { L.forEach((l, k) => { k ? c.lineTo(l[0], l[1]) : c.moveTo(l[0], l[1]); if (mir) c.lineTo(l[2], l[3]); }); if (!mir) c.closePath(); }
     c.restore();
-    if (mir) { c.strokeStyle = "#dfe6f5"; c.lineWidth = 3; c.stroke(); } else { const t = K.clamp((S.n - 1) / 1.5, 0, 1); c.fillStyle = `rgba(${Math.round(120 + 60 * t)},${Math.round(190 - 20 * t)},255,${0.07 + 0.2 * t})`; c.fill(); c.strokeStyle = S === sel ? "#ffffff" : "rgba(170,205,255,.55)"; c.lineWidth = S === sel ? 1.8 : 1.1; c.stroke(); }
+    if (mir) { // a mirror: dark backing, then a bright silvered face
+      c.strokeStyle = "#3a4256"; c.lineWidth = 6; c.stroke(); c.strokeStyle = "#dfe6f5"; c.lineWidth = 2.5; c.stroke(); c.strokeStyle = "rgba(255,255,255,.9)"; c.lineWidth = 1; c.stroke(); }
+    else { // glass: tinted more strongly the higher its refractive index, lit from the top left, with a soft thick edge and a sheen
+      const t = K.clamp((S.n - 1) / 1.5, 0, 1), cx0 = X(S.x), cy0 = Y(S.y), R = handleR(S) * s, rgb = `${Math.round(120 + 60 * t)},${Math.round(190 - 20 * t)},255`, al = 0.07 + 0.2 * t;
+      const gg = c.createLinearGradient(cx0 - R * .7, cy0 - R * .7, cx0 + R * .7, cy0 + R * .7); gg.addColorStop(0, `rgba(${rgb},${al * 1.6})`); gg.addColorStop(.5, `rgba(${rgb},${al})`); gg.addColorStop(1, `rgba(${rgb},${al * .55})`);
+      c.fillStyle = gg; c.fill();
+      c.save(); c.clip(); c.drawImage(sheenArt(), cx0 - R * 1.2, cy0 - R * 1.2, R * 2.4, R * 2.4); c.restore();
+      c.strokeStyle = `rgba(${rgb},.16)`; c.lineWidth = 5; c.stroke();
+      c.strokeStyle = S === sel ? "#ffffff" : "rgba(190,220,255,.65)"; c.lineWidth = S === sel ? 1.8 : 1.1; c.stroke(); }
     if (S === sel) { const hx = X(S.x + Math.cos(S.rot) * handleR(S)), hy = Y(S.y + Math.sin(S.rot) * handleR(S)); c.strokeStyle = "#fff"; c.lineWidth = 1.2; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(X(S.x), Y(S.y)); c.lineTo(hx, hy); c.stroke(); c.setLineDash([]); c.fillStyle = "#ffd28a"; c.beginPath(); c.arc(hx, hy, 6, 0, 6.3); c.fill(); }
   }
   // the light: brightness adds where rays overlap
@@ -269,9 +285,12 @@ function draw() {
     if (e.r != null) { c.fillStyle = "#a8e6ff"; c.fillText("r = " + (e.r / DEG).toFixed(1) + "°", ex - e.nx * nl * 1.25 + 14, ey + e.ny * nl * 1.25 + 4); } else if (e.tir) { c.fillStyle = "#ff9d8a"; c.fillText("total internal reflection", ex - e.nx * nl * 1.3, ey + e.ny * nl * 1.3 + 4); }
   }
   // ray boxes
-  for (const S of sources) { c.save(); c.translate(X(S.x), Y(S.y)); c.rotate(-S.ang); const bw = S.type === "beam" ? (S.width || 6) * s + 8 : 16; c.fillStyle = "#2a3246"; c.strokeStyle = S === sel ? "#fff" : "#7d8aa5"; c.lineWidth = S === sel ? 1.8 : 1; c.beginPath(); c.roundRect(-26, -bw / 2, 26, bw, 4); c.fill(); c.stroke(); c.fillStyle = S.col === "white" ? "#fff" : `rgb(${WLC[COLS[S.col][0]].join()})`; c.fillRect(-3, -bw / 2 + 3, 3, bw - 6); c.restore();
+  for (const S of sources) { c.save(); c.translate(X(S.x), Y(S.y)); c.rotate(-S.ang); const bw = S.type === "beam" ? (S.width || 6) * s + 8 : 16;
+    c.drawImage(rayBoxArt(Math.round(bw)), -28, -bw / 2 - 2, 28, bw + 4); if (S === sel) { c.strokeStyle = "#fff"; c.lineWidth = 1.8; c.beginPath(); c.roundRect(-26, -bw / 2, 26, bw, 4); c.stroke(); }
+    c.fillStyle = S.col === "white" ? "#fff" : `rgb(${WLC[COLS[S.col][0]].join()})`; c.fillRect(-3, -bw / 2 + 3, 3, bw - 6); c.restore();
     if (S === sel) { const hx = X(S.x + Math.cos(S.ang) * 4), hy = Y(S.y + Math.sin(S.ang) * 4); c.fillStyle = "#ffd28a"; c.beginPath(); c.arc(hx, hy, 6, 0, 6.3); c.fill(); } }
   c.strokeStyle = c.fillStyle = "rgba(220,228,245,.7)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(16, h - 16); c.lineTo(16 + 5 * s, h - 16); c.stroke(); c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("5 cm", 16, h - 22);
+  K.fx.vignette(c, w, h);
 }
 const handleR = S => S.kind === "fibre" ? 5 : S.kind === "tank" ? 12.5 * S.size : S.kind === "mirror" || S.kind === "cmirror" ? 3 : 6.5 * (S.size || 1);
 let grab = null;

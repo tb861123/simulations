@@ -183,11 +183,30 @@ function arrow(c, x, y, dx, dy, col, label) {
   const a = Math.atan2(dy, dx); c.beginPath(); c.moveTo(x + dx, y + dy); c.lineTo(x + dx - 9 * Math.cos(a - 0.4), y + dy - 9 * Math.sin(a - 0.4)); c.lineTo(x + dx - 9 * Math.cos(a + 0.4), y + dy - 9 * Math.sin(a + 0.4)); c.fill();
   if (label) { c.font = "600 12px Segoe UI,sans-serif"; c.fillText(label, x + dx + (dx >= 0 ? 6 : -30), y + dy + (dy > 0 ? 14 : -4)); }
 }
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   The scenery (sky, two layers of distant hills, the ground and the cliff) is painted once for each view and
+   copied every frame; the launcher is a small cannon made of two cached sprites; the ball is a K.fx.ball. */
+const sceneArt = (w, h, moon, gy, x0, ch) => K.fx.sprite(`pm-scene${w}x${h}${moon}${gy},${x0},${ch}`, w, h, (g) => {
+  const sky = g.createLinearGradient(0, 0, 0, gy); sky.addColorStop(0, moon ? "#05060c" : "#0d1b33"); sky.addColorStop(1, moon ? "#141622" : "#2a4a72"); g.fillStyle = sky; g.fillRect(0, 0, w, h);
+  const r = K.rng(21); if (moon) { for (let i = 0; i < 140; i++) { g.fillStyle = `rgba(255,255,255,${.2 + r() * .7})`; g.fillRect(r() * w, r() * gy, 1.2, 1.2); } const e = g.createRadialGradient(w * .82, gy * .25, 0, w * .82, gy * .25, 26); e.addColorStop(0, "#9fd0ff"); e.addColorStop(.7, "#3f7fd0"); e.addColorStop(1, "rgba(63,127,208,0)"); g.fillStyle = e; g.fillRect(w * .82 - 30, gy * .25 - 30, 60, 60); }
+  // two layers of hills: the far one paler (hazier), the near one darker
+  for (const [amp, base, col, f] of [[40, 60, moon ? "#23252e" : "#22385a", .006], [28, 26, moon ? "#2d2f38" : "#1d3a2c", .011]]) { g.fillStyle = col; g.beginPath(); g.moveTo(0, gy); for (let x = 0; x <= w; x += 12) g.lineTo(x, gy - base - amp * (.5 + .5 * Math.sin(x * f + base)) * (.7 + .3 * Math.sin(x * f * 2.7))); g.lineTo(w, gy); g.fill(); }
+  const gr = g.createLinearGradient(0, gy, 0, h); gr.addColorStop(0, moon ? "#4a4c55" : "#3d6b35"); gr.addColorStop(.15, moon ? "#3a3c44" : "#25472c"); gr.addColorStop(1, moon ? "#22232a" : "#14271a"); g.fillStyle = gr; g.fillRect(0, gy, w, h - gy);
+  for (let i = 0; i < w / 2; i++) { g.fillStyle = moon ? `rgba(0,0,0,${r() * .25})` : `rgba(140,200,120,${r() * .18})`; g.fillRect(r() * w, gy + 1 + r() * (h - gy), moon ? 3 : 1.5, moon ? 2 : 3); }   // grass tufts, or moon dust
+  if (ch < gy) { // the cliff: layered rock, lit on its front face, with a grassy (or dusty) top
+    const cf = g.createLinearGradient(x0 - 60, 0, x0, 0); cf.addColorStop(0, moon ? "#3c3e47" : "#4a3c2e"); cf.addColorStop(1, moon ? "#5a5c66" : "#6e5a44"); g.fillStyle = cf; g.fillRect(x0 - 60, ch, 60, gy - ch);
+    g.strokeStyle = "rgba(0,0,0,.18)"; g.lineWidth = 2; for (let y = ch + 8; y < gy; y += 9) { g.beginPath(); g.moveTo(x0 - 60, y); g.lineTo(x0, y + 2 * Math.sin(y)); g.stroke(); }
+    g.fillStyle = moon ? "#6a6c75" : "#4f8a3f"; g.fillRect(x0 - 62, ch - 2, 64, 5); }
+});
+// the cannon barrel: a dark metal tube shaded as a cylinder, with a ring at the muzzle
+const barrelArt = () => K.fx.sprite("pm-barrel", 44, 18, (g) => { const m = g.createLinearGradient(0, 1, 0, 17); m.addColorStop(0, "#8a93a8"); m.addColorStop(.35, "#e3e8f0"); m.addColorStop(1, "#2f3646"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 3, 38, 12, 5); g.fill(); g.fillRect(36, 1, 6, 16); g.fillStyle = "rgba(0,0,0,.3)"; g.fillRect(12, 3, 2, 12); });
+// a spoked wooden wheel under the cannon
+const wheelArt = () => K.fx.sprite("pm-wheel", 26, 26, (g) => { g.translate(13, 13); g.strokeStyle = "#7a5230"; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 11, 0, 6.3); g.stroke(); g.lineWidth = 2; for (let k = 0; k < 6; k++) { const a = k * 1.047; g.beginPath(); g.moveTo(0, 0); g.lineTo(10 * Math.cos(a), 10 * Math.sin(a)); g.stroke(); } g.fillStyle = "#c8ccd6"; g.beginPath(); g.arc(0, 0, 3, 0, 6.3); g.fill(); });
 function draw() {
   if (!view) fitView(); const c = cv.ctx, w = cv.w, h = cv.h, { X, Y, sc } = view;
-  const sky = c.createLinearGradient(0, 0, 0, h); const moon = P.g < 2; sky.addColorStop(0, moon ? "#05060c" : "#0d1b33"); sky.addColorStop(1, moon ? "#141622" : "#1d3354"); c.fillStyle = sky; c.fillRect(0, 0, w, h);
-  // ground and cliff
-  c.fillStyle = moon ? "#3a3c44" : "#25472c"; c.fillRect(0, Y(0), w, h - Y(0)); if (P.h > 0) { c.fillStyle = moon ? "#4a4c55" : "#5a4a38"; c.fillRect(X(0) - 60, Y(P.h), 60, Y(0) - Y(P.h)); }
+  const moon = P.g < 2;
+  // sky, distant hills, ground and cliff: painted once for this view (see sceneArt) and copied each frame
+  c.drawImage(sceneArt(w, h, moon, Math.round(Y(0)), Math.round(X(0)), Math.round(Y(P.h))), 0, 0, w, h);
   // grid in metres
   const st = niceStep(Math.max(view.xm, view.ym)); c.strokeStyle = "rgba(255,255,255,0.06)"; c.lineWidth = 1; c.fillStyle = "#7d8aa5"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center";
   for (let x = 0; x <= view.xm; x += st) { c.beginPath(); c.moveTo(X(x), Y(0)); c.lineTo(X(x), 20); c.stroke(); c.fillText(K.sig(x, 3) + (x === 0 ? "" : ""), X(x), Y(0) + 15); }
@@ -201,7 +220,7 @@ function draw() {
   kept.forEach((k, i) => { const col = ["#7d8aa5", "#9a86c9", "#c98686", "#86b7c9"][i]; line(k.path, col, [6, 4]); const L = k.path[k.path.length - 1]; c.fillStyle = col; c.textAlign = "center"; c.fillText(k.label, X(L[1]), Y(0) - 8); });
   if (P.guide && !flying) line(fly(P).path, "rgba(255,209,102,0.55)", [3, 5]);
   // launcher: a short barrel pointing along the launch angle
-  const lx = X(0), ly = Y(P.h); c.save(); c.translate(lx, ly); c.rotate(-rad(P.ang)); c.fillStyle = "#c9d3e6"; c.fillRect(-6, -7, 34, 14); c.restore(); c.fillStyle = "#56607a"; c.beginPath(); c.arc(lx, ly + 4, 11, 0, 6.3); c.fill();
+  const lx = X(0), ly = Y(P.h); c.save(); c.translate(lx, ly); c.rotate(-rad(P.ang)); c.drawImage(barrelArt(), -10, -9, 44, 18); c.restore(); c.drawImage(wheelArt(), lx - 13, ly - 9, 26, 26);
   if (aim) { c.strokeStyle = "rgba(255,209,102,0.8)"; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(lx, ly); c.lineTo(aim.x, aim.y); c.stroke(); c.setLineDash([]); }
   if (F) {
     const now = at(F.path, t), mass = OBJ[F.o.obj].m;
@@ -211,9 +230,9 @@ function draw() {
     // shadows: the horizontal motion on the ground and the vertical motion on the left wall
     if (P.shadows) { c.fillStyle = "rgba(111,177,255,0.85)"; c.beginPath(); c.ellipse(X(now[1]), Y(0), 7, 3, 0, 0, 6.3); c.fill(); c.fillStyle = "rgba(255,138,112,0.9)"; c.beginPath(); c.ellipse(X(0) - 10, Y(now[2]), 3, 7, 0, 0, 6.3); c.fill(); }
     // the second ball, dropped from the launch point at the same moment
-    if (F.o.dropToo) { const drop = Math.max(0, F.o.h - 0.5 * F.o.g * t * t); c.fillStyle = "#c58cff"; c.beginPath(); c.arc(X(0) + 10, Y(drop), 6, 0, 6.3); c.fill(); }
+    if (F.o.dropToo) { const drop = Math.max(0, F.o.h - 0.5 * F.o.g * t * t); K.fx.stamp(c, K.fx.ball("#c58cff", 6), X(0) + 10, Y(drop)); }
     // the ball
-    const br = Math.max(5, OBJ[F.o.obj].d / 2 * sc); c.fillStyle = OBJ[F.o.obj].col; c.beginPath(); c.arc(X(now[1]), Y(now[2]), br, 0, 6.3); c.fill();
+    const br = Math.max(5, OBJ[F.o.obj].d / 2 * sc); K.fx.stamp(c, K.fx.ball(OBJ[F.o.obj].col, br), X(now[1]), Y(now[2]));   // a shaded ball (sprite made once by the kit)
     if (P.arrows) { const k = 40 / Math.max(10, F.o.v, 1); const bx = X(now[1]), by = Y(now[2]); c.font = "600 12px Segoe UI,sans-serif"; arrow(c, bx, by, now[3] * k * 1.5, 0, "#6fb1ff", "vₓ"); arrow(c, bx, by, 0, -now[4] * k * 1.5, "#ff8a70", "vᵧ"); arrow(c, bx, by, now[3] * k * 1.5, -now[4] * k * 1.5, "#ffffff", ""); }
     const sp = Math.hypot(now[3], now[4]); c.textAlign = "right"; c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif";
     ui.hud(`t = <b>${now[0].toFixed(2)} s</b><br>x = ${now[1].toFixed(2)} m, y = ${now[2].toFixed(2)} m<br><span style="color:#6fb1ff">vₓ = ${now[3].toFixed(2)} m/s</span><br><span style="color:#ff8a70">vᵧ = ${now[4].toFixed(2)} m/s</span><br>speed ${sp.toFixed(2)} m/s<br><span style="color:var(--muted)">KE ${(0.5 * mass * sp * sp).toFixed(1)} J · GPE ${(mass * F.o.g * now[2]).toFixed(1)} J</span>${shots ? `<br>🎯 ${hits} hit${hits === 1 ? "" : "s"} of ${shots}` : ""}${lastHit != null ? `<br><b style="color:${lastHit ? "#7fe3a0" : "#ff8a70"}">${lastHit ? "Hit!" : "Missed by " + Math.abs(F.R - P.target).toFixed(1) + " m"}</b>` : ""}`);
