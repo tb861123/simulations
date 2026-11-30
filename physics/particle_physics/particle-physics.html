@@ -1190,13 +1190,16 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const QCOL = { u: "#ff6b81", d: "#5ad1ff", s: "#7ee787", c: "#ffd166" };
+/* ---- Artwork (look only) ----  protons, neutrons and quarks are shaded balls and electrons small glows (cached K.fx
+   sprites, stamped each frame); the background is a soft radial gradient painted once. */
+const spaceArt = (w, h) => K.fx.sprite(`pp-bg${w}x${h}`, w, h, (g) => { const b = g.createRadialGradient(w * .32, h * .5, 0, w * .32, h * .5, w * .7); b.addColorStop(0, "#111a33"); b.addColorStop(1, "#04070f"); g.fillStyle = b; g.fillRect(0, 0, w, h); });
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b16"; c.fillRect(0, 0, w, h); const adv = ui.level === "adv";
+  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(spaceArt(w, h), 0, 0, w, h); const adv = ui.level === "adv";
   if (P.view === "atom") {
     const N = P.A - P.Z, cx = w * 0.32, cy = h * 0.5, r = 7, nuc = []; const rng = K.rng(P.Z * 100 + P.A);
     for (let i = 0; i < P.A; i++) { const a = i * 2.39996, rad = r * 1.05 * Math.sqrt(i + 0.5); nuc.push([cx + rad * Math.cos(a), cy + rad * Math.sin(a), i < P.Z ? "p" : "n"]); }
-    nuc.sort(() => rng() - 0.5).forEach(([x, y, t]) => { c.fillStyle = t === "p" ? "#ff6b81" : "#8fa0bf"; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); TX(c, t === "p" ? "+" : "", x, y + 4, "#fff", "center", "600 10px"); });
-    const shells = [2, 8, 8, 18]; let e = P.Z, sh = 0; while (e > 0) { const n = Math.min(e, shells[sh]), R = 70 + sh * 45; c.strokeStyle = "rgba(255,255,255,.15)"; c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.stroke(); for (let i = 0; i < n; i++) { const a = i / n * 6.283 + T * 0.4 / (sh + 1); c.fillStyle = "#ffd166"; c.beginPath(); c.arc(cx + R * Math.cos(a), cy + R * Math.sin(a), 4.5, 0, 6.3); c.fill(); } e -= n; sh++; }
+    nuc.sort(() => rng() - 0.5).forEach(([x, y, t]) => { K.fx.stamp(c, K.fx.ball(t === "p" ? "#ff6b81" : "#8fa0bf", r, { shadow: 0.4 }), x, y); TX(c, t === "p" ? "+" : "", x, y + 4, "#fff", "center", "600 10px"); });
+    const shells = [2, 8, 8, 18]; let e = P.Z, sh = 0; while (e > 0) { const n = Math.min(e, shells[sh]), R = 70 + sh * 45; c.strokeStyle = "rgba(255,255,255,.15)"; c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.stroke(); for (let i = 0; i < n; i++) { const a = i / n * 6.283 + T * 0.4 / (sh + 1); K.fx.stamp(c, K.fx.glow("#ffd166", 3.5), cx + R * Math.cos(a), cy + R * Math.sin(a)); }   /* electrons: small glowing dots */ e -= n; sh++; }
     const names = ["", "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar", "K", "Ca"];
     let y = 110; const L = (s, col = "#cfd8ea", f = "13px") => { TX(c, s, w * 0.62, y, col, "left", f); y += 26; };
     L(`${names[P.Z]}-${P.A}:  ${P.A}${names[P.Z]} with Z = ${P.Z}`, "#eef2f8", "600 16px"); L(`${P.Z} protons (red): charge +1, mass 1`, "#ff6b81"); L(`${N} neutrons (grey): charge 0, mass 1`, "#aab6cc"); L(`${P.Z} electrons (yellow): charge −1, mass ≈ 1/1840`, "#ffd166");
@@ -1205,7 +1208,7 @@ function draw() {
   } else if (P.view === "quarks") {
     const qs = [P.q1, P.q2, P.q3].filter(Boolean), H = hadron(qs), cx = w * 0.3, cy = h * 0.48;
     c.strokeStyle = H.ok ? "rgba(255,255,255,.25)" : "rgba(255,107,129,.5)"; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, 110, 0, 6.3); c.stroke(); c.lineWidth = 1;
-    qs.forEach((q, i) => { const a = i / qs.length * 6.283 + T * 0.8, x = cx + 55 * Math.cos(a) + 6 * Math.sin(T * 5 + i), y = cy + 55 * Math.sin(a) + 6 * Math.cos(T * 4 + i), col = QCOL[flav(q)]; if (isAnti(q)) { c.strokeStyle = col; c.lineWidth = 4; c.beginPath(); c.arc(x, y, 20, 0, 6.3); c.stroke(); c.lineWidth = 1; } else { c.fillStyle = col; c.beginPath(); c.arc(x, y, 20, 0, 6.3); c.fill(); } TX(c, q, x, y + 6, isAnti(q) ? col : "#0a1020", "center", "600 17px"); });
+    qs.forEach((q, i) => { const a = i / qs.length * 6.283 + T * 0.8, x = cx + 55 * Math.cos(a) + 6 * Math.sin(T * 5 + i), y = cy + 55 * Math.sin(a) + 6 * Math.cos(T * 4 + i), col = QCOL[flav(q)]; if (isAnti(q)) { c.strokeStyle = col; c.lineWidth = 4; c.beginPath(); c.arc(x, y, 20, 0, 6.3); c.stroke(); c.lineWidth = 1; K.fx.stamp(c, K.fx.glow(col, 18, { halo: 1.4, core: 0.12 }), x, y); } else K.fx.stamp(c, K.fx.ball(col, 20), x, y);   /* quarks are shaded balls; antiquarks stay rings (with a faint glow) so they look different */ TX(c, q, x, y + 6, isAnti(q) ? col : "#0a1020", "center", "600 17px"); });
     if (H.ok) for (let i = 0; i < qs.length; i++) for (let j = i + 1; j < qs.length; j++) { c.strokeStyle = "rgba(255,255,255,.2)"; c.setLineDash([3, 4]); const a = i / qs.length * 6.283 + T * 0.8, b = j / qs.length * 6.283 + T * 0.8; c.beginPath(); c.moveTo(cx + 55 * Math.cos(a), cy + 55 * Math.sin(a)); c.lineTo(cx + 55 * Math.cos(b), cy + 55 * Math.sin(b)); c.stroke(); c.setLineDash([]); }
     let y = 110; const L = (s, col = "#cfd8ea", f = "13px") => { TX(c, s, w * 0.58, y, col, "left", f); y += 26; };
     L(qs.join(" ") + "  →  " + (H.ok ? H.name : "?"), "#eef2f8", "600 17px"); L(H.kind, H.ok ? "#7ee787" : "#ff6b81", "600 13px");
@@ -1219,7 +1222,7 @@ function draw() {
     react.r.forEach((q, i) => { const p = PARTICLES[q], y0 = cy + (i - (react.r.length - 1) / 2) * 30; c.strokeStyle = p.Q ? "#cfd8ea" : "rgba(207,216,234,.5)"; c.setLineDash(p.Q ? [] : [5, 4]); c.lineWidth = 2; c.beginPath(); c.moveTo(30, y0); c.lineTo(cx, cy); c.stroke(); c.setLineDash([]); c.lineWidth = 1; TX(c, p.s, 30, y0 - 6, "#cfd8ea", "left", "13px"); });
     if (C.ok) for (const b of bubble) { const p = PARTICLES[b.k]; if (p.kind === "lepton" && !p.Q) continue; c.strokeStyle = p.Q > 0 ? "#ff8a70" : p.Q < 0 ? "#5ad1ff" : "rgba(255,255,255,.5)"; c.setLineDash(p.Q ? [] : [5, 4]); c.lineWidth = 2; c.beginPath(); let x = cx, y = cy, a = b.a; c.moveTo(x, y); for (let s = 0; s < 60 * k * b.len; s++) { a += b.curv * 0.02; x += 4 * Math.cos(a); y += 4 * Math.sin(a); c.lineTo(x, y); } c.stroke(); c.setLineDash([]); c.lineWidth = 1; TX(c, p.s, x + 6, y, "#eef2f8", "left", "13px"); }
     else { TX(c, "✗ forbidden: it cannot happen", cx, cy - 20, "#ff6b81", "center", "600 15px"); }
-    c.fillStyle = "#ffd166"; c.beginPath(); c.arc(cx, cy, 5, 0, 6.3); c.fill();
+    K.fx.stamp(c, K.fx.glow("#ffd166", 5), cx, cy);
     let y = 70; const L = (s, col, f = "13px") => { TX(c, s, w * 0.62, y, col, "left", f); y += 24; };
     for (const [f, nm, lv] of [["Q", "charge Q", 0], ["B", "baryon number B", 1], ["L", "lepton number L", 1], ["S", "strangeness S", 2], ["Le", "L_e", 2], ["Lm", "L_μ", 2]]) { if (lv && !adv) continue; const [a, b] = C[f], okk = a === b; L(`${nm}: ${a} → ${b} ${okk ? "✓" : f === "S" && Math.abs(a - b) === 1 ? "(changes by 1: weak only)" : "✗"}`, okk ? "#7ee787" : f === "S" && Math.abs(a - b) === 1 ? "#ffd166" : "#ff6b81", lv === 2 ? "12px" : "13px"); }
     y += 6; L(C.verdict, C.ok ? "#7ee787" : "#ff6b81", "600 13px"); const ex = EXAMPLES.find(e => e.r.join() === react.r.join() && e.p.join() === react.p.join()); if (ex) { c.font = "12px Segoe UI"; const words = ex.d.split(" "); let line = ""; for (const wd of words) { if (c.measureText(line + wd).width > w * 0.36) { L(line, "#aab6cc", "12px"); line = ""; } line += wd + " "; } L(line, "#aab6cc", "12px"); }

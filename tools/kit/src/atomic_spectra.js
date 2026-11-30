@@ -153,8 +153,8 @@ function draw(dt) {
     // the atom (not to scale: radius ∝ n)
     const ax = w * 0.22, ay = h * 0.4, R = Math.min(w * 0.2, h * 0.36);
     for (let n = 1; n <= 8; n++) { c.strokeStyle = "rgba(255,255,255,.12)"; c.beginPath(); c.arc(ax, ay, R * n / 8, 0, 6.3); c.stroke(); }
-    c.fillStyle = "#ff6b81"; c.beginPath(); c.arc(ax, ay, 7, 0, 6.3); c.fill();
-    if (P.el === "H") { const an = T * 3 / level; c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(ax + R * level / 8 * Math.cos(an), ay + R * level / 8 * Math.sin(an), 5, 0, 6.3); c.fill(); }
+    K.fx.stamp(c, K.fx.ball("#ff6b81", 7, { shadow: 0 }), ax, ay);   // the nucleus: a shaded ball (cached K.fx sprite)
+    if (P.el === "H") { const an = T * 3 / level; K.fx.stamp(c, K.fx.glow("#5ad1ff", 4.5), ax + R * level / 8 * Math.cos(an), ay + R * level / 8 * Math.sin(an)); }   /* the electron: a small glowing dot */
     for (const p of photons) { const x = ax + p.r * Math.cos(p.a), y = ay + p.r * Math.sin(p.a); c.strokeStyle = p.abs ? "rgba(255,255,255,.4)" : lamCol(p.l); c.lineWidth = 2; c.beginPath(); for (let k = 0; k < 18; k++) { const rr = p.r - k * 1.5, px = ax + rr * Math.cos(p.a) - Math.sin(p.a) * 4 * Math.sin(k * 1.2), py = ay + rr * Math.sin(p.a) + Math.cos(p.a) * 4 * Math.sin(k * 1.2); k ? c.lineTo(px, py) : c.moveTo(px, py); } c.stroke(); c.lineWidth = 1; }
     TX(c, `${ELEMENTS[P.el].name}: ${P.mode === "emission" ? "discharge tube" : "white light through the gas"}`, 14, 22, "#eef2f8", "left", "600 14px"); TX(c, "atom not to scale", 14, h * 0.4 + R + 18, "#7d8aa5", "left", "10.5px");
     // energy level diagram (hydrogen) or line energies

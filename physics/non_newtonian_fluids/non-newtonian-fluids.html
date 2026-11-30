@@ -1316,11 +1316,13 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function fluidFill(c, F, x, y, w, h, alpha = 1) { c.globalAlpha = alpha; c.fillStyle = F.col; c.fillRect(x, y, w, h); c.globalAlpha = 1; }
+// a metal plate shaded top-to-bottom (look only)
+function plateGrad(c, y, hh, hi, lo) { const g = c.createLinearGradient(0, y, 0, y + hh); g.addColorStop(0, hi); g.addColorStop(1, lo); return g; }
 function drawStir(c, w, h) {
   const st = curStir(), F = st.F, top = Math.max(70, ui.bannerH() + 40);
   const x0 = 30, cw = w * 0.56, y0 = top + 30, ch = Math.min(h - y0 - 70, 260);
   // plates
-  c.fillStyle = "#59616f"; c.fillRect(x0 - 10, y0 + ch, cw + 20, 14); c.strokeStyle = "#8a93a3"; for (let x = x0 - 10; x < x0 + cw + 10; x += 10) { c.beginPath(); c.moveTo(x, y0 + ch + 14); c.lineTo(x + 8, y0 + ch + 22); c.stroke(); }
+  c.fillStyle = plateGrad(c, y0 + ch, 14, "#9aa2b2", "#3c4352"); c.fillRect(x0 - 10, y0 + ch, cw + 20, 14); c.strokeStyle = "#8a93a3"; for (let x = x0 - 10; x < x0 + cw + 10; x += 10) { c.beginPath(); c.moveTo(x, y0 + ch + 14); c.lineTo(x + 8, y0 + ch + 22); c.stroke(); }
   TX(c, "fixed plate", x0 + cw / 2, y0 + ch + 38, "#8fa0bf", "center", "11.5px");
   fluidFill(c, F, x0, y0, cw, ch, 0.55);
   // tracer dots: each moves at a speed proportional to its height (a linear velocity profile)
@@ -1334,7 +1336,7 @@ function drawStir(c, w, h) {
   for (let k = 1; k <= 5; k++) { const yy = y0 + ch - k / 5.5 * ch, L = vis * k / 5 * cw * 0.3, xx = x0 + cw * 0.62; if (L > 3) { c.beginPath(); c.moveTo(xx, yy); c.lineTo(xx + L, yy); c.stroke(); c.beginPath(); c.moveTo(xx + L, yy); c.lineTo(xx + L - 6, yy - 4); c.lineTo(xx + L - 6, yy + 4); c.fill(); } }
   // top plate and the force on it
   const sh = ((stirT * vis * 120) % 40);
-  c.fillStyle = "#8a93a3"; c.fillRect(x0 - 10, y0 - 14, cw + 20, 14); c.fillStyle = "#6a7383"; for (let x = x0 - 10 + sh; x < x0 + cw + 10; x += 40) c.fillRect(x, y0 - 14, 3, 14);
+  c.fillStyle = plateGrad(c, y0 - 14, 14, "#c9d0dc", "#5d6576"); c.fillRect(x0 - 10, y0 - 14, cw + 20, 14); c.fillStyle = "#6a7383"; for (let x = x0 - 10 + sh; x < x0 + cw + 10; x += 40) c.fillRect(x, y0 - 14, 3, 14);
   TX(c, `top plate: ${st.jam ? (P.ctrl === "rate" ? "the motor tries to drive it, but it has cracked" : "not moving") : st.hold ? "not moving" : (st.gd).toPrecision(2) + " cm/s"} →`, x0 + cw, y0 - 22, "#eef2f8", "right", "600 12.5px");
   TX(c, `push: τ ${st.jam && P.ctrl === "rate" ? "> 1 MPa" : "= " + st.tau.toPrecision(3) + " Pa"}`, x0, y0 - 22, "#ff8a70", "left", "600 12.5px");
   TX(c, "1 cm gap (drawn much larger)", x0, y0 + ch + 38, "#8fa0bf", "left", "11px");
@@ -1361,7 +1363,7 @@ function drawMicro(c, st, mx, my, mr) {
     const f = st.jam ? 1 : F.kind === "oob" ? 1 - Math.exp(-st.tau / TSTAR) : K.clamp((F.n - 1) * (1 - Math.exp(-st.gd)), 0, 1);
     const rr = 0.07;
     for (let i = 0; i < grains.length; i++) for (let j = i + 1; j < grains.length; j++) { const a = grains[i], b = grains[j]; let dx = b.x - a.x; if (dx > 0.5) dx -= 1; if (dx < -0.5) dx += 1; const d = Math.hypot(dx, b.y - a.y); if (d < 2.6 * rr) { const fr = pairU[i][j] < f; c.strokeStyle = fr ? "#ff4d4d" : "rgba(110,170,255,.55)"; c.lineWidth = fr ? 3 : 1.2; c.beginPath(); c.moveTo(X(a.x), Y(a.y)); c.lineTo(X(a.x + dx), Y(b.y)); c.stroke(); } }
-    c.lineWidth = 1; for (const p of grains) { c.fillStyle = "#e9e1c8"; c.beginPath(); c.arc(X(p.x), Y(p.y), mr * 0.085, 0, 6.3); c.fill(); }
+    c.lineWidth = 1; const gS = K.fx.ball("#e9e1c8", mr * 0.085, { shadow: 0.3 }); for (const p of grains) K.fx.stamp(c, gS, X(p.x), Y(p.y));   // cornflour grains: shaded balls
     caption = st.jam ? "grains locked by friction: jammed" : f > 0.4 ? "grains pushed into contact: friction" : "water film keeps grains apart";
   } else if (F.kind === "hb") {
     // long molecules / clumps: random at rest, lined up with the flow when sheared fast; a yield-stress network links them at rest
@@ -1372,7 +1374,7 @@ function drawMicro(c, st, mx, my, mr) {
     c.lineWidth = 1; caption = st.hold && F.ty > 0 ? "linked network: holds its shape" : al > 0.7 ? "lined up with the flow: slides easily" : "tangled: resists flow";
   } else {
     const t = performance.now() / 1000; c.fillStyle = F.kind === "newt" && F.eta > 1 ? "#f0c060" : "#9cc8ff";
-    for (let i = 0; i < 70; i++) { const u = (i * 0.618 + 0.02 * Math.sin(t * 7 + i)) % 1, v = ((i * 0.377) % 1) + 0.015 * Math.cos(t * 9 + i * 2); c.beginPath(); c.arc(X(u), Y(v), 4, 0, 6.3); c.fill(); }
+    const mS = K.fx.ball(c.fillStyle, 4, { shadow: 0 }); for (let i = 0; i < 70; i++) { const u = (i * 0.618 + 0.02 * Math.sin(t * 7 + i)) % 1, v = ((i * 0.377) % 1) + 0.015 * Math.cos(t * 9 + i * 2); K.fx.stamp(c, mS, X(u), Y(v)); }
     caption = "small molecules: viscosity the same at any speed";
   }
   c.restore(); c.strokeStyle = "#5a6a8c"; c.lineWidth = 2; c.beginPath(); c.arc(mx, my, mr, 0, 6.3); c.stroke(); c.lineWidth = 1;
@@ -1390,7 +1392,7 @@ function drawDrop(c, w, h) {
   if (ball) { t = ball.t; yb = sampleY(ball.res.hist, t); v = sampleV(ball.res.hist, t); jam = ball.res.jamT0 != null && t >= ball.res.jamT0 && t < ball.res.jamT0 + 0.15; }
   const airPx = sy - top - 20, bY = yb >= -R ? sy + yb * ppm : sy - R * ppm - (-(yb + R)) / Math.max(P.H, 0.01) * airPx * (P.H > 0 ? 1 : 0);
   if (ball && ball.res.jamAt != null && yb > ball.res.jamAt - 0.01 && t > 0) { const cr = K.rng(3); c.strokeStyle = "rgba(255,255,255,.8)"; c.lineWidth = 1.4; for (let i = 0; i < 7; i++) { const a = cr() * Math.PI, L = 12 + cr() * 22; c.beginPath(); c.moveTo(jx, sy + ball.res.jamAt * ppm + R * ppm); c.lineTo(jx + Math.cos(a) * L, sy + ball.res.jamAt * ppm + R * ppm + Math.sin(a) * L * 0.6); c.stroke(); } c.lineWidth = 1; }
-  c.fillStyle = BALLS[P.ball].col; c.beginPath(); c.arc(jx, bY, Math.max(3, R * ppm), 0, 6.3); c.fill(); c.strokeStyle = "#222"; c.stroke();
+  K.fx.stamp(c, K.fx.ball(BALLS[P.ball].col, Math.max(3, R * ppm), { shadow: 0 }), jx, bY);   // the dropped ball, shaded
   if (P.H > 0 && (!ball || yb < -R)) { c.setLineDash([3, 4]); c.strokeStyle = "#5a6a8c"; c.beginPath(); c.moveTo(jx - jw / 2 - 40, top + 8); c.lineTo(jx - jw / 2 - 40, sy); c.stroke(); c.setLineDash([]); TX(c, `dropped from ${P.H.toFixed(2)} m (height not to scale)`, jx - jw / 2 - 48, top + 20, "#8fa0bf", "right", "11.5px"); }
   TX(c, `${BALLS[P.ball].name}, ${P.d} mm, into ${FLUIDS[P.fluid].name}${P.fluid === "oobleck" ? ` (${P.corn}%)` : ""}`, 20, top - 22, "#eef2f8", "left", "600 14px");
   if (!ball) TX(c, "Press ⬇ Drop it", jx, sy - 50, "#ffd166", "center", "600 14px");
