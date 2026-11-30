@@ -121,7 +121,18 @@ function flooding() { const L = levels(), wallTop = PLACES[P.place].tide / 2 + P
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 // ---------------- Artwork (look only: none of this changes the model) ----------------
 // The land map is painted ONCE per coast (with hill shading), and the water layer only
 // when the water level changes, onto small hidden canvases that are then stretched onto
@@ -154,7 +165,7 @@ function paintWater(F) {
   art.water.getContext("2d").putImageData(art.wimg, 0, 0);
 }
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h;
+  const c = cv.ctx, w = cv.w, h = cv.h; lab.begin();
   if (art.bgKey !== w + "," + h) { art.bgKey = w + "," + h;
     art.bg = bake(w, h, g => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, "#0d1428"); gr.addColorStop(1, "#080c18"); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
     art.vig = bake(w, h, g => { const gr = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.45, w / 2, h / 2, Math.max(w, h) * 0.75); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,0.4)"); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
@@ -170,7 +181,7 @@ function draw() {
       const s = 40 * (1 - k); if (s > 1) { const ix = land ? x + 115 : x + 50, iy = land ? y + 90 - s : y + lv - s * 0.1, ih = land ? s : Math.max(0, s * 0.9);
         const ig = c.createLinearGradient(ix, iy, ix + s, iy + ih); ig.addColorStop(0, "rgba(250,253,255,.95)"); ig.addColorStop(1, "rgba(170,210,240,.9)"); c.fillStyle = ig; c.fillRect(ix, iy, s, ih); c.strokeStyle = "rgba(255,255,255,.8)"; c.strokeRect(ix + 0.5, iy + 0.5, s - 1, ih - 1); }
       c.strokeStyle = "#ffd166"; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(x - 10, y + lv0); c.lineTo(x + gw + 10, y + lv0); c.stroke(); c.setLineDash([]); TX(c, land ? `land ice: the level rises ${(14 * k).toFixed(0)} mm` : "floating ice: the level does not change", x, y + gh + 24, land ? "#ff8a70" : "#7ee787", "left", "600 12.5px"); }
-    c.drawImage(art.vig, 0, 0, w, h); return;
+    c.drawImage(art.vig, 0, 0, w, h); lab.end(); return;
   }
   const F = flooding(), { G, H, z } = coast, mw = w * 0.62, mh = h * 0.62, cw = mw / G, ch = mh / H;
   if (art.coast !== coast) { art.coast = coast; art.land = bakeLand(); art.water = null; art.wkey = ""; }
@@ -194,7 +205,7 @@ function draw() {
   c.strokeStyle = "#7fae5a"; c.lineWidth = 2; c.beginPath(); for (let i = 0; i < G; i++) c.lineTo(X(i), Y(z[j0 * G + i])); c.stroke(); c.lineWidth = 1;
   if (P.wall > 0) { const wx = X(0.18 * G) - 3, wt = Y(PLACES[P.place].tide / 2 + P.wall), wb = Y(z[j0 * G + Math.round(0.18 * G)]); c.fillStyle = "#cfd8ea"; c.fillRect(wx, wt, 6, wb - wt); c.fillStyle = "#8f98aa"; c.fillRect(wx + 4, wt, 2, wb - wt); }
   TX(c, "cross-section (vertical scale exaggerated)", 12, sy - 6, "#8fa0bf", "left", "11px");
-  c.drawImage(art.vig, 0, 0, w, h);
+  c.drawImage(art.vig, 0, 0, w, h); lab.end();
 }
 
 // ---------------- Charts and readings ----------------
