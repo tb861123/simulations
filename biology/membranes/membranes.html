@@ -1185,33 +1185,198 @@ ui.onLevel = () => set({ mode: P.mode });
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture (a molecule, a cell,
+   a background) is painted ONCE into a small hidden canvas (a "sprite") and then stamped with
+   drawImage wherever it is needed. Sprites are remade only when the picture changes size.
+   Light comes from the top left: balls are bright there and dark at the far edge, and things cast
+   a soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  cache: new Map(),
+  // a sprite w × h CSS pixels (h defaults to w), painted by paint(ctx, w, h) with (0, 0) at its centre
+  get(key, w, dpr, paint, h = w) {
+    const k = key + "|" + Math.round(w * dpr) + "x" + Math.round(h * dpr);
+    let s = this.cache.get(k);
+    if (!s) {
+      if (this.cache.size > 400) this.cache.clear();          // keep memory small if many sizes have been used
+      s = document.createElement("canvas"); s.width = Math.max(2, Math.ceil(w * dpr)); s.height = Math.max(2, Math.ceil(h * dpr));
+      const x = s.getContext("2d"); x.scale(dpr, dpr); x.translate(w / 2, h / 2); paint(x, w, h); this.cache.set(k, s);
+    }
+    return s;
+  },
+  // stamp sprite s (w × h CSS px) centred at (x, y), turned through angle a
+  put(c, s, x, y, w, a, h = w) { if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); },
+  // a whole-stage layer (background or vignette) painted by paint(ctx, w, h) once per size and key
+  layer(key, w, h, dpr, paint) {
+    const k = "L" + key + "|" + w + "x" + h + "@" + dpr; let s = this.cache.get(k);
+    if (!s) { s = document.createElement("canvas"); s.width = Math.round(w * dpr); s.height = Math.round(h * dpr); const x = s.getContext("2d"); x.scale(dpr, dpr); paint(x, w, h); this.cache.set(k, s); }
+    return s;
+  }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom or small molecule): bright where the light hits (top left), darker at the far edge
+function paintBall(x, r, col) {
+  const g = x.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.08, 0, 0, r);
+  g.addColorStop(0, mixCol(col, "#ffffff", 0.7)); g.addColorStop(0.5, col); g.addColorStop(1, mixCol(col, "#000000", 0.35));
+  x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.fill();
+}
+// a soft round shadow, drawn under a thing and a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.scale(1, h / w); x.fillRect(-w / 2, -w / 2, w, w); }
+// a gentle vignette: the corners of the stage darken a little, drawing the eye to the middle
+function paintVignette(x, w, h, k = 0.45) { const v = x.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.6); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, `rgba(0,0,0,${k})`); x.fillStyle = v; x.fillRect(0, 0, w, h); }
+// soft out-of-focus blobs (far-away particles) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// ONE PHOSPHOLIPID: a round water-loving (hydrophilic) head and two wavy fatty-acid tails that avoid water.
+// The heads face the water on each side; the tails point into the middle of the membrane.
+function paintBilayer(x, th, top, bot, gaps) {
+  const step = 7, hr = 3.3;   // heads every 7 px
+  // the oily middle of the membrane, where the tails are
+  const g = x.createLinearGradient(-th / 2, 0, th / 2, 0); g.addColorStop(0, "#6b5a36"); g.addColorStop(0.5, "#4d4128"); g.addColorStop(1, "#6b5a36");
+  x.fillStyle = g; let y0 = top;
+  for (const [a, b] of gaps.concat([[bot, bot]])) { x.fillRect(-th / 2, y0, th, a - y0); y0 = b; }      // leave the pores open: water-filled gaps you can see through
+  x.strokeStyle = "rgba(240,222,170,0.8)"; x.lineWidth = 1.1; x.lineCap = "round";
+  for (let y = top + step / 2; y < bot; y += step) {
+    if (gaps.some(([a, b]) => y > a - 2 && y < b + 2)) continue;
+    for (const s of [-1, 1]) for (const dy of [-1.3, 1.3]) {          // two tails per head, wiggling towards the middle
+      x.beginPath(); x.moveTo(s * th / 2, y + dy); for (let k = 1; k <= 4; k++) x.lineTo(s * th / 2 * (1 - k / 4.4), y + dy + (k % 2 ? 0.9 : -0.9)); x.stroke();
+    }
+  }
+  for (let y = top + step / 2; y < bot; y += step) {
+    if (gaps.some(([a, b]) => y > a - 2 && y < b + 2)) continue;
+    for (const s of [-1, 1]) { x.save(); x.translate(s * th / 2, y); paintBall(x, hr, "#e8c88a"); x.restore(); }
+  }
+}
+// a protein: a lumpy, shaded blob of folded chain (used for the channels lining each pore and for carriers)
+function paintProtein(x, w, h, col) {
+  x.beginPath(); x.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * 0.45);
+  const g = x.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2); g.addColorStop(0, mixCol(col, "#ffffff", 0.45)); g.addColorStop(0.5, col); g.addColorStop(1, mixCol(col, "#000000", 0.4));
+  x.fillStyle = g; x.fill(); x.strokeStyle = mixCol(col, "#000000", 0.5); x.lineWidth = 1; x.stroke();
+  x.strokeStyle = mixCol(col, "#ffffff", 0.5); x.globalAlpha = 0.45; x.lineWidth = 1;      // coils of the folded chain
+  for (let k = 0; k < 3; k++) { x.beginPath(); for (let j = 0; j <= 10; j++) x.lineTo(-w * 0.3 + Math.sin(j * 1.7) * w * 0.12 + k * w * 0.28, -h * 0.35 + j * h * 0.07); x.stroke(); }
+  x.globalAlpha = 1;
+}
+// a carrier protein spanning the membrane: two halves with a cleft between them where a particle fits
+function paintCarrier(x, w, h, col) {
+  for (const s of [-1, 1]) { x.save(); x.translate(0, s * h * 0.26); paintProtein(x, w, h * 0.5, col); x.restore(); }
+  x.fillStyle = "rgba(10,16,30,0.7)"; x.beginPath(); x.ellipse(0, 0, w * 0.22, h * 0.09, 0, 0, 6.2832); x.fill();
+}
+// a water molecule, H₂O: one oxygen with two small hydrogens at 104.5° (blue, as in the key)
+function paintWater(x) { for (const a of [-0.91, 0.91]) { x.save(); x.translate(Math.cos(a) * 2.6, Math.sin(a) * 2.6); paintBall(x, 1.5, "#e6f0ff"); x.restore(); } paintBall(x, 2.6, "#5ab0ff"); }
+
 function drawBox(c, w, h) {
-  const b = box, x0 = 40, y0 = 50, bw = w - 80, bh = h - 100, X = x => x0 + x * bw, Y = y => y0 + y * bh;
-  c.fillStyle = "#101a2c"; c.fillRect(x0, y0, bw, bh); const mx = X(b.mem);
-  // the membrane: a phospholipid bilayer, thicker when thickness is set higher, with pores or proteins
-  const th = 6 + 6 * b.o.thick; c.fillStyle = "#c9a96a"; c.fillRect(mx - th / 2, y0, th, bh); c.fillStyle = "#e8d4a0"; for (let y = y0; y < y0 + bh; y += 8) { c.beginPath(); c.arc(mx - th / 2, y + 4, 3, 0, 6.3); c.arc(mx + th / 2, y + 4, 3, 0, 6.3); c.fill(); }
-  if (b.o.proc === "diff") { c.fillStyle = "#101a2c"; for (const py of b.poreYs) c.fillRect(mx - th / 2 - 2, Y(py) - 0.025 * bh, th + 4, 0.05 * bh); }
-  if (b.o.proc === "active" || b.o.proc === "facil") for (const k of b.carr) { c.fillStyle = b.o.proc === "active" ? "#ff8a70" : "#7fe3a0"; c.beginPath(); c.roundRect(mx - th / 2 - 6, Y(k.y) - 12, th + 12, 24, 6); c.fill(); if (k.p) { c.fillStyle = "#ffd166"; c.beginPath(); c.arc(mx, Y(k.y), 5, 0, 6.3); c.fill(); } }
-  for (const p of b.P) { if (p.held) continue; c.fillStyle = p.kind === "w" ? "rgba(90,176,255,0.75)" : "#ffd166"; c.beginPath(); c.arc(X(p.x), Y(p.y), p.kind === "w" ? 2.5 : 4.5, 0, 6.3); c.fill(); }
+  const b = box, x0 = 40, y0 = 50, bw = w - 80, bh = h - 100, X = x => x0 + x * bw, Y = y => y0 + y * bh, dpr = cv.dpr;
+  const mx = X(b.mem), th = 12 + 10 * b.o.thick, pH = 0.05 * bh;     // drawn a little wider than before so the bilayer can be seen; still thicker when the thickness slider is higher
+  const gaps = b.o.proc === "diff" ? b.poreYs.map(py => [Y(py) - pH / 2, Y(py) + pH / 2]) : [];
+  // the background, the liquid on each side and the membrane never move, so they are painted once into a layer
+  const bg = ART.layer(["box", b.o.proc, th, b.poreYs.length].join(), w, h, dpr, (x) => {
+    const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#0d1426"); g.addColorStop(1, "#070b15"); x.fillStyle = g; x.fillRect(0, 0, w, h);
+    const lq = x.createLinearGradient(0, y0, 0, y0 + bh); lq.addColorStop(0, "#16243e"); lq.addColorStop(1, "#0e1729"); x.fillStyle = lq; x.beginPath(); x.roundRect(x0, y0, bw, bh, 10); x.fill();
+    x.save(); x.beginPath(); x.roundRect(x0, y0, bw, bh, 10); x.clip(); paintBokeh(x, x0, y0, bw, bh, 50, "150,190,255", 11);
+    // the membrane casts a soft shadow to its right, so it seems to stand up out of the liquid
+    const sg = x.createLinearGradient(mx + th / 2, 0, mx + th / 2 + 18, 0); sg.addColorStop(0, "rgba(0,0,0,0.35)"); sg.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = sg; x.fillRect(mx + th / 2, y0, 18, bh);
+    x.restore();
+    x.strokeStyle = "rgba(150,180,230,0.25)"; x.lineWidth = 1.5; x.beginPath(); x.roundRect(x0, y0, bw, bh, 10); x.stroke();
+    x.save(); x.translate(mx, 0); paintBilayer(x, th, y0, y0 + bh, gaps.map(([a, b2]) => [a, b2]));
+    // pores: each one is a channel lined by protein on both sides (diffusion view)
+    for (const [a, b2] of gaps) for (const yy of [a - 6, b2 + 6]) { x.save(); x.translate(0, yy); paintProtein(x, th + 8, 12, "#8f7fe0"); x.restore(); }
+    x.restore();
+  });
+  c.drawImage(bg, 0, 0, w, h);
+  // carrier proteins (active transport: orange; facilitated diffusion: green); a held particle sits in the cleft
+  if (b.o.proc === "active" || b.o.proc === "facil") {
+    const col = b.o.proc === "active" ? "#ff8a70" : "#7fe3a0", cw = th + 14, chh = 30, spr = ART.get("carr" + col, cw + 6, dpr, x => paintCarrier(x, cw, chh, col), chh + 6), sh = ART.get("sh", cw + 16, dpr, paintShadow, chh + 16);
+    for (const k of b.carr) { c.drawImage(sh, mx + 3 - (cw + 16) / 2, Y(k.y) + 4 - (chh + 16) / 2, cw + 16, chh + 16); ART.put(c, spr, mx, Y(k.y), cw + 6, 0, chh + 6); }
+    const s = ART.get("sol", 12, dpr, x => paintBall(x, 4.5, "#ffd166"));
+    for (const k of b.carr) if (k.p) ART.put(c, s, mx, Y(k.y), 12);
+    if (b.o.proc === "active") { c.font = "600 9px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillStyle = "#ffe1d6"; for (const k of b.carr) c.fillText("ATP", mx - cw / 2 - 14, Y(k.y) + 3); }
+  }
+  // particles: sugar or solute = shaded yellow balls; water = little blue H₂O molecules, each turned its own way
+  const sol = ART.get("sol", 12, dpr, x => paintBall(x, 4.5, "#ffd166")), wat = ART.get("h2o", 10, dpr, paintWater), ssh = ART.get("sh", 14, dpr, paintShadow);
+  for (let i = 0; i < b.P.length; i++) { const p = b.P[i]; if (p.held) continue;
+    if (p.kind === "w") { c.globalAlpha = 0.85; ART.put(c, wat, X(p.x), Y(p.y), 10, i * 2.4); c.globalAlpha = 1; }
+    else { c.drawImage(ssh, X(p.x) - 5, Y(p.y) - 5, 14, 14); c.drawImage(sol, X(p.x) - 6, Y(p.y) - 6, 12, 12); } }
+  c.drawImage(ART.layer("vig", w, h, dpr, paintVignette), 0, 0, w, h);
   const [L, R] = b.count(); T(c, `left: ${L}`, x0 + 10, y0 - 14, "#eef2f8", "left", "600 13px"); T(c, `right: ${R}`, x0 + bw - 10, y0 - 14, "#eef2f8", "right", "600 13px");
   T(c, { diff: "membrane with pores: particles cross only through them", osmo: "partially permeable membrane: only water (blue) can cross; sugar (yellow) cannot", active: "carrier proteins pump particles to the right, using ATP", facil: "carrier proteins let particles through in either direction, without ATP" }[b.o.proc], w / 2, h - 18, "#aab6cc", "center", "12px");
 }
+// a cube of agar seen at an angle: the front is the cut face (showing how far the acid has got in);
+// the top and side are outer surfaces, which turn pink as soon as the acid touches them
+function drawCube(c, x, cy, px, inner, wet) {
+  const d = Math.min(px * 0.12, 18);   // depth of the slanted top and side (kept small so the cubes stay where they were)
+  const shg = c.createRadialGradient(x + px / 2 + d / 2, cy + px + 2, 0, x + px / 2 + d / 2, cy + px + 2, px * 0.8); shg.addColorStop(0, "rgba(0,0,0,0.5)"); shg.addColorStop(1, "rgba(0,0,0,0)");
+  c.fillStyle = shg; c.beginPath(); c.ellipse(x + px / 2 + d / 2, cy + px + 2, px * 0.8, px * 0.12 + 4, 0, 0, 6.2832); c.fill();
+  const outer = wet ? "#ff8ab8" : "#e8e0c8";
+  c.fillStyle = mixCol(outer, "#ffffff", 0.2); c.beginPath(); c.moveTo(x, cy); c.lineTo(x + d, cy - d); c.lineTo(x + px + d, cy - d); c.lineTo(x + px, cy); c.fill();        // top: lit
+  c.fillStyle = mixCol(outer, "#000000", 0.35); c.beginPath(); c.moveTo(x + px, cy); c.lineTo(x + px + d, cy - d); c.lineTo(x + px + d, cy + px - d); c.lineTo(x + px, cy + px); c.fill();   // side: in shade
+  c.fillStyle = "#ff8ab8"; c.fillRect(x, cy, px, px);
+  c.fillStyle = "#e8e0c8"; c.fillRect(x + (px - inner) / 2, cy + (px - inner) / 2, inner, inner);
+  const sheen = c.createLinearGradient(x, cy, x + px, cy + px); sheen.addColorStop(0, "rgba(255,255,255,0.22)"); sheen.addColorStop(0.5, "rgba(255,255,255,0)"); sheen.addColorStop(1, "rgba(0,0,0,0.12)"); c.fillStyle = sheen; c.fillRect(x, cy, px, px);   // jelly is glossy
+  c.strokeStyle = "rgba(238,242,248,0.8)"; c.lineWidth = 1; c.strokeRect(x, cy, px, px);
+}
 function drawAgar(c, w, h) {
   const sides = [0.5, 1, 2, 3], scale = Math.min((w - 120) / 7.5, (h - 160) / 3.2), y0 = 80;
+  // the cubes sit in a shallow dish of acid
+  c.drawImage(ART.layer("agarbg" + Math.round(scale), w, h, cv.dpr, x => {
+    const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#0d1426"); g.addColorStop(1, "#070b15"); x.fillStyle = g; x.fillRect(0, 0, w, h);
+    const top = y0 + 3.2 * scale * 0.55, bot = y0 + 3.2 * scale + 8, lq = x.createLinearGradient(0, top, 0, bot); lq.addColorStop(0, "rgba(120,170,255,0.10)"); lq.addColorStop(1, "rgba(120,170,255,0.22)");
+    x.fillStyle = lq; x.beginPath(); x.roundRect(24, top, w - 48, bot - top, [4, 4, 14, 14]); x.fill(); x.strokeStyle = "rgba(170,200,255,0.3)"; x.lineWidth = 1.5; x.stroke();
+    x.strokeStyle = "rgba(255,255,255,0.18)"; x.beginPath(); x.moveTo(30, top + 1); x.lineTo(w - 30, top + 1); x.stroke();
+  }), 0, 0, w, h);
   let x = 40; sides.forEach(s => { const px = s * scale, f = Math.min(s / 2, Math.sqrt(2 * D_AGAR * agarT * 60)), inner = Math.max(0, s - 2 * f) * scale, cy = y0 + (3.2 * scale - px) / 2;
-    c.fillStyle = "#ff8ab8"; c.fillRect(x, cy, px, px); c.fillStyle = "#e8e0c8"; c.fillRect(x + (px - inner) / 2, cy + (px - inner) / 2, inner, inner); c.strokeStyle = "#eef2f8"; c.strokeRect(x, cy, px, px);
+    drawCube(c, x, cy, px, inner, agarT > 0);
     T(c, `${s} cm`, x + px / 2, y0 + 3.2 * scale + 22, "#eef2f8", "center", "600 13px"); T(c, `SA : V = ${(6 / s).toFixed(1)} : 1`, x + px / 2, y0 + 3.2 * scale + 42, "#ffd166", "center", "12px"); T(c, agarDone(s, agarT) > 0.999 ? `all pink after ${agarTime(s).toFixed(1)} min` : `${Math.round(100 * agarDone(s, agarT))}% changed`, x + px / 2, y0 + 3.2 * scale + 62, "#aab6cc", "center", "11.5px"); x += px + 30; });
+  c.drawImage(ART.layer("vig", w, h, cv.dpr, paintVignette), 0, 0, w, h);
   T(c, `${agarT.toFixed(1)} minutes in acid`, 40, 40, "#eef2f8", "left", "600 15px"); T(c, "pink = acid has arrived (the cut faces of each cube are shown)", w - 20, 40, "#aab6cc", "right");
 }
+// a boiling tube of sucrose solution: glass with a rounded bottom, liquid that is a little more syrupy-yellow when stronger
+function paintTube(x, tw, th, conc) {
+  x.save(); x.translate(-tw / 2, -th / 2);
+  const glass = new Path2D(); glass.moveTo(0, 0); glass.lineTo(0, th - tw / 2); glass.arc(tw / 2, th - tw / 2, tw / 2, Math.PI, 0, true); glass.lineTo(tw, 0);
+  const lq = x.createLinearGradient(0, 0, tw, 0), a = 0.16 + 0.18 * conc; lq.addColorStop(0, `rgba(150,190,255,${a})`); lq.addColorStop(0.4, `rgba(200,220,255,${a + 0.08})`); lq.addColorStop(1, `rgba(110,150,230,${a})`);
+  x.save(); x.clip(glass); x.fillStyle = lq; x.fillRect(0, th * 0.12, tw, th); x.fillStyle = "rgba(255,255,255,0.25)"; x.fillRect(0, th * 0.12, tw, 1.5); x.restore();
+  x.strokeStyle = "rgba(200,220,255,0.55)"; x.lineWidth = 1.5; x.stroke(glass);
+  x.strokeStyle = "rgba(255,255,255,0.35)"; x.lineWidth = 2; x.beginPath(); x.moveTo(4, 6); x.lineTo(4, th - tw * 0.7); x.stroke();      // reflection down the glass
+  x.restore();
+}
+// a cylinder of potato: pale and firm when it has taken in water, darker and limp when it has lost water
+function drawChip(c, x, y, wid, len, gained) {
+  const col = gained ? "#f0e0a0" : "#c9b070", g = c.createLinearGradient(x - wid / 2, 0, x + wid / 2, 0);
+  g.addColorStop(0, mixCol(col, "#000000", 0.3)); g.addColorStop(0.35, mixCol(col, "#ffffff", 0.3)); g.addColorStop(1, mixCol(col, "#000000", 0.4));
+  c.fillStyle = g; c.beginPath(); c.roundRect(x - wid / 2, y - len / 2, wid, len, wid * 0.3); c.fill();
+  c.fillStyle = "rgba(120,90,40,0.35)"; for (let k = 0; k < 5; k++) { c.beginPath(); c.arc(x + Math.sin(k * 2.1) * wid * 0.25, y - len * 0.35 + k * len * 0.17, 1, 0, 6.2832); c.fill(); }   // a few starch-grain specks
+  c.fillStyle = mixCol(col, "#ffffff", 0.5); c.beginPath(); c.ellipse(x, y - len / 2 + wid * 0.18, wid / 2 - 1, wid * 0.16, 0, 0, 6.2832); c.fill();       // the cut end
+}
+// a plant cell: cellulose cell wall outside; inside it the living protoplast (membrane, cytoplasm with
+// chloroplasts, nucleus and a big sap vacuole). In a strong solution the protoplast shrinks away from the wall.
+function drawPlantCell(c, cx, cy, shrink) {
+  c.fillStyle = "rgba(0,0,0,0.35)"; c.beginPath(); c.roundRect(cx - 66, cy - 34, 140, 80, 8); c.fill();     // soft shadow
+  const wall = c.createLinearGradient(cx - 70, cy - 40, cx + 70, cy + 40); wall.addColorStop(0, "#a8f0c0"); wall.addColorStop(1, "#3f9e63");
+  c.strokeStyle = wall; c.lineWidth = 5; c.beginPath(); c.roundRect(cx - 70, cy - 40, 140, 80, 6); c.stroke();
+  c.fillStyle = "rgba(90,176,255,0.12)"; c.fillRect(cx - 67, cy - 37, 134, 74);                       // solution that has seeped between wall and membrane
+  const px = cx - 66 + 66 * shrink, py = cy - 36 + 36 * shrink, pw = 132 * (1 - shrink), ph = 72 * (1 - shrink);
+  const cyto = c.createRadialGradient(px + pw * 0.35, py + ph * 0.3, 2, cx, cy, pw * 0.7); cyto.addColorStop(0, "rgba(170,240,190,0.55)"); cyto.addColorStop(1, "rgba(100,200,140,0.35)");
+  c.fillStyle = cyto; c.beginPath(); c.roundRect(px, py, pw, ph, 10); c.fill(); c.strokeStyle = "rgba(200,255,220,0.7)"; c.lineWidth = 1; c.stroke();
+  // the vacuole: cell sap, which loses most water as the cell shrinks
+  c.fillStyle = "rgba(120,180,255,0.35)"; c.beginPath(); c.roundRect(px + pw * 0.18, py + ph * 0.2, pw * 0.64, ph * 0.6, 8); c.fill();
+  // chloroplasts round the edge, and the nucleus
+  for (let k = 0; k < 10; k++) { const t = k / 10, ex = px + 6 + (pw - 12) * (k < 5 ? t * 2 : (t - 0.5) * 2), ey = k < 5 ? py + 5 : py + ph - 5; c.save(); c.translate(ex, ey); c.fillStyle = "#3fae5a"; c.beginPath(); c.ellipse(0, 0, 3.6 * (1 - shrink * 0.5), 2.2 * (1 - shrink * 0.5), 0.3, 0, 6.2832); c.fill(); c.restore(); }
+  c.save(); c.translate(px + pw * 0.1 + 4, cy); paintBall(c, 6 * (1 - shrink * 0.4), "#9a7fd8"); c.restore();
+}
 function drawPotato(c, w, h) {
-  const n = potato.length, cw = (w - 60) / n, y0 = 90;
+  const n = potato.length, cw = (w - 60) / n, y0 = 90, dpr = cv.dpr;
+  c.drawImage(ART.layer("potbg", w, h, dpr, x => { const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#0d1426"); g.addColorStop(1, "#070b15"); x.fillStyle = g; x.fillRect(0, 0, w, h);
+    const bench = x.createLinearGradient(0, y0 + 150, 0, y0 + 160); bench.addColorStop(0, "rgba(255,255,255,0.08)"); bench.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = bench; x.fillRect(20, y0 + 150, w - 40, 10); }), 0, 0, w, h);
   potato.forEach((p, i) => { const ch = massChange(p.c, potT) + p.err * Math.min(1, potT / 24), x = 30 + i * cw + cw / 2, len = 70 * (1 + ch / 100), wid = 18 * (1 + ch / 200);
-    c.fillStyle = "rgba(90,176,255,0.12)"; c.fillRect(x - cw / 2 + 6, y0, cw - 12, 150); c.fillStyle = ch >= 0 ? "#f0e0a0" : "#c9b070"; c.fillRect(x - wid / 2, y0 + 75 - len / 2, wid, len);
+    const tw = Math.min(cw - 12, 44), tube = ART.get("tube" + p.c, tw, dpr, x2 => paintTube(x2, tw, 150, p.c), 150);
+    c.drawImage(tube, x - tw / 2, y0, tw, 150); drawChip(c, x, y0 + 75, wid, len, ch >= 0);
     T(c, p.c.toFixed(1), x, y0 + 172, "#eef2f8", "center", "600 12px"); T(c, (ch >= 0 ? "+" : "") + ch.toFixed(1) + "%", x, y0 + 192, ch >= 0 ? "#7fe3a0" : "#ff8a70", "center", "12px"); });
   T(c, "sucrose (mol/dm³)", 30, y0 + 214, "#aab6cc"); T(c, `${potT.toFixed(1)} hours`, 30, 40, "#eef2f8", "left", "600 15px");
   // a plant cell in the chosen solution: turgid, flaccid or plasmolysed
   const cx = w * 0.5, cy = h - 90, d = psiSucrose(P.conc) - PSI_TISSUE, shrink = K.clamp(-d / 1.2, 0, 0.45) * Math.min(1, potT / 6);
-  c.strokeStyle = "#7fe3a0"; c.lineWidth = 4; c.strokeRect(cx - 70, cy - 40, 140, 80); c.fillStyle = "rgba(127,227,160,0.35)"; c.beginPath(); c.roundRect(cx - 66 + 66 * shrink, cy - 36 + 36 * shrink, 132 * (1 - shrink), 72 * (1 - shrink), 10); c.fill();
+  drawPlantCell(c, cx, cy, shrink);
+  c.drawImage(ART.layer("vig", w, h, dpr, paintVignette), 0, 0, w, h);
   T(c, `cell in ${P.conc} mol/dm³: ${d > 0.05 ? "turgid (water in)" : d < -0.05 ? (shrink > 0.2 ? "plasmolysed (water out)" : "flaccid (water out)") : "no net change"}`, cx, cy + 62, "#eef2f8", "center", "600 12px");
   if (ui.level === "adv") T(c, `ψ cell ${PSI_TISSUE} MPa · ψ solution ${psiSucrose(P.conc).toFixed(2)} MPa`, cx, cy - 52, "#ffd166", "center", "12px");
 }
