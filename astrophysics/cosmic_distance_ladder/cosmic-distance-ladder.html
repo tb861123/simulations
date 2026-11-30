@@ -1463,7 +1463,19 @@ function measureParallax() { const pt = 1000 / 10 ** P.star, s = INST[P.inst].si
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {}), chC = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,system-ui,sans-serif"; c.textAlign = al; c.textBaseline = "alphabetic"; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font and alignment (on the baseline, like fillText). Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: "alphabetic", avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,system-ui,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,system-ui,sans-serif"; c.textAlign = al; c.textBaseline = "alphabetic"; c.fillText(s, x, y);
+};
 function wrap(c, s, x, y, maxW, lh = 17, col = "#c9d3e6", f = "12.5px") { c.font = f + " Segoe UI,system-ui,sans-serif"; const words = s.split(" "); let line = ""; for (const wd of words) { const t = line ? line + " " + wd : wd; if (c.measureText(t).width > maxW && line) { TX(c, line, x, y, col, "left", f); y += lh; line = wd; } else line = t; } if (line) { TX(c, line, x, y, col, "left", f); y += lh; } return y; }
 const steps = (c, x, y, w, items) => { for (const [s, col] of items) { y = wrap(c, s, x, y, w, 17, col || "#c9d3e6") + 6; } return y; };
 const RUNGS = [
@@ -1760,9 +1772,9 @@ ui.run(dt => {
   T.ceph += 3 * s; T.sn += 8 * s; if (T.sn > 75) T.sn = -20;
   if (pulse) { pulse.q += dt / 2.5; if (pulse.q >= 1) { P.pulses.push(pulse.res); if (P.pulses.length > 30) P.pulses.shift(); pulse = null; recompute(); } }
 }, () => {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(deepSky(w, h), 0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(deepSky(w, h), 0, 0, w, h); lab.begin();
   ({ ladder: drawLadder, radar: drawRadar, parallax: drawParallax, cepheid: drawCepheid, sn: drawSupernova, hubble: drawHubble })[P.view](c, w, h);
-  K.fx.vignette(c, w, h, 0.3);
+  K.fx.vignette(c, w, h, 0.3); lab.end();
   if (frame++ % 5 === 0) charts();
 });
 applyLevel(); set({});

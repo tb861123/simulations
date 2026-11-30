@@ -1433,11 +1433,15 @@ function camera() {
   // turn about the vertical (z) axis, then tip the view. Rows of the matrix: screen-right, screen-up, towards the camera.
   return [cy, -sy, 0, sy * cp, cy * cp, sp, -sy * sp, -cy * sp, cp];
 }
+const lab = K.labels(cv);   // sharp text labels (K.labels): the galaxies' names and the scale bar are real web text
+let lastDraw = 0;
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, m = camera(), A = sim.A, B = sim.B;
+  const c = cv.ctx, w = cv.w, h = cv.h, m = camera(), A = sim.A, B = sim.B, now = performance.now(), fdt = lastDraw ? Math.min(0.1, (now - lastDraw) / 1000) : 1 / 60; lastDraw = now; lab.begin();
+  /* The camera glides after the galaxies with K.ease.follow, which takes the same time on any screen (it used to move a
+     fixed fraction of the way each frame, so it was quicker on a fast screen). */
   // the view follows both galaxies while they are close; once a visitor has flown off, it stays with the main galaxy
-  const far = !P.custom && sim.passes > 0 && sim.sep() > 130 && !sim.merged, cen = cam.cen, tg = far ? [A.x, A.y, A.z] : [0, 0, 0]; for (let k = 0; k < 3; k++) cen[k] += (tg[k] - cen[k]) * 0.04;
-  const want = (far ? 78 : K.clamp(1.0 * Math.max(Math.hypot(A.x, A.y, A.z), Math.hypot(B.x, B.y, B.z)) + 42, 62, P.custom ? 1500 : 230)) / cam.zoom; cam.dist += (want - cam.dist) * 0.06;
+  const far = !P.custom && sim.passes > 0 && sim.sep() > 130 && !sim.merged, cen = cam.cen, tg = far ? [A.x, A.y, A.z] : [0, 0, 0]; for (let k = 0; k < 3; k++) cen[k] = K.ease.follow(cen[k], tg[k], fdt, 1.2);
+  const want = (far ? 78 : K.clamp(1.0 * Math.max(Math.hypot(A.x, A.y, A.z), Math.hypot(B.x, B.y, B.z)) + 42, 62, P.custom ? 1500 : 230)) / cam.zoom; cam.dist = K.ease.follow(cam.dist, want, fdt, 0.8);
   if (gl) {
     gl.viewport(0, 0, glc.width, glc.height); gl.clearColor(0.008, 0.01, 0.022, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
     sim.gp.set(sim.p); sim.gb.set(sim.burst);
@@ -1459,11 +1463,12 @@ function draw() {
   // the paths of the two cores, and their labels
   for (const [tr, col, G0, name] of [[sim.trA, "rgba(120,180,255,.55)", A, P.custom ? "Milky Way" : "main galaxy"], [sim.trB, "rgba(255,170,90,.55)", B, P.custom ? "Andromeda" : "visitor"]]) {
     c.strokeStyle = col; c.lineWidth = 1.2; c.setLineDash([2, 5]); c.beginPath(); let pen = false; for (const q of tr) { const s = proj(q[0], q[1], q[2]); if (!s) { pen = false; continue; } pen ? c.lineTo(s[0], s[1]) : c.moveTo(s[0], s[1]); pen = true; } c.stroke(); c.setLineDash([]);
-    const s = proj(G0.x, G0.y, G0.z); if (s && !sim.merged) { c.fillStyle = col.replace(".55", ".95"); c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(name, s[0] + 14, s[1] - 14); c.strokeStyle = col; c.beginPath(); c.moveTo(s[0] + 5, s[1] - 5); c.lineTo(s[0] + 12, s[1] - 12); c.stroke(); }
+    const s = proj(G0.x, G0.y, G0.z); if (s && !sim.merged) { lab.put(s[0] + 14, s[1] - 14, name, { key: name, color: col.replace(".55", ".95"), size: 12, weight: 600 }); c.strokeStyle = col; c.beginPath(); c.moveTo(s[0] + 5, s[1] - 5); c.lineTo(s[0] + 12, s[1] - 12); c.stroke(); }
   }
   // scale bar
   const kpc = [10, 20, 50, 100, 200, 500].find(k => k * F * (h / 2) / cam.dist > 70) || 500, len = kpc * F * (h / 2) / cam.dist; c.strokeStyle = c.fillStyle = "rgba(220,228,245,.75)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(18, h - 22); c.lineTo(18 + len, h - 22); c.moveTo(18, h - 27); c.lineTo(18, h - 17); c.moveTo(18 + len, h - 27); c.lineTo(18 + len, h - 17); c.stroke();
-  c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(kpc + " kpc = " + (kpc * 3260).toLocaleString() + " light years", 18, h - 33);
+  lab.put(18, h - 33, kpc + " kpc = " + (kpc * 3260).toLocaleString() + " light years", { key: "scale", color: "rgba(220,228,245,.85)", size: 11.5 });
+  lab.end();
 }
 let grab = null;
 K.pointer(cv.el, { down(p) { grab = { x: p.x, y: p.y, yaw: cam.yaw, pitch: cam.pitch }; }, drag(p) { if (grab) { cam.yaw = grab.yaw + (p.x - grab.x) * 0.007; cam.pitch = K.clamp(grab.pitch + (p.y - grab.y) * 0.007, 0, 1.57); } }, up() { grab = null; } });
