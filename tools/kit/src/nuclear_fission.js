@@ -143,14 +143,22 @@ function step(dt) {
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+/* ---- Artwork (look only) ----
+   The fuel sphere is painted once as a softly lit ball with a faint green glow round its edge; nuclei, neutrons and
+   fission flashes are the kit's cached ball and glow sprites (K.fx.ball, K.fx.glow) stamped each frame. */
+const sphereArt = (R) => K.fx.sprite("nf-sphere" + R, 2 * R + 24, 2 * R + 24, (g) => { const c0 = R + 12;
+  const halo = g.createRadialGradient(c0, c0, R * .9, c0, c0, R + 12); halo.addColorStop(0, "rgba(126,231,135,.25)"); halo.addColorStop(1, "rgba(126,231,135,0)"); g.fillStyle = halo; g.fillRect(0, 0, 2 * R + 24, 2 * R + 24);
+  const b = g.createRadialGradient(c0 - R * .35, c0 - R * .4, R * .05, c0, c0, R); b.addColorStop(0, "#2f4a2f"); b.addColorStop(.6, "#1a2b1a"); b.addColorStop(1, "#0c160c"); g.fillStyle = b; g.beginPath(); g.arc(c0, c0, R, 0, 6.3); g.fill();
+  g.strokeStyle = "rgba(126,231,135,.8)"; g.lineWidth = 1; g.stroke(); });
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b16"; c.fillRect(0, 0, w, h); const adv = ui.level === "adv";
   const cx = w * 0.3, cy = h * 0.52, R = Math.min(w * 0.27, h * 0.4), X = p => cx + p[0] * R, Y = p => cy + p[1] * R;
-  const gr = c.createRadialGradient(cx, cy, 0, cx, cy, R); gr.addColorStop(0, "#1c2a1c"); gr.addColorStop(1, "#122012"); c.fillStyle = gr; c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.fill(); c.strokeStyle = "#7ee787"; c.stroke();
-  if (P.rodsOn && P.rods > 0) { c.fillStyle = "rgba(160,170,190,.5)"; for (let i = -2; i <= 2; i++) c.fillRect(cx + i * R * 0.35 - 4, cy - R, 8, R * 2 * Math.min(1, P.rods / 0.3)); }
-  for (const nu of nuclei) { c.fillStyle = "#4caf50"; c.beginPath(); c.arc(X(nu.p), Y(nu.p), 2.6, 0, 6.3); c.fill(); }
-  for (const f of flashes) { const a = 1 - f.t; if (f.kind === "fission") { c.fillStyle = `rgba(255,209,102,${a})`; c.beginPath(); c.arc(X(f.p), Y(f.p), 6 + 16 * f.t, 0, 6.3); c.fill(); c.fillStyle = `rgba(255,138,112,${a})`; for (const s of [-1, 1]) { c.beginPath(); c.arc(X(f.p) + s * 20 * f.t, Y(f.p) - s * 8 * f.t, 4, 0, 6.3); c.fill(); } } else { c.strokeStyle = `rgba(200,200,220,${a})`; c.beginPath(); c.moveTo(X(f.p) - 5, Y(f.p) - 5); c.lineTo(X(f.p) + 5, Y(f.p) + 5); c.moveTo(X(f.p) + 5, Y(f.p) - 5); c.lineTo(X(f.p) - 5, Y(f.p) + 5); c.stroke(); } }
-  for (const n of neutrons) { const q = [n.p[0] + n.d[0] * Math.min(n.t, n.s), n.p[1] + n.d[1] * Math.min(n.t, n.s)]; c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(X(q), Y(q), 3, 0, 6.3); c.fill(); }
+  c.drawImage(sphereArt(Math.round(R)), cx - R - 12, cy - R - 12);   // the fuel sphere: shaded as a ball, lit from the top left (painted once)
+  if (P.rodsOn && P.rods > 0) { const rl = R * 2 * Math.min(1, P.rods / 0.3), rg = c.createLinearGradient(-4, 0, 4, 0); rg.addColorStop(0, "rgba(90,100,120,.75)"); rg.addColorStop(.45, "rgba(225,232,245,.8)"); rg.addColorStop(1, "rgba(70,78,95,.75)"); c.fillStyle = rg;
+    for (let i = -2; i <= 2; i++) { c.save(); c.translate(cx + i * R * 0.35, 0); c.fillRect(-4, cy - R, 8, rl); c.restore(); } }   /* boron control rods, shaded like metal tubes */
+  const nuS = K.fx.ball("#4caf50", 2.6, { shadow: 0.2 }); for (const nu of nuclei) K.fx.stamp(c, nuS, X(nu.p), Y(nu.p));   // nuclei: tiny shaded balls
+  for (const f of flashes) { const a = 1 - f.t; if (f.kind === "fission") { c.globalCompositeOperation = "lighter"; K.fx.stamp(c, K.fx.glow("#ffd166", 6, { halo: 3 }), X(f.p), Y(f.p), a, 1 + 2.2 * f.t); c.globalCompositeOperation = "source-over"; const frag = K.fx.ball("#ff8a70", 4, { shadow: 0 }); for (const s of [-1, 1]) K.fx.stamp(c, frag, X(f.p) + s * 20 * f.t, Y(f.p) - s * 8 * f.t, a); } else { c.strokeStyle = `rgba(200,200,220,${a})`; c.beginPath(); c.moveTo(X(f.p) - 5, Y(f.p) - 5); c.lineTo(X(f.p) + 5, Y(f.p) + 5); c.moveTo(X(f.p) + 5, Y(f.p) - 5); c.lineTo(X(f.p) - 5, Y(f.p) + 5); c.stroke(); } }
+  for (const n of neutrons) { const q = [n.p[0] + n.d[0] * Math.min(n.t, n.s), n.p[1] + n.d[1] * Math.min(n.t, n.s)]; K.fx.stamp(c, K.fx.glow("#5ad1ff", 2.6), X(q), Y(q)); }   // neutrons: small glowing dots
   const k = kNow(); TX(c, `${FUEL[P.fuel].name}: ${massNow().toFixed(1)} kg sphere, ${(2 * radiusOf(massNow(), P.fuel)).toFixed(1)} cm across (slice)`, 14, 22, "#eef2f8", "left", "600 13.5px");
   TX(c, status || `${neutrons.length} neutrons in flight`, cx, cy + R + 22, status.startsWith("Run") ? "#ff6b81" : "#cfd8ea", "center", "600 13px");
   // the reaction and (A level) the mass table
