@@ -1304,7 +1304,28 @@ S.V = K.slider(g, { label: "Volume", min: 30, max: 100, step: 1, value: 100, uni
 g = ui.group("Add or remove");
 for (const [k, name] of [[0, "A"], [1, "B"], [2, "AB"]]) { const r = K.row(g); const cvar = `color-mix(in srgb, var(--s${[0, 1, 4][k]}) 65%, var(--text))`; /* the species colour, nudged towards the text colour so it stays readable in both themes */ K.btn(r, `+20 ${name}`, () => box.add(k, 20)).style.color = cvar; K.btn(r, `−20 ${name}`, () => box.remove(k, 20)).style.color = cvar; }
 g = ui.group("Energy profile");
-const prof = K.$("div"); prof.style.cssText = "height:120px;position:relative;margin-bottom:8px;border:1px solid var(--line);border-radius:10px;overflow:hidden"; g.append(prof); const pc = K.canvas(prof);
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
+const prof = K.$("div"); prof.style.cssText = "height:120px;position:relative;margin-bottom:8px;border:1px solid var(--line);border-radius:10px;overflow:hidden"; g.append(prof); const pc = K.canvas(prof); stageLabels(pc);   // the energy profile's words are sharp labels too
 S.eaf = K.slider(g, { label: "Ea (forward)", min: 0.5, max: 6, step: 0.1, value: 2.5, fmt: v => v.toFixed(1), on: v => box.EaF = v });
 S.ear = K.slider(g, { label: "Ea (reverse)", min: 0.5, max: 6, step: 0.1, value: 4.5, fmt: v => v.toFixed(1), on: v => box.EaR = v });
 g = ui.group("Live numbers");
@@ -1320,6 +1341,7 @@ let nextSample = 0;
 const chC = K.chart(ui.dock, { title: "Concentrations", xLabel: "time", yLabel: "particles per unit area", yMin: 0 });
 const chR = K.chart(ui.dock, { title: "Reaction rates", xLabel: "time", yLabel: "rate", yMin: 0 });
 const cv = ui.canvas();
+stageLabels(cv);   // sharp text labels over the stage (K.labels)
 /* ---- Artwork helpers (look only: nothing here changes the model) ----
    Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
    hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
@@ -1340,16 +1362,16 @@ function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0,
 // soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
 function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
 
-function drawProfile() { // energy against reaction coordinate: reactants, the hump (activation energy), products
+function drawProfile() { labFrame(pc);   // energy against reaction coordinate: reactants, the hump (activation energy), products
   const c = pc.ctx, w = pc.w, h = pc.h; c.clearRect(0, 0, w, h); const ef = S.eaf.value, er = S.ear.value, dH = ef - er;
   const top = Math.max(ef, ef - dH) , y0 = Math.max(0, -dH), sc = (h - 34) / (Math.max(ef, er) + .2), Y = e => h - 14 - (e + y0) * sc;
   c.strokeStyle = K.cssVar("--text"); c.lineWidth = 2; c.beginPath(); c.moveTo(8, Y(0)); c.lineTo(w * .28, Y(0)); c.bezierCurveTo(w * .42, Y(0), w * .42, Y(ef), w * .5, Y(ef)); c.bezierCurveTo(w * .58, Y(ef), w * .58, Y(dH), w * .72, Y(dH)); c.lineTo(w - 8, Y(dH)); c.stroke();
-  c.font = "11px Segoe UI,sans-serif"; c.fillStyle = COL[0]; c.textAlign = "left"; c.fillText("A + B", 10, Y(0) - 5); c.fillStyle = COL[2]; c.textAlign = "right"; c.fillText("AB", w - 10, Y(dH) - 5);
-  c.fillStyle = K.cssVar("--muted"); c.textAlign = "center"; c.fillText(dH < 0 ? "exothermic →" : dH > 0 ? "endothermic →" : "ΔH = 0", w / 2, h - 3);
+  c.font = "11px Segoe UI,sans-serif"; c.fillStyle = COL[0]; c.textAlign = "left"; putText(c, "A + B", 10, Y(0) - 5); c.fillStyle = COL[2]; c.textAlign = "right"; putText(c, "AB", w - 10, Y(dH) - 5);
+  c.fillStyle = K.cssVar("--muted"); c.textAlign = "center"; putText(c, dH < 0 ? "exothermic →" : dH > 0 ? "endothermic →" : "ΔH = 0", w / 2, h - 3);
   // the dashed line shows the typical thermal energy at this temperature
-  c.setLineDash([3, 3]); c.strokeStyle = K.cssVar("--warn"); c.beginPath(); c.moveTo(8, Y(box.T)); c.lineTo(w * .3, Y(box.T)); c.stroke(); c.setLineDash([]); c.fillStyle = K.cssVar("--warn"); c.textAlign = "left"; c.fillText("typical energy", 10, Y(box.T) - 3);
+  c.setLineDash([3, 3]); c.strokeStyle = K.cssVar("--warn"); c.beginPath(); c.moveTo(8, Y(box.T)); c.lineTo(w * .3, Y(box.T)); c.stroke(); c.setLineDash([]); c.fillStyle = K.cssVar("--warn"); c.textAlign = "left"; putText(c, "typical energy", 10, Y(box.T) - 3);
 }
-function draw() {
+function draw() { labFrame(cv);   // a new frame of stage labels
   const c = cv.ctx, s = Math.min((cv.w - 40) / BW, (cv.h - 40) / BH), ox = (cv.w - BW * s) / 2, oy = (cv.h - BH * s) / 2;
   // background and the empty box (with a faint back wall, so it looks like a 3D container): painted once per size
   const bw = BW * s, bh = BH * s;
