@@ -1141,7 +1141,8 @@ const drawR = q => Math.max(2.5, 5 + 2.2 * Math.log10(q.m * 1000 + 1) + (q.m >= 
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h; if (S.auto.value && !drag) fit(false);
   const bg = c.createRadialGradient(w * .5, h * .5, 0, w * .5, h * .5, w * .75); bg.addColorStop(0, "#0b1026"); bg.addColorStop(1, "#02030a"); c.fillStyle = bg; c.fillRect(0, 0, w, h);
-  for (const [x, y, r, a] of stars) { c.fillStyle = `rgba(255,255,255,${.25 + a * .6})`; c.fillRect(((x * w - cam.x * 6) % w + w) % w, ((y * h + cam.y * 6) % h + h) % h, r, r); }
+  // two layers of background stars: the nearer (brighter) layer shifts more as the camera moves (parallax)
+  for (const [x, y, r, a] of stars) { const k = a > 0.6 ? 14 : 4; c.fillStyle = `rgba(255,255,255,${.25 + a * .6})`; c.fillRect(((x * w - cam.x * k) % w + w) % w, ((y * h + cam.y * k) % h + h) % h, r, r); }
   // trails: older parts fade out
   c.lineCap = "round"; c.lineJoin = "round";
   const trail = (pts, col, wd, dash) => { const n = pts.length; if (n < 2) return; c.strokeStyle = col; c.setLineDash(dash || []); for (let k = 0; k < 6; k++) { const a = Math.floor(n * k / 6), b = Math.min(n - 1, Math.floor(n * (k + 1) / 6)); if (b <= a) continue; c.globalAlpha = (k + 1) / 6 * (dash ? .5 : .9); c.lineWidth = wd * (0.5 + k / 10); c.beginPath(); c.moveTo(SX(pts[a][0]), SY(pts[a][1])); for (let i = a + 1; i <= b; i++) c.lineTo(SX(pts[i][0]), SY(pts[i][1])); c.stroke(); } c.globalAlpha = 1; c.setLineDash([]); };
@@ -1149,7 +1150,7 @@ function draw() {
   sys.b.forEach((q, i) => trails[i] && trail(trails[i], q.c, q.m < 1e-6 ? 1.2 : 2.2));
   // bodies: a soft glow plus a bright core
   c.globalCompositeOperation = "lighter";
-  for (const q of sys.b) { const x = SX(q.x), y = SY(q.y), r = drawR(q), gl = q.m >= 0.1 ? r * 4.5 : r * 2.2; const gr = c.createRadialGradient(x, y, 0, x, y, gl); gr.addColorStop(0, q.c); gr.addColorStop(.25, q.c + "88"); gr.addColorStop(1, q.c + "00"); c.fillStyle = gr; c.beginPath(); c.arc(x, y, gl, 0, 6.3); c.fill(); }
+  for (const q of sys.b) { const r = drawR(q); K.fx.stamp(c, K.fx.glow(q.c, r, { halo: q.m >= 0.1 ? 4.5 : 2.2, core: 0.6 }), SX(q.x), SY(q.y)); }   /* cached glow sprites (K.fx) instead of a new gradient every frame */
   c.globalCompositeOperation = "source-over";
   for (const q of sys.b) { c.fillStyle = "#fff"; c.beginPath(); c.arc(SX(q.x), SY(q.y), drawR(q) * .55, 0, 6.3); c.fill(); }
   if (showTwin) { c.strokeStyle = "rgba(255,255,255,.85)"; c.lineWidth = 1.5; c.setLineDash([3, 3]); for (const q of twin.b) { c.beginPath(); c.arc(SX(q.x), SY(q.y), drawR(q) + 4, 0, 6.3); c.stroke(); } c.setLineDash([]); }

@@ -620,6 +620,11 @@ function draw2DScene(c, scr) {   // only used when WebGL is not available
     c.fillStyle = o.b.kind === "sun" ? "#ffe9b0" : css(o.b.col); c.beginPath(); c.arc(o.x, o.y, o.r, 0, 6.3); c.fill();
   }
 }
+// the probe picture is drawn ONCE into a small cached sprite and then just rotated and copied each frame
+const PROBE = K.fx.sprite("gs-probe", 30, 22, g => { g.translate(15, 11);
+  g.fillStyle = "#2a3c66"; g.fillRect(-4, -11, 8, 6); g.fillRect(-4, 5, 8, 6); g.strokeStyle = "rgba(160,190,255,0.7)"; g.lineWidth = 0.6; g.strokeRect(-4, -11, 8, 6); g.strokeRect(-4, 5, 8, 6);
+  const bg = g.createLinearGradient(0, -4, 0, 4); bg.addColorStop(0, "#f0e2b0"); bg.addColorStop(1, "#9a8450"); g.fillStyle = bg; g.fillRect(-6, -4, 10, 8);
+  g.fillStyle = "#e8ecf2"; g.beginPath(); g.ellipse(6, 0, 3, 6, 0, 0, 6.3); g.fill(); g.fillStyle = "#9aa3b2"; g.beginPath(); g.ellipse(6.6, 0, 1.6, 4, 0, 0, 6.3); g.fill(); });
 function drawOverlay() {
   const c = cv.ctx, W = cv.w, H = cv.h, scr = screenBodies(), t = tNow(), o = origin(t);
   c.clearRect(0, 0, W, H);
@@ -643,6 +648,8 @@ function drawOverlay() {
     if (burnFlash > 0) { c.globalCompositeOperation = "lighter"; const fx = x - Math.cos(burnDir) * 16 * burnFlash, fy = y + Math.sin(burnDir) * 16 * burnFlash; const gr = c.createRadialGradient(fx, fy, 0, fx, fy, 14); gr.addColorStop(0, "rgba(255,220,140,.9)"); gr.addColorStop(1, "rgba(255,120,40,0)"); c.fillStyle = gr; c.beginPath(); c.arc(fx, fy, 14, 0, 6.3); c.fill(); c.globalCompositeOperation = "source-over"; burnFlash = Math.max(0, burnFlash - 0.03); }
     const gr = c.createRadialGradient(x, y, 0, x, y, 10); gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.3, "rgba(160,230,255,.6)"); gr.addColorStop(1, "rgba(120,200,255,0)");
     c.fillStyle = gr; c.beginPath(); c.arc(x, y, 10, 0, 6.3); c.fill();
+    // look only: a small generic space probe (body, high-gain dish, two solar panels), pointing along its motion
+    if (!craft.crashed) { c.save(); c.translate(x, y); c.rotate(Math.atan2(-craft.vy, craft.vx)); c.drawImage(PROBE, -PROBE.cw / 2, -PROBE.ch / 2, PROBE.cw, PROBE.ch); c.restore(); }
     if (craft.crashed) { c.fillStyle = "#ff6b81"; c.fillText("💥", x, y - 12); }
     if (mode === "aim") {   // launch arrow: Earth's velocity (grey) plus the launch velocity (green)
       const [ux, uy] = bodyVel(bodies[from], t), u = Math.hypot(ux, uy), a = Math.atan2(uy, ux) + aim.ang * Math.PI / 180;

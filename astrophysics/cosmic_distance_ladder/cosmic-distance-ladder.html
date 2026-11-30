@@ -1321,6 +1321,12 @@ const RUNGS = [
   { id: "sn", name: "💥 Type Ia supernovae", eq: "peak M ≈ −19.3", lo: 6.8, hi: 9.9, col: "#ffb454" },
   { id: "hubble", name: "🌈 Hubble's law", eq: "d = v ÷ H₀", lo: 7.5, hi: 10.15, col: "#ff7b9c" }];
 const OBJ = [["Moon", -7.9], ["Venus", -5.87], ["Sun", -5.31], ["Neptune", -3.84], ["Proxima Cen", 0.11], ["Polaris", 2.12], ["Galactic centre", 3.91], ["LMC", 4.70], ["Andromeda", 5.89], ["Virgo cluster", 7.22], ["Coma cluster", 8.0], ["z = 1 supernovae", 9.53], ["edge of the universe", 10.15]];
+// Look only: a deep-sky background (faint nebulae, a dusty band of the Milky Way and stars), painted ONCE per size.
+const hashL = n => { const s2 = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s2 - Math.floor(s2); };
+function deepSky(w, h) { return K.fx.sprite("cd-sky|" + w + "|" + h, w, h, g => { g.fillStyle = "#04060e"; g.fillRect(0, 0, w, h);
+  g.save(); g.translate(w / 2, h / 2); g.rotate(-0.25); const mw = g.createLinearGradient(0, -h * 0.2, 0, h * 0.2); mw.addColorStop(0, "rgba(130,140,200,0)"); mw.addColorStop(0.5, "rgba(130,140,200,0.07)"); mw.addColorStop(1, "rgba(130,140,200,0)"); g.fillStyle = mw; g.fillRect(-w, -h * 0.2, 2 * w, h * 0.4); g.restore();
+  for (const [x, y, r, col] of [[0.15, 0.2, 0.35, "90,60,150"], [0.85, 0.8, 0.35, "40,90,150"]]) { const n = g.createRadialGradient(x * w, y * h, 0, x * w, y * h, r * w); n.addColorStop(0, `rgba(${col},0.1)`); n.addColorStop(1, `rgba(${col},0)`); g.fillStyle = n; g.fillRect(0, 0, w, h); }
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(220,228,255,${(0.1 + 0.4 * hashL(i * 7)).toFixed(2)})`; g.beginPath(); g.arc(hashL(i * 3) * w, hashL(i * 11) * h, hashL(i * 5) > 0.95 ? 1.2 : 0.6, 0, 6.3); g.fill(); } }); }
 let hits = [];                                            // clickable areas in the ladder view
 function drawLadder(c, w, h) {
   const X0 = -8.7, X1 = 10.7, Lm = 20, Rm = w - 20, X = lg => Lm + (lg - X0) / (X1 - X0) * (Rm - Lm);
@@ -1602,8 +1608,9 @@ ui.run(dt => {
   T.ceph += 3 * s; T.sn += 8 * s; if (T.sn > 75) T.sn = -20;
   if (pulse) { pulse.q += dt / 2.5; if (pulse.q >= 1) { P.pulses.push(pulse.res); if (P.pulses.length > 30) P.pulses.shift(); pulse = null; recompute(); } }
 }, () => {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#05070f"; c.fillRect(0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(deepSky(w, h), 0, 0, w, h);
   ({ ladder: drawLadder, radar: drawRadar, parallax: drawParallax, cepheid: drawCepheid, sn: drawSupernova, hubble: drawHubble })[P.view](c, w, h);
+  K.fx.vignette(c, w, h, 0.3);
   if (frame++ % 5 === 0) charts();
 });
 applyLevel(); set({});
