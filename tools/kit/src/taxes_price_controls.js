@@ -12,6 +12,80 @@
        markets); a MINIMUM price above it causes a surplus.
    Prices are in £; each trader stands for many real units.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
+/* A drawn person from the waist up (appearance only): shaded shoulders in a shirt colour, neck, head and hair.
+   Drawn once for each size and colour and then copied. (x, y) is the middle of the shoulders' base; s is the
+   height of the figure; k picks one of four skin tones and hair styles. */
+const SKINS = ["#e0ac85", "#8d5a3b", "#c68b63", "#f1c9a5"], HAIRS = ["#3b2a1f", "#1b1410", "#6b4a2b", "#b07a3a"];
+function bust(c, x, y, s, shirt, k = 0, a = 1) {
+  k = ((k % 4) + 4) % 4; const S = Math.round(s), W = Math.ceil(S * 0.9);
+  const im = LOOK.sprite(`bust${S}|${shirt}|${k}`, W, S + 2, (g) => { const cx = W / 2, hr = S * 0.2;
+    const sg = g.createLinearGradient(0, S * 0.45, 0, S); sg.addColorStop(0, LOOK.shade(shirt, 0.18)); sg.addColorStop(1, LOOK.shade(shirt, -0.3)); g.fillStyle = sg;
+    g.beginPath(); g.moveTo(cx - S * 0.42, S); g.quadraticCurveTo(cx - S * 0.44, S * 0.5, cx, S * 0.5); g.quadraticCurveTo(cx + S * 0.44, S * 0.5, cx + S * 0.42, S); g.closePath(); g.fill();   /* shoulders */
+    g.fillStyle = LOOK.shade(SKINS[k], -0.2); g.fillRect(cx - hr * 0.4, S * 0.38, hr * 0.8, S * 0.14);                                                                       /* neck */
+    const hg = g.createRadialGradient(cx - hr * 0.35, S * 0.27 - hr * 0.4, hr * 0.1, cx, S * 0.27, hr); hg.addColorStop(0, LOOK.shade(SKINS[k], 0.35)); hg.addColorStop(1, LOOK.shade(SKINS[k], -0.25));
+    g.fillStyle = hg; g.beginPath(); g.arc(cx, S * 0.27, hr, 0, 6.2832); g.fill();                                                                                         /* head */
+    g.fillStyle = HAIRS[k]; g.beginPath(); g.arc(cx, S * 0.25, hr * 1.04, Math.PI * 1.02, Math.PI * 1.98); g.quadraticCurveTo(cx, S * 0.2, cx - hr * 1.02, S * 0.27); g.fill();   /* hair */
+  });
+  const o = c.globalAlpha; c.globalAlpha = o * a; c.drawImage(im, x - W / 2, y - S, W, S + 2); c.globalAlpha = o;
+}
 const whole = f => v => Math.abs(v - Math.round(v)) < 0.01 ? f(v) : "";
 // Products: free-market price P0, real quantity Q0 (per period), illustrative elasticities
 const PRODUCTS = {
@@ -207,7 +281,7 @@ function draw() {
   // ---- the trading floor (left): buyers and sellers sorted by value and cost
   const FW = w * 0.34, n = o.n, cols = Math.ceil(n / 4), dx = (FW - 30) / cols;
   TX(c, "BUYERS", 14, 20, "#5ad1ff", "left", "600 11.5px"); TX(c, "SELLERS", 14, h / 2 + 30, "#ffb454", "left", "600 11.5px");
-  const dot = (a, i, top, col) => { const row = Math.floor(i / cols), x = 22 + dx * (i % cols + 0.5), y = (top ? 40 : h / 2 + 50) + row * 28; c.globalAlpha = a.done || a.got ? 1 : 0.35; c.fillStyle = col; c.beginPath(); c.arc(x, y, 7, 0, 6.3); c.fill(); c.globalAlpha = 1;
+  const dot = (a, i, top, col) => { const row = Math.floor(i / cols), x = 22 + dx * (i % cols + 0.5), y = (top ? 40 : h / 2 + 50) + row * 28; bust(c, x, y + 9, 22, col, i, a.done || a.got ? 1 : 0.35);   /* a drawn buyer or seller */
     if (top && !a.got && a.v >= Math.max(o.cap < 1e11 ? o.cap : 0, 0) && o.cap < 1e11 && pause > 0) { c.strokeStyle = "#ff6b81"; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 10, 0, 6.3); c.stroke(); c.lineWidth = 1; }
     if (!top && a.gov) { c.strokeStyle = "#c9a0ff"; c.lineWidth = 2; c.strokeRect(x - 9, y - 9, 18, 18); c.lineWidth = 1; }
     if (!top && !a.done && o.floor > 0 && needOf(a.c, o) <= o.floor && pause > 0) { c.strokeStyle = "#7ee787"; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 10, 0, 6.3); c.stroke(); c.lineWidth = 1; } };
@@ -236,7 +310,7 @@ function draw() {
   c.fillStyle = "#fff"; c.beginPath(); c.arc(X(th.Q0), Y(o.P0), 4, 0, 6.3); c.fill(); TX(c, "free market", X(th.Q0) + 7, Y(o.P0) + 14, "#cfd8ea", "left", "10.5px");
   if (wedge || th.note) { c.strokeStyle = "rgba(255,255,255,.6)"; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(gx0, Y(Pc)); c.lineTo(X(Q), Y(Pc)); c.lineTo(X(Q), gy1); c.stroke(); c.beginPath(); c.moveTo(gx0, Y(Pk)); c.lineTo(X(Q), Y(Pk)); c.stroke(); c.setLineDash([]);
     TX(c, "consumers pay " + money(Pc), gx0 + 4, Y(Pc) - 4, "#5ad1ff", "left", "600 11px"); if (Math.abs(Pc - Pk) > 1e-9) TX(c, "sellers keep " + money(Pk), gx0 + 4, Y(Pk) + 13, "#ffb454", "left", "600 11px"); }
-  mk.trades.forEach((t, k) => { c.fillStyle = "#fff"; c.strokeStyle = "#0a1020"; c.lineWidth = 1.5; c.beginPath(); c.arc(X(k + 0.5), Y(t.price), 3.8, 0, 6.3); c.fill(); c.stroke(); c.lineWidth = 1; });
+  mk.trades.forEach((t, k) => LOOK.ball(c, X(k + 0.5), Y(t.price), 4, "#ffffff"));
   // key
   let ky = gy1 - 8 - 15 * (adv ? 4 : wedge ? 1 : 0); const kx = gx1 - 150; const key = [["rgba(196,161,255,.7)", (o.s > o.t + 1e-9 && !o.r) ? "subsidy cost" : "tax revenue"], ...(adv ? [["rgba(90,209,255,.6)", "consumer surplus"], ["rgba(255,180,84,.6)", "producer surplus"], ["rgba(160,170,190,.7)", "deadweight loss"]] : []), ["#fff", "● today's deals"]];
   for (const [col, txt] of key) { if (!wedge && txt.startsWith("tax")) continue; c.fillStyle = col; if (txt[0] !== "●") c.fillRect(kx, ky - 8, 10, 10); TX(c, txt, txt[0] === "●" ? kx : kx + 15, ky + 1, "#dfe8f7", "left", "11px"); ky += 15; }
