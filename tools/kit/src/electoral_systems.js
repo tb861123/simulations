@@ -19,6 +19,64 @@
    PROPORTIONALITY: the Gallagher index LSq = √(½ Σ (vote % − seat %)²);
    0 = perfectly proportional, above ~10 = very disproportional.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 // ---------------- Parties: left–right position (used for later preferences), colour ----------------
 const PARTIES = [
   { id: "G", name: "Green", x: -0.8, col: "#5fcf6f" },
@@ -212,7 +270,7 @@ function hemicycle(c, cx, cy, R0, R1, seats) { // seats in a semicircle, ordered
   const tot = radii.reduce((a, b) => a + b, 0), pos = []; let used = 0;
   radii.forEach((r, k) => { const n = k === rows - 1 ? N - used : Math.round(N * r / tot); used += n; for (let j = 0; j < n; j++) { const a = Math.PI * (1 - (n > 1 ? j / (n - 1) : 0.5)); pos.push([a, r]); } });
   pos.sort((p, q) => q[0] - p[0]); const dot = Math.min(9, (R1 - R0) / rows * 0.42 + 2, Math.PI * R1 / (N / rows) * 0.42);
-  pos.forEach(([a, r], k) => { c.fillStyle = PARTIES[list[k]].col; c.beginPath(); c.arc(cx + r * Math.cos(a), cy - r * Math.sin(a), dot, 0, 6.3); c.fill(); });
+  pos.forEach(([a, r], k) => { LOOK.ball(c, cx + r * Math.cos(a), cy - r * Math.sin(a), dot, PARTIES[list[k]].col); });   /* each seat in the chamber: a shaded ball */
   c.fillStyle = "#cfd8ea"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(`${N} seats · majority ${Math.floor(N / 2) + 1}`, cx, cy + 18);
 }
 function draw() {
@@ -223,7 +281,7 @@ function draw() {
   const ms = Math.min((h - 110) / ROWS, w * 0.3 / COLS), mx = 20, my = 50;
   if (P.sys === "stv" || P.sys === "list") {
     if (P.sys === "stv") { R.winners.forEach((el, gI) => { const cells = []; for (let k = gI * P.mag; k < Math.min(NC, gI * P.mag + P.mag); k++) cells.push(k); el.slice().sort((a, b) => PARTIES[a].x - PARTIES[b].x).forEach((p, j) => { const k = cells[j]; c.fillStyle = PARTIES[p].col; c.fillRect(mx + (k % COLS) * ms, my + Math.floor(k / COLS) * ms, ms - 1, ms - 1); }); c.strokeStyle = "#0b1020"; c.lineWidth = 3; }); TX(c, `${R.winners.length} STV constituencies of ${P.mag} seats (each block)`, mx, my + ROWS * ms + 18, "#8fa0bf", "left", "11.5px"); }
-    else { TX(c, "One national list: no constituencies", mx, my + 20, "#8fa0bf", "left", "12px"); V.forEach((v, i) => { c.fillStyle = PARTIES[i].col; c.fillRect(mx, my + 40 + i * 26, v * ms * COLS * 1.6, 18); TX(c, `${PARTIES[i].name} ${(v * 100).toFixed(1)}%${v < P.threshold && v > 0 ? " (below threshold)" : ""}`, mx + v * ms * COLS * 1.6 + 6, my + 54 + i * 26, "#cfd8ea", "left", "12px"); }); }
+    else { TX(c, "One national list: no constituencies", mx, my + 20, "#8fa0bf", "left", "12px"); V.forEach((v, i) => { LOOK.card(c, mx, my + 40 + i * 26, Math.max(4, v * ms * COLS * 1.6), 18, { r: 4, fill: PARTIES[i].col, blur: 5, dy: 2, alpha: 0.4 }); TX(c, `${PARTIES[i].name} ${(v * 100).toFixed(1)}%${v < P.threshold && v > 0 ? " (below threshold)" : ""}`, mx + v * ms * COLS * 1.6 + 6, my + 54 + i * 26, "#cfd8ea", "left", "12px"); }); }
   } else {
     E.forEach((cn, k) => { const win = R.winners[k], t = tallyFirst(cn.ballots, new Array(NP).fill(true)).sort((a, b) => b - a), marg = (t[0] - t[1]) / NB; c.globalAlpha = 0.45 + Math.min(0.55, marg * 2.5); c.fillStyle = PARTIES[win].col; c.fillRect(mx + (k % COLS) * ms, my + Math.floor(k / COLS) * ms, ms - 1, ms - 1); }); c.globalAlpha = 1;
     TX(c, "100 constituencies · deep colour = safe seat, pale = marginal", mx, my + ROWS * ms + 18, "#8fa0bf", "left", "11.5px");
@@ -234,7 +292,7 @@ function draw() {
   hemicycle(c, hx, my + hr + 30, hr * 0.38, hr, R.seats);
   // votes against seats table
   const ty = my + hr + 66, tx = hx - 190; TX(c, "party", tx, ty, "#8fa0bf", "left", "11.5px"); TX(c, "votes", tx + 200, ty, "#8fa0bf", "right", "11.5px"); TX(c, "seats", tx + 270, ty, "#8fa0bf", "right", "11.5px"); TX(c, "seat % − vote %", tx + 380, ty, "#8fa0bf", "right", "11.5px");
-  PARTIES.forEach((p, i) => { const y = ty + 18 + i * 18, sp = 100 * R.seats[i] / R.total, d = sp - 100 * V[i]; c.fillStyle = p.col; c.fillRect(tx, y - 9, 10, 10); TX(c, p.name, tx + 16, y, "#cfd8ea", "left", "12px"); TX(c, (100 * V[i]).toFixed(1) + "%", tx + 200, y, "#cfd8ea", "right", "12px"); TX(c, `${R.seats[i]} (${sp.toFixed(0)}%)`, tx + 270, y, "#cfd8ea", "right", "600 12px"); TX(c, (d > 0 ? "+" : "") + d.toFixed(1), tx + 380, y, d > 2 ? "#7ee787" : d < -2 ? "#ff8a70" : "#cfd8ea", "right", "12px"); });
+  PARTIES.forEach((p, i) => { const y = ty + 18 + i * 18, sp = 100 * R.seats[i] / R.total, d = sp - 100 * V[i]; LOOK.ball(c, tx + 5, y - 4, 5.5, p.col); TX(c, p.name, tx + 16, y, "#cfd8ea", "left", "12px"); TX(c, (100 * V[i]).toFixed(1) + "%", tx + 200, y, "#cfd8ea", "right", "12px"); TX(c, `${R.seats[i]} (${sp.toFixed(0)}%)`, tx + 270, y, "#cfd8ea", "right", "600 12px"); TX(c, (d > 0 ? "+" : "") + d.toFixed(1), tx + 380, y, d > 2 ? "#7ee787" : d < -2 ? "#ff8a70" : "#cfd8ea", "right", "12px"); });
 }
 
 // ---------------- Charts and readings ----------------
