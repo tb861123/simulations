@@ -207,7 +207,19 @@ function set(o) {
 let mapCache = null;
 const cv = ui.canvas(() => mapCache = null);
 const chA = K.chart(ui.dock, { title: "Storm hydrograph", xLabel: "hours", yLabel: "discharge (m³/s)", yMin: 0 }), chB = K.chart(ui.dock, { title: "Rainfall", xLabel: "hours", yLabel: "rain (mm/h)", yMin: 0 });
-const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. T() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 // the basin map: a watershed outline, a branching river network and land use, built once from a seeded random generator
 function buildMap(w, h) {
   const r = K.rng(Math.round(P.A * 13 + P.dd * 100 + { round: 1, avg: 2, long: 3 }[P.shape] * 7)), cx = w / 2, top = 40, bot = h - 60, el = { round: 0.95, avg: 0.7, long: 0.42 }[P.shape], rx = Math.min(w * 0.45, (bot - top) / 2 * el * 1.2), ry = (bot - top) / 2, cy = (top + bot) / 2;
@@ -304,15 +316,18 @@ function drawSlope(c, x0, w, h, H) {
   c.restore();
 }
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#070b14"; c.fillRect(0, 0, w, h); lab.begin();
   const mw = Math.round(w * 0.5);
   // look only: a dark, gently lit table top under the map
   c.drawImage(K.fx.sprite(["fh-bg", mw, h].join("|"), mw, h, g => { const gr = g.createRadialGradient(mw / 2, h / 2, 10, mw / 2, h / 2, Math.max(mw, h) * 0.7); gr.addColorStop(0, "#152034"); gr.addColorStop(1, "#070b14"); g.fillStyle = gr; g.fillRect(0, 0, mw, h); }), 0, 0, mw, h);
-  if (P.mode === "storm") { const k = Math.min(R.Q.length - 1, Math.floor(t / DT)), H = R.hill[k]; drawMap(c, 0, mw, h, R.Q[k], H.rain); drawSlope(c, mw, w - mw, h, H); }
+  /* Smoother motion: the hydrograph is worked out in steps of DT hours, so the river on the map would widen in jumps.
+     The map's river is drawn part-way between this step's discharge and the next (u is how far t has got through the
+     step); the numbers on the hillslope, the readouts and the charts still use the exact step. */
+  if (P.mode === "storm") { const k = Math.min(R.Q.length - 1, Math.floor(t / DT)), H = R.hill[k], u = t / DT - k, Qpic = k + 1 < R.Q.length ? R.Q[k] + (R.Q[k + 1] - R.Q[k]) * K.clamp(u, 0, 1) : R.Q[k]; drawMap(c, 0, mw, h, Qpic, H.rain); drawSlope(c, mw, w - mw, h, H); }
   else { const n = Math.min(FF.years.length, Math.floor(FF.t)), y = n ? FF.years[n - 1] : null; drawMap(c, 0, mw, h, y ? y.Q * (FF.t % 1 < 0.6 ? 1 : 0.3) : 0, 0); drawSlope(c, mw, w - mw, h, null);
     const floods = FF.years.slice(0, n).filter(q => q.Q > BF).length; T(c, `Year ${n} of ${FF.years.length}`, mw + 20, 130, "#eef2f8", "left", "600 16px"); T(c, `The town has flooded in ${floods} year${floods === 1 ? "" : "s"}`, mw + 20, 154, "#5ab0ff", "left", "600 14px");
     if (y) T(c, `This year's biggest storm: ${y.rain.toFixed(0)} mm in 12 h → peak ${y.Q.toFixed(1)} m³/s`, mw + 20, 178, "#aab6cc"); }
-  K.fx.vignette(c, w, h, 0.3);
+  K.fx.vignette(c, w, h, 0.3); lab.end();
 }
 
 // ---------------- The loop ----------------
