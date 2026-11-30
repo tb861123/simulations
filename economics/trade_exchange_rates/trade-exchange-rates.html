@@ -1036,6 +1036,64 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    higher UK inflation makes UK goods less competitive (depreciation).
    A stronger pound: Strong Pound, Imports Cheap, Exports Dear (SPICED).
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 const whole = f => v => Math.abs(v - Math.round(v)) < 0.01 ? f(v) : "";
 // ---------------- 1. Comparative advantage ----------------
 // output per worker: the UK makes 1 machine or 2 lots of clothing; country B 1 machine or 6 lots of clothing
@@ -1117,6 +1175,8 @@ const PARTNERS = [["United States", 16.9], ["Germany", 8.3], ["Netherlands", 7.7
 // ---------------- The page ----------------
 const P = { view: "ca", nB: 130, trade: true, skill: 0, policy: "tariff", Pw: 400, tariff: 90, quota: 6, Pp: 450, dI: 0, dInf: 0, dG: 0, spec: 0, regime: "float", peg: 1.40, pedX: 0.6, pedM: 0.3, year: 2016, speed: 1 };
 let rnd = K.rng(Date.now() % 9973 + 61), run = true, W = null, steel = [], fx = [], res = 60, broke = false, jq = null, tAcc = 0;
+// container ships (inline SVG, decoded once): containers in the colour of the goods they carry
+const SHIP = LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="44" viewBox="0 0 40 22"><path d="M1 13 L39 13 L34 21 L5 21Z" fill="#2c3e5c"/><path d="M1 13 L39 13 L38 15 L2 15Z" fill="#c0392b"/><rect x="5" y="7" width="7" height="6" fill="#8fa8c8"/><rect x="12" y="7" width="7" height="6" fill="#6f88a8"/><rect x="19" y="7" width="7" height="6" fill="#8fa8c8"/><rect x="8" y="2" width="7" height="5" fill="#6f88a8"/><rect x="29" y="4" width="7" height="9" fill="#e8ecf2"/><rect x="30" y="5" width="5" height="2" fill="#4a5a7a"/></svg>`), SHIP2 = LOOK.svg(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="44" viewBox="0 0 40 22"><path d="M1 13 L39 13 L34 21 L5 21Z" fill="#2c3e5c"/><path d="M1 13 L39 13 L38 15 L2 15Z" fill="#c0392b"/><rect x="5" y="7" width="7" height="6" fill="#e58fb5"/><rect x="12" y="7" width="7" height="6" fill="#c56f95"/><rect x="19" y="7" width="7" height="6" fill="#e58fb5"/><rect x="8" y="2" width="7" height="5" fill="#c56f95"/><rect x="29" y="4" width="7" height="9" fill="#e8ecf2"/><rect x="30" y="5" width="5" height="2" fill="#4a5a7a"/></svg>`);
 const ui = K.app({
   title: "Trade and Exchange Rates", subject: "Economics",
   blurb: "Comparative advantage and gains from trade, tariffs and quotas, the market for pounds, and the real pound since 2000",
@@ -1227,7 +1287,7 @@ function drawCA(c, w, h) {
     TX(c, `${name}: ${n} workers`, x0, y0 - 18, col, "left", "600 14px");
     // workers: blue make machines, pink make clothing
     const per = Math.max(1, Math.ceil(n / 200)), shown = Math.ceil(n / per), cols = 25, cs = Math.min(bw / cols, 14);
-    for (let i = 0; i < shown; i++) { const mk = i < shown * m; c.fillStyle = mk ? "#8fa8c8" : "#e58fb5"; c.beginPath(); c.arc(x0 + (i % cols) * cs + cs / 2, y0 + Math.floor(i / cols) * cs + cs / 2, cs * 0.36, 0, 6.3); c.fill(); }
+    for (let i = 0; i < shown; i++) { const mk = i < shown * m; LOOK.ball(c, x0 + (i % cols) * cs + cs / 2, y0 + Math.floor(i / cols) * cs + cs / 2, cs * 0.36, mk ? "#8fa8c8" : "#e58fb5"); }
     const yb = y0 + Math.ceil(shown / cols) * cs + 22;
     TX(c, `${(m * 100).toFixed(0)}% make machines (grey) · ${((1 - m) * 100).toFixed(0)}% make clothing (pink)`, x0, yb, "#cfd8ea", "left", "12px");
     TX(c, `makes ${M.toFixed(0)} machines and ${C.toFixed(0)} clothing`, x0, yb + 20, "#cfd8ea", "left", "12px");
@@ -1235,7 +1295,7 @@ function drawCA(c, w, h) {
     const oc = k ? CA.bC / CA.bM : CA.ukC / CA.ukM; TX(c, `opportunity cost of 1 machine: ${oc} clothing`, x0, yb + 60, "#8fa0bf", "left", "12px");
   });
   // ships carrying exports when trading
-  if (W.trade) { const t = performance.now() / 1000, y = h * 0.78; c.strokeStyle = "#2a3550"; c.beginPath(); c.moveTo(60, y); c.lineTo(w - 60, y); c.stroke(); for (let i = 0; i < 3; i++) { const u = ((t * 0.08 + i / 3) % 1); TX(c, "🚢", 60 + (w - 120) * u, y - 8, "#fff", "center", "22px"); TX(c, "🚢", w - 60 - (w - 120) * u, y + 26, "#fff", "center", "22px"); } TX(c, "machines → country B", w / 2, y - 30, "#8fa8c8", "center", "11.5px"); TX(c, "← clothing to the UK", w / 2, y + 46, "#e58fb5", "center", "11.5px"); }
+  if (W.trade) { const t = performance.now() / 1000, y = h * 0.78; c.strokeStyle = "#2a3550"; c.beginPath(); c.moveTo(60, y); c.lineTo(w - 60, y); c.stroke(); for (let i = 0; i < 3; i++) { const u = ((t * 0.08 + i / 3) % 1); LOOK.pic(c, SHIP, 60 + (w - 120) * u - 20, y - 26, 40, 22); c.save(); c.translate(w - 60 - (w - 120) * u, 0); c.scale(-1, 1); LOOK.pic(c, SHIP2, -20, y + 8, 40, 22); c.restore();   /* container ships each way */ } TX(c, "machines → country B", w / 2, y - 30, "#8fa8c8", "center", "11.5px"); TX(c, "← clothing to the UK", w / 2, y + 46, "#e58fb5", "center", "11.5px"); }
   TX(c, W.trade ? `Terms of trade: ${W.p.toFixed(2)} clothing per machine (theory ${totTheory(W.nB).toFixed(2)} when both specialise)` : "No trade: each country makes what it consumes", w / 2, h - 18, "#eef2f8", "center", "600 13px");
 }
 function drawSteel(c, w, h) {
@@ -1274,7 +1334,7 @@ function drawReal(c, w, h) {
   c.strokeStyle = "#2a3550"; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0, y1); c.lineTo(x1, y1); c.stroke();
   for (let v = 1; v <= 2.2; v += 0.2) TX(c, v.toFixed(1), x0 - 6, Y(v) + 4, "#6c7894", "right", "10.5px"); for (let yr = 2000; yr <= 2025; yr += 5) TX(c, yr, X(yr), y1 + 16, "#6c7894", "center", "10.5px");
   for (const [arr, col, lab] of [[USD, "#5ad1ff", "$ per £"], [EUR, "#c9a0ff", "€ per £"]]) { c.strokeStyle = col; c.lineWidth = 2.5; c.beginPath(); arr.forEach((v, i) => i ? c.lineTo(X(UKY[i] + 0.5), Y(v)) : c.moveTo(X(UKY[i] + 0.5), Y(v))); c.stroke(); c.lineWidth = 1; TX(c, lab, X(2025.6), Y(arr[25]) + 4, col, "left", "600 11.5px"); }
-  FXEV.forEach(([t, v, s], i) => { c.fillStyle = "#ffd166"; c.beginPath(); c.arc(X(t), Y(v), 5, 0, 6.3); c.fill(); TX(c, String(i + 1), X(t), Y(v) - 9, "#ffd166", "center", "600 11px"); });
+  FXEV.forEach(([t, v, s], i) => { LOOK.ball(c, X(t), Y(v), 5, "#ffd166"); TX(c, String(i + 1), X(t), Y(v) - 9, "#ffd166", "center", "600 11px"); });
   const i = P.year - 2000; c.strokeStyle = "#fff"; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(X(P.year + 0.5), y0); c.lineTo(X(P.year + 0.5), y1); c.stroke(); c.setLineDash([]);
   TX(c, `${P.year}: $${USD[i].toFixed(2)} and €${EUR[i].toFixed(2)} per £ (annual average)`, x0 + 10, y1 - 50, "#eef2f8", "left", "600 13px");
   const ev = FXEV.filter(e => Math.abs(e[0] - P.year - 0.5) < 1.2); ev.forEach((e, k) => TX(c, e[2], x0 + 10, y1 - 30 + 18 * k, "#ffd166", "left", "12px"));
