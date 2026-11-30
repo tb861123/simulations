@@ -194,7 +194,19 @@ function advance() { if (sys.t >= T_END) return; step(sys, dtFor(sys), rnd); his
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 const COL = { rocky: "#d0955f", icy: "#9fd8ff", "ice giant": "#5f9dff", "gas giant": "#ffb86b" };
 let geo = { cx: 0, cy: 0, R: 1, max: 16 };
 // distance from the star (AU) → pixels, for the chosen view
@@ -218,9 +230,11 @@ const discTex = K.fx.sprite("pf-disc", 512, 512, g => {
   for (let i = 0; i < 160; i++) { const r = 40 + 200 * Math.sqrt(hashP(i)), a = hashP(i + 9) * 6.283; g.fillStyle = `rgba(255,220,180,${(0.05 + 0.1 * hashP(i + 2)).toFixed(2)})`; g.beginPath(); g.arc(256 + r * Math.cos(a), 256 + r * Math.sin(a), 2 + 6 * hashP(i + 5), 0, 6.3); g.fill(); }
 });
 let discAng = 0;
+let zoom = null;   // the view's outer edge in AU, gliding (K.tween) when you switch view or change the disc size
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(starsArt(w, h), 0, 0, w, h); if (ui.playing) discAng += 0.002;
-  geo.cx = w * 0.5; geo.cy = h * 0.52; geo.R = Math.min(w * 0.47, h * 0.46); geo.max = P.view === "inner" ? 3 : P.rOut * 1.08;
+  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(starsArt(w, h), 0, 0, w, h); if (ui.playing) discAng += 0.002; lab.begin();
+  const maxAU = P.view === "inner" ? 3 : P.rOut * 1.08; if (!zoom) zoom = K.tween(maxAU, { time: 0.6 }); zoom.to(maxAU);
+  geo.cx = w * 0.5; geo.cy = h * 0.52; geo.R = Math.min(w * 0.47, h * 0.46); geo.max = zoom.value;
   const gnow = gasNow(sys), sc = Math.sqrt(P.star ** 4);
   // the gas disc: a glow that fades as the gas disappears
   if (gnow > 0.01) { const rr = rpx(Math.min(GAS_OUT, geo.max * 1.5)); c.save(); c.translate(geo.cx, geo.cy); c.rotate(discAng); c.globalAlpha = Math.min(1, 0.75 * gnow); c.drawImage(discTex, -rr, -rr, 2 * rr, 2 * rr); c.restore(); c.globalAlpha = 1; }
@@ -249,6 +263,7 @@ function draw() {
   if (P.view === "log") for (const a of [1, 3, 10]) { c.strokeStyle = "rgba(255,255,255,0.08)"; c.beginPath(); c.arc(geo.cx, geo.cy, rpx(a), 0, 6.3); c.stroke(); }
   let ky = 22; for (const [k, col] of Object.entries(COL)) { c.fillStyle = col; c.beginPath(); c.arc(20, ky - 4, 5, 0, 6.3); c.fill(); TX(c, k, 30, ky, "#cfd8ea", "left", "11.5px"); ky += 18; }
   TX(c, phase(), w - 14, h - 34, "#eef2f8", "right", "600 13px"); TX(c, fmtT(sys.t), w - 14, h - 14, "#ffd166", "right", "600 15px");
+  lab.end();
 }
 const fmtT = t => t < 1e6 ? (t / 1e3).toFixed(0) + " thousand years" : (t / 1e6).toFixed(t < 1e7 ? 1 : 0) + " million years";
 function phase() { const gnow = gasNow(sys); if (done) return "Finished: the system has settled"; if (gnow > 0.5) return "Gas-rich disc: embryos grow by collisions"; if (gnow > 0.05) return sys.giantT !== null ? "Runaway gas accretion: giant planets" : "The gas is fading…"; return "Gas gone: giant impacts and clearing orbits"; }

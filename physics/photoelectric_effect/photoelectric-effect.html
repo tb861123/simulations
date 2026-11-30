@@ -1293,7 +1293,48 @@ function showView() { cellGroup.style.display = view === "cell" ? "" : "none"; s
 function set(o) { view = o.view || "cell"; nm = o.nm || 300; metal = o.metal || "Zn"; inten = o.inten == null ? 1 : o.inten; V = o.V || 0; ctl.nm.set(nm); ctl.metal.set(metal); ctl.inten.set(inten); ctl.V.set(V); charge = -1; chargeSign = -1; ivlog = []; sweep = null; showView(); }
 
 // ---------------- Drawing ----------------
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(() => { });
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 function geo() { const w = cv.w, h = cv.h; return view === "cell" ? { w, h, lx: w * 0.12, ly: h * 0.16, px: w * 0.3, py: h * 0.5, ph: h * 0.42, ax: w * 0.72 } : { w, h, lx: w * 0.14, ly: h * 0.14, px: w * 0.4, py: h * 0.36, ph: h * 0.2, ax: w * 0.9 }; }
 /* ---- Artwork (look only: nothing here changes the physics) ----
    The lamp housing, glass tube, meters and electroscope case are painted once (K.fx.sprite) and stamped each frame;
@@ -1316,17 +1357,17 @@ function draw(dt) {
   // the lamp
   c.drawImage(lampArt(), lx - 42, ly - 28);
   if (inten > 0) K.fx.stamp(c, K.fx.glow(col, 11, { halo: 2.6 }), lx + 12, ly, Math.min(1, 0.5 + inten)); else K.fx.stamp(c, K.fx.ball("#333", 11, { shadow: 0 }), lx + 12, ly);   // the glowing lamp (a cached glow sprite, no shadowBlur)
-  c.fillStyle = "#cfd8ea"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(nm + " nm · " + E.toFixed(2) + " eV per photon", lx + 6, ly - 34);
+  c.fillStyle = "#cfd8ea"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; sharp.text(c, nm + " nm · " + E.toFixed(2) + " eV per photon", lx + 6, ly - 34);
   if (view === "cell") {
     // the evacuated glass tube with cathode (metal) and anode
     { const rx = (ax - px) / 2 + 50, ry = ph / 2 + 46; c.drawImage(tubeArt(Math.round(rx), Math.round(ry)), (px + ax) / 2 - rx - 6, py - ry - 6); }   // the glass vacuum tube
     const mg = c.createLinearGradient(px - 18, 0, px + 6, 0); mg.addColorStop(0, "#5a6170"); mg.addColorStop(.45, METALS[metal].col); mg.addColorStop(1, "#ffffff"); c.fillStyle = mg; /* the curved metal cathode, lit on its front */ c.beginPath(); c.moveTo(px - 10, py - ph / 2); c.quadraticCurveTo(px + 22, py, px - 10, py + ph / 2); c.lineTo(px - 18, py + ph / 2); c.quadraticCurveTo(px + 14, py, px - 18, py - ph / 2); c.fill();
     const an = c.createLinearGradient(ax - 3, 0, ax + 3, 0); an.addColorStop(0, "#5c6579"); an.addColorStop(.5, "#e3e8f0"); an.addColorStop(1, "#5c6579"); c.fillStyle = an; c.fillRect(ax - 3, py - ph * 0.32, 6, ph * 0.64);
-    c.fillStyle = "#cfd8ea"; c.font = "11.5px Segoe UI,sans-serif"; c.fillText(METALS[metal].name + " (φ = " + phi + " eV)", px - 10, py + ph / 2 + 18); c.fillText("anode", ax, py + ph * 0.32 + 16); c.fillText("vacuum", (px + ax) / 2, py - ph / 2 - 26);
+    c.fillStyle = "#cfd8ea"; c.font = "11.5px Segoe UI,sans-serif"; sharp.text(c, METALS[metal].name + " (φ = " + phi + " eV)", px - 10, py + ph / 2 + 18); sharp.text(c, "anode", ax, py + ph * 0.32 + 16); sharp.text(c, "vacuum", (px + ax) / 2, py - ph / 2 - 26);
     // circuit: wires, battery, ammeter
     const by = py + ph / 2 + 70, I = current(nm, metal, V, inten); c.strokeStyle = "#7d889e"; c.lineWidth = 2.5; c.beginPath(); c.moveTo(px - 14, py + ph / 2); c.lineTo(px - 14, by); c.lineTo(ax, by); c.lineTo(ax, py + ph * 0.32); c.stroke();
-    const mx = (px + ax) / 2 - 70, bx2 = (px + ax) / 2 + 70; c.drawImage(meterArt(), mx - 28, by - 28); c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.fillText("A", mx, by - 6); c.font = "600 12px Consolas,monospace"; c.fillStyle = "#7fe3a0"; c.fillText((I * 40).toFixed(2) + " nA", mx, by + 12);
-    c.drawImage(supplyArt(), bx2 - 32, by - 18); c.fillStyle = V >= 0 ? "#7fe3a0" : "#ff8a70"; c.fillText((V > 0 ? "+" : "") + V.toFixed(2) + " V", bx2, by + 5); c.fillStyle = "#aab6cc"; c.font = "10.5px Segoe UI,sans-serif"; c.fillText("anode voltage", bx2, by + 30);
+    const mx = (px + ax) / 2 - 70, bx2 = (px + ax) / 2 + 70; c.drawImage(meterArt(), mx - 28, by - 28); c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; sharp.text(c, "A", mx, by - 6); c.font = "600 12px Consolas,monospace"; c.fillStyle = "#7fe3a0"; sharp.text(c, (I * 40).toFixed(2) + " nA", mx, by + 12);
+    c.drawImage(supplyArt(), bx2 - 32, by - 18); c.fillStyle = V >= 0 ? "#7fe3a0" : "#ff8a70"; sharp.text(c, (V > 0 ? "+" : "") + V.toFixed(2) + " V", bx2, by + 5); c.fillStyle = "#aab6cc"; c.font = "10.5px Segoe UI,sans-serif"; sharp.text(c, "anode voltage", bx2, by + 30);
   } else {
     // electroscope: zinc plate on a rod, gold leaf whose angle shows the charge
     const leaf = Math.abs(charge) * 0.9, cx = px, rodTop = py + ph / 2 + 6, boxY = rodTop + 70;
@@ -1334,9 +1375,9 @@ function draw(dt) {
     const rg = c.createLinearGradient(cx - 3, 0, cx + 3, 0); rg.addColorStop(0, "#7a6430"); rg.addColorStop(.5, "#f0dc98"); rg.addColorStop(1, "#7a6430"); c.fillStyle = rg; c.fillRect(cx - 3, py + 6, 6, 140);
     c.drawImage(caseArt(), cx - 96, boxY - 6);   // the electroscope's glass-fronted case
     c.fillStyle = "#ffd36a"; c.save(); c.translate(cx + 3, py + 120); c.rotate(-leaf); c.fillRect(0, 0, 4, 64); c.restore();
-    c.fillStyle = "#cfd8ea"; c.font = "600 12px Segoe UI,sans-serif"; c.fillText(METALS[metal].name + " plate", cx, py - 14); c.fillText("gold leaf", cx + 64, py + 200);
-    const sign = chargeSign < 0 ? "−" : "+"; c.fillStyle = chargeSign < 0 ? "#8ac6ff" : "#ff8a8a"; c.font = "600 14px Segoe UI,sans-serif"; for (let k = 0; k < Math.round(Math.abs(charge) * 8); k++) c.fillText(sign, cx - 70 + k * 20, py + 22);
-    c.fillStyle = "#eef2f8"; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(Math.abs(charge) < 0.05 ? "discharged: the leaf has fallen" : chargeSign < 0 ? "charged negative" : "charged positive", cx + 110, boxY + 70); c.textAlign = "center";
+    c.fillStyle = "#cfd8ea"; c.font = "600 12px Segoe UI,sans-serif"; sharp.text(c, METALS[metal].name + " plate", cx, py - 14); sharp.text(c, "gold leaf", cx + 64, py + 200);
+    const sign = chargeSign < 0 ? "−" : "+"; c.fillStyle = chargeSign < 0 ? "#8ac6ff" : "#ff8a8a"; c.font = "600 14px Segoe UI,sans-serif"; for (let k = 0; k < Math.round(Math.abs(charge) * 8); k++) sharp.text(c, sign, cx - 70 + k * 20, py + 22);
+    c.fillStyle = "#eef2f8"; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, Math.abs(charge) < 0.05 ? "discharged: the leaf has fallen" : chargeSign < 0 ? "charged negative" : "charged positive", cx + 110, boxY + 70); c.textAlign = "center";
   }
   // photons: little wave packets travelling from the lamp to the metal
   c.lineWidth = 1.6; c.strokeStyle = `rgb(${col.join()})`;
@@ -1346,9 +1387,9 @@ function draw(dt) {
   c.globalCompositeOperation = "lighter"; for (let k = flashes.length - 1; k >= 0; k--) { const f = flashes[k]; c.fillStyle = `rgba(${f.c},${f.l})`; c.beginPath(); c.arc(f.x, f.y, 4 + (1 - f.l) * 10, 0, 6.3); c.fill(); f.l -= dt * 3; if (f.l <= 0) flashes.splice(k, 1); } c.globalCompositeOperation = "source-over";
   // energy bar: photon energy against the work function
   const bx = w - 190, by0 = 30, bh = 150, sc = bh / 7; c.fillStyle = "rgba(8,14,26,.82)"; c.beginPath(); c.roundRect(bx - 14, by0 - 18, 190, bh + 62, 9); c.fill();
-  c.fillStyle = "#aab6cc"; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("one photon's energy", bx, by0 - 2);
+  c.fillStyle = "#aab6cc"; c.font = "11.5px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, "one photon's energy", bx, by0 - 2);
   const base = by0 + 8 + bh; c.fillStyle = `rgb(${col.join()})`; c.fillRect(bx, base - Math.min(7, E) * sc, 46, Math.min(7, E) * sc); c.fillStyle = "#5b6578"; c.fillRect(bx + 70, base - phi * sc, 46, phi * sc); if (kmax > 0) { c.fillStyle = "#8ac6ff"; c.fillRect(bx + 70, base - E * sc, 46, kmax * sc); }
-  c.fillStyle = "#eef2f8"; c.font = "11px Segoe UI,sans-serif"; c.fillText(E.toFixed(2) + " eV", bx, base + 14); c.fillText("φ " + phi + " eV", bx + 70, base + 14); c.fillStyle = kmax > 0 ? "#8ac6ff" : "#ff8a70"; c.font = "600 12px Segoe UI,sans-serif"; c.fillText(kmax > 0 ? "KE max " + kmax.toFixed(2) + " eV" : "too little: no electrons", bx, base + 34);
+  c.fillStyle = "#eef2f8"; c.font = "11px Segoe UI,sans-serif"; sharp.text(c, E.toFixed(2) + " eV", bx, base + 14); sharp.text(c, "φ " + phi + " eV", bx + 70, base + 14); c.fillStyle = kmax > 0 ? "#8ac6ff" : "#ff8a70"; c.font = "600 12px Segoe UI,sans-serif"; sharp.text(c, kmax > 0 ? "KE max " + kmax.toFixed(2) + " eV" : "too little: no electrons", bx, base + 34);
 }
 function step(dt) {
   const G = geo(), E = HC / nm, kmax = E - METALS[metal].phi;
