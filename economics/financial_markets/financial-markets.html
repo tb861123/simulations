@@ -1040,6 +1040,80 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
      BUBBLES      speculators who buy because prices are rising push prices
                   away from their fundamental value; the bubble later bursts.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
+/* A drawn person from the waist up (appearance only): shaded shoulders in a shirt colour, neck, head and hair.
+   Drawn once for each size and colour and then copied. (x, y) is the middle of the shoulders' base; s is the
+   height of the figure; k picks one of four skin tones and hair styles. */
+const SKINS = ["#e0ac85", "#8d5a3b", "#c68b63", "#f1c9a5"], HAIRS = ["#3b2a1f", "#1b1410", "#6b4a2b", "#b07a3a"];
+function bust(c, x, y, s, shirt, k = 0, a = 1) {
+  k = ((k % 4) + 4) % 4; const S = Math.round(s), W = Math.ceil(S * 0.9);
+  const im = LOOK.sprite(`bust${S}|${shirt}|${k}`, W, S + 2, (g) => { const cx = W / 2, hr = S * 0.2;
+    const sg = g.createLinearGradient(0, S * 0.45, 0, S); sg.addColorStop(0, LOOK.shade(shirt, 0.18)); sg.addColorStop(1, LOOK.shade(shirt, -0.3)); g.fillStyle = sg;
+    g.beginPath(); g.moveTo(cx - S * 0.42, S); g.quadraticCurveTo(cx - S * 0.44, S * 0.5, cx, S * 0.5); g.quadraticCurveTo(cx + S * 0.44, S * 0.5, cx + S * 0.42, S); g.closePath(); g.fill();   /* shoulders */
+    g.fillStyle = LOOK.shade(SKINS[k], -0.2); g.fillRect(cx - hr * 0.4, S * 0.38, hr * 0.8, S * 0.14);                                                                       /* neck */
+    const hg = g.createRadialGradient(cx - hr * 0.35, S * 0.27 - hr * 0.4, hr * 0.1, cx, S * 0.27, hr); hg.addColorStop(0, LOOK.shade(SKINS[k], 0.35)); hg.addColorStop(1, LOOK.shade(SKINS[k], -0.25));
+    g.fillStyle = hg; g.beginPath(); g.arc(cx, S * 0.27, hr, 0, 6.2832); g.fill();                                                                                         /* head */
+    g.fillStyle = HAIRS[k]; g.beginPath(); g.arc(cx, S * 0.25, hr * 1.04, Math.PI * 1.02, Math.PI * 1.98); g.quadraticCurveTo(cx, S * 0.2, cx - hr * 1.02, S * 0.27); g.fill();   /* hair */
+  });
+  const o = c.globalAlpha; c.globalAlpha = o * a; c.drawImage(im, x - W / 2, y - S, W, S + 2); c.globalAlpha = o;
+}
 // ---- Bonds ----
 const bondPrice = (r, n, c = 5) => { let p = 0; for (let t = 1; t <= n; t++) p += c / Math.pow(1 + r, t); return p + 100 / Math.pow(1 + r, n); };
 // ---- Bank run (200 depositors with £1 each; capital on top) ----
@@ -1070,6 +1144,9 @@ const mispricing = pts => K.sd(pts.slice(50).map(q => 100 * (q[1] - q[2]) / q[2]
 // ---------------- The page ----------------
 const DEF = { view: "bond", r: 0.04, n: 10, coupon: 5, reserve: 0.1, capital: 0.08, rumour: 0.05, lolr: false, insured: 0, bailout: 0, share: 0.4 };
 const P = Object.assign({}, DEF); let seed = 1, run = null, step = 0, mh = null, mk = null, mt = 0;
+// a small bank icon (pediment and columns) in a colour from the green-to-red scale, drawn once per hue
+const bankTile = hue => LOOK.sprite(`btile${hue}`, 20, 20, g => { const col = `hsl(${hue},65%,50%)`; const gr = g.createLinearGradient(0, 0, 0, 20); gr.addColorStop(0, LOOK.shade(col, 0.25)); gr.addColorStop(1, LOOK.shade(col, -0.25)); g.fillStyle = gr; LOOK.rr(g, 0, 0, 20, 20, 4); g.fill();
+  g.fillStyle = "rgba(255,255,255,.8)"; g.beginPath(); g.moveTo(3, 7); g.lineTo(10, 3); g.lineTo(17, 7); g.closePath(); g.fill(); for (let k = 0; k < 3; k++) g.fillRect(5 + k * 4, 8, 2, 7); g.fillRect(3, 15, 14, 2); });
 const ui = K.app({
   title: "Banks, Bonds and Financial Markets", subject: "Economics",
   blurb: "Bond prices and interest rates, a bank run and the lender of last resort, moral hazard from bailouts, and speculative bubbles",
@@ -1146,7 +1223,8 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function WRAP(c, s, x, y, maxW, lh = 15, col = "#8fa0bf", f = "11.5px") { c.font = f + " Segoe UI,sans-serif"; let line = ""; for (const wd of s.split(" ")) { if (c.measureText(line + wd).width > maxW && line) { TX(c, line, x, y, col, "left", f); y += lh; line = ""; } line += wd + " "; } TX(c, line, x, y, col, "left", f); return y + lh; }
-function person(c, x, y, s, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y - s * 1.1, s * 0.55, 0, 6.3); c.fill(); c.beginPath(); c.ellipse(x, y + s * 0.2, s * 0.7, s * 0.8, 0, Math.PI, 0); c.fill(); }
+// one person: a drawn figure from the waist up, shirt in the given colour
+function person(c, x, y, s, col) { bust(c, x, y + s * 0.9, s * 3, col, Math.round(x / 5) + Math.round(y / 7)); }
 function draw(dt) {
   const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h);
   if (P.view === "bond") { const p = bondPrice(P.r, P.n), y = 5 / p; TX(c, `A ${P.n}-year bond: £5 a year, then £100 back at the end`, 24, 34, "#eef2f8", "left", "600 15px");
@@ -1159,7 +1237,7 @@ function draw(dt) {
   } else if (P.view === "bank") { if (!run) return; step = Math.min(run.path.length - 1, step + (dt || 0.016) * 1.5); const k = Math.floor(step), st = run.path[k], nOut = Math.round(st.f * 200);
     TX(c, "The bank and its depositors", 24, 34, "#eef2f8", "left", "600 15px");
     // bank building
-    const bx = w * 0.36, by = 70; c.fillStyle = st.failed ? "#5a2a33" : "#3a4a6b"; c.fillRect(bx, by + 30, 160, 140); c.beginPath(); c.moveTo(bx - 10, by + 30); c.lineTo(bx + 80, by); c.lineTo(bx + 170, by + 30); c.fill(); for (let i = 0; i < 4; i++) { c.fillStyle = "#8fa0bf"; c.fillRect(bx + 15 + i * 38, by + 45, 10, 110); }
+    const bx = w * 0.36, by = 70; LOOK.shadow(c, bx, by + 30, 160, 140, 2, { blur: 14, dy: 8 }); { const bg2 = c.createLinearGradient(0, by + 30, 0, by + 170); bg2.addColorStop(0, st.failed ? "#6a3a43" : "#4a5a7b"); bg2.addColorStop(1, st.failed ? "#3a1a23" : "#2a3a5b"); c.fillStyle = bg2; } c.fillRect(bx, by + 30, 160, 140); c.fillStyle = st.failed ? "#5a2a33" : "#3a4a6b";   /* the bank building, lit from above */ c.beginPath(); c.moveTo(bx - 10, by + 30); c.lineTo(bx + 80, by); c.lineTo(bx + 170, by + 30); c.fill(); for (let i = 0; i < 4; i++) { const cg = c.createLinearGradient(bx + 15 + i * 38, 0, bx + 25 + i * 38, 0); cg.addColorStop(0, "#c9d4ea"); cg.addColorStop(1, "#6a7898"); c.fillStyle = cg; c.fillRect(bx + 15 + i * 38, by + 45, 10, 110); }   /* round stone columns */
     TX(c, st.failed ? "BANK FAILED" : "BANK", bx + 80, by + 190, st.failed ? "#ff6b81" : "#cfd8ea", "center", "600 13px");
     // depositors: those still trusting (inside, blue) and those queuing to withdraw (outside, red)
     for (let i = 0; i < 200; i++) { const out = i < nOut, col = out ? "#ff6b81" : run.ins[i] ? "#7ee787" : "#5ad1ff"; let x, y; if (out) { x = bx + 185 + (i % 14) * 11; y = by + 175 - Math.floor(i / 14) * 12; } else { const j = i - nOut; x = 30 + (j % 18) * 12; y = h - 20 - Math.floor(j / 18) * 14; } person(c, x, y, 4, col); }
@@ -1170,7 +1248,7 @@ function draw(dt) {
     c.fillStyle = "#c4a1ff"; c.fillRect(sx + 90, sy, 60, Lb * scl); if (st.equity > 0) { c.fillStyle = "#ffd166"; c.fillRect(sx + 90, sy + Lb * scl, 60, st.equity * scl); } TX(c, "deposits + capital", sx + 120, sy + (Lb + Math.max(0, st.equity)) * scl + 14, "#aab6cc", "center", "11px");
     TX(c, `cash £${st.R.toFixed(0)}`, sx - 4, sy + 10, "#7ee787", "right", "10.5px"); TX(c, `loans £${st.L.toFixed(0)}`, sx - 4, sy + st.R * scl + 14, "#5ad1ff", "right", "10.5px"); TX(c, `capital £${st.equity.toFixed(0)}`, sx + 120, sy + (Lb + Math.max(0, st.equity)) * scl + 30, st.equity < 0 ? "#ff6b81" : "#ffd166", "center", "10.5px");
   } else if (P.view === "hazard") { TX(c, "200 banks choosing how much to lend riskily", 24, 34, "#eef2f8", "left", "600 15px"); const r = K.rng(seed * 31 + 1);
-    for (let b = 0; b < 200; b++) { const x = bankChoice(P.bailout, 0.6 * r.gauss()), gx = 30 + (b % 20) * 26, gy = 60 + Math.floor(b / 20) * 26; c.fillStyle = `hsl(${120 - 120 * x},65%,50%)`; c.fillRect(gx, gy, 20, 20); }
+    for (let b = 0; b < 200; b++) { const x = bankChoice(P.bailout, 0.6 * r.gauss()), gx = 30 + (b % 20) * 26, gy = 60 + Math.floor(b / 20) * 26; c.drawImage(bankTile(Math.round((120 - 120 * x) / 6) * 6), gx, gy, 20, 20); }   /* each bank, coloured green (safe) to red (risky) */
     let tx = 30 + 20 * 26 + 20, ty = 70; TX(c, "green: safe lending · red: risky lending", tx, ty, "#8fa0bf", "left", "11.5px"); ty += 26;
     TX(c, `Chance of a bailout: ${(100 * P.bailout).toFixed(0)}%`, tx, ty, "#cfd8ea", "left", "13px"); ty += 22; TX(c, `Average risky share: ${(100 * mh.risky).toFixed(0)}%`, tx, ty, "#ffd166", "left", "600 14px"); ty += 22; TX(c, `Banks failing over 10 years: ${mh.fails}`, tx, ty, "#ff6b81", "left", "13px"); ty += 22; TX(c, `Cost to taxpayers: £${mh.cost.toFixed(0)} million`, tx, ty, "#cfd8ea", "left", "13px"); ty += 30;
     WRAP(c, P.bailout > 0.5 ? "Depositors expect to be rescued, so they do not charge risky banks more. Shareholders keep the profits in good years; taxpayers pay in crashes." : "Depositors expect to lose money if the bank fails, so they demand higher interest from risky banks: most banks stay safe.", tx, ty, w - tx - 20, 16, "#aab6cc", "12px");

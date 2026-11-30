@@ -16,6 +16,80 @@
                     be paid for in foreign currency: a FOREIGN CURRENCY GAP.
    The Human Development Index (HDI) combines income, health and education.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
+/* A drawn person from the waist up (appearance only): shaded shoulders in a shirt colour, neck, head and hair.
+   Drawn once for each size and colour and then copied. (x, y) is the middle of the shoulders' base; s is the
+   height of the figure; k picks one of four skin tones and hair styles. */
+const SKINS = ["#e0ac85", "#8d5a3b", "#c68b63", "#f1c9a5"], HAIRS = ["#3b2a1f", "#1b1410", "#6b4a2b", "#b07a3a"];
+function bust(c, x, y, s, shirt, k = 0, a = 1) {
+  k = ((k % 4) + 4) % 4; const S = Math.round(s), W = Math.ceil(S * 0.9);
+  const im = LOOK.sprite(`bust${S}|${shirt}|${k}`, W, S + 2, (g) => { const cx = W / 2, hr = S * 0.2;
+    const sg = g.createLinearGradient(0, S * 0.45, 0, S); sg.addColorStop(0, LOOK.shade(shirt, 0.18)); sg.addColorStop(1, LOOK.shade(shirt, -0.3)); g.fillStyle = sg;
+    g.beginPath(); g.moveTo(cx - S * 0.42, S); g.quadraticCurveTo(cx - S * 0.44, S * 0.5, cx, S * 0.5); g.quadraticCurveTo(cx + S * 0.44, S * 0.5, cx + S * 0.42, S); g.closePath(); g.fill();   /* shoulders */
+    g.fillStyle = LOOK.shade(SKINS[k], -0.2); g.fillRect(cx - hr * 0.4, S * 0.38, hr * 0.8, S * 0.14);                                                                       /* neck */
+    const hg = g.createRadialGradient(cx - hr * 0.35, S * 0.27 - hr * 0.4, hr * 0.1, cx, S * 0.27, hr); hg.addColorStop(0, LOOK.shade(SKINS[k], 0.35)); hg.addColorStop(1, LOOK.shade(SKINS[k], -0.25));
+    g.fillStyle = hg; g.beginPath(); g.arc(cx, S * 0.27, hr, 0, 6.2832); g.fill();                                                                                         /* head */
+    g.fillStyle = HAIRS[k]; g.beginPath(); g.arc(cx, S * 0.25, hr * 1.04, Math.PI * 1.02, Math.PI * 1.98); g.quadraticCurveTo(cx, S * 0.2, cx - hr * 1.02, S * 0.27); g.fill();   /* hair */
+  });
+  const o = c.globalAlpha; c.globalAlpha = o * a; c.drawImage(im, x - W / 2, y - S, W, S + 2); c.globalAlpha = o;
+}
 const PRE = {
   copper: { name: "Copper exporter", s: 0.12, cshare: 0.35, edu: 0.025, d: 0.4, open: 0.3, aid: 0.04, eff: 0.5, H0: 0.2, note: "a mining economy like Zambia in the 1970s–2000s: copper is most of its exports" },
   garment: { name: "Garment maker", s: 0.2, cshare: 0.05, edu: 0.03, d: 0.85, open: 0.7, aid: 0.02, eff: 0.6, H0: 0.25, note: "a labour-intensive manufacturer like Bangladesh since the 1990s" },
@@ -139,19 +213,20 @@ function rerun() { run = country(P, K.rng(seed * 104729 + 7)); }
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
-function person(c, x, y, s, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y - s * 1.1, s * 0.55, 0, 6.3); c.fill(); c.beginPath(); c.ellipse(x, y + s * 0.2, s * 0.7, s * 0.8, 0, Math.PI, 0); c.fill(); }
+// one person: a drawn figure from the waist up, shirt in the given colour
+function person(c, x, y, s, col) { bust(c, x, y + s * 0.9, s * 3, col, Math.round(x / 5) + Math.round(y / 7)); }
 function draw() {
   const c = cv.ctx, w = cv.w, h = cv.h, adv = ui.level === "adv"; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); if (!run) return;
   const k = Math.min(50, Math.floor(yr)), R = run[k];
   // sky turns from dusty to clearer as income grows; the ground
-  const top = 60, gy = h * 0.62; c.fillStyle = "#121a30"; c.fillRect(0, top, w, gy - top); c.fillStyle = "#1d2a1a"; c.fillRect(0, gy, w, h - gy);
+  const top = 60, gy = h * 0.62; { const sk = c.createLinearGradient(0, top, 0, gy); sk.addColorStop(0, "#101a32"); sk.addColorStop(1, "#24365a"); c.fillStyle = sk; c.fillRect(0, top, w, gy - top); const gg = c.createLinearGradient(0, gy, 0, h); gg.addColorStop(0, "#2a3d24"); gg.addColorStop(1, "#141e12"); c.fillStyle = gg; c.fillRect(0, gy, w, h - gy); }   /* sky and land */
   TX(c, `${PRE[P.pre].name}: year ${k}`, 20, 30, "#eef2f8", "left", "600 16px"); TX(c, `income per head $${R.pc.toFixed(0)} · HDI ${R.hdi.toFixed(3)} · population ${R.L.toFixed(1)} million`, 20, 50, "#aab6cc", "left", "12.5px");
   // the village (farms) on the left, the city (factories) in the middle, the mine on the right; each person = 1% of the population
   const vx = 20, vw = w * 0.32, cx = vx + vw + 20, cw = w * 0.36, mx = cx + cw + 20, mw = w - mx - 20, nAg = Math.round(100 * R.Lag / R.L), nInd = 100 - nAg;
-  c.fillStyle = "#3d5a2a"; for (let i = 0; i < 4; i++) c.fillRect(vx + i * vw / 4 + 4, gy + 10, vw / 4 - 8, 30); TX(c, "Village: farming", vx, gy - 8 - 5 * 14, "#7ee787", "left", "600 12px");
+  for (let i = 0; i < 4; i++) { const fx = vx + i * vw / 4 + 4, fw = vw / 4 - 8; LOOK.card(c, fx, gy + 10, fw, 30, { r: 3, fill: "#4a6a30", blur: 4, dy: 2, gloss: false }); c.strokeStyle = "rgba(0,0,0,.2)"; for (let fy = gy + 14; fy < gy + 38; fy += 4) { c.beginPath(); c.moveTo(fx + 2, fy); c.lineTo(fx + fw - 2, fy); c.stroke(); } }   /* ploughed fields */ TX(c, "Village: farming", vx, gy - 8 - 5 * 14, "#7ee787", "left", "600 12px");
   for (let i = 0; i < nAg; i++) { person(c, vx + 10 + (i % 14) * (vw - 20) / 14, gy - 4 - Math.floor(i / 14) * 14, 4.2, i < 35 ? "#ffd166" : "#9a8a55"); }
   // factories grow with industrial output
-  const nf = Math.max(1, Math.min(12, Math.round(2 + 10 * R.Lind / R.L))); for (let i = 0; i < nf; i++) { const fx = cx + (i % 6) * cw / 6, fyb = gy - (i >= 6 ? 70 : 0), fh = 34 + 6 * (i % 3); c.fillStyle = "#4a5577"; c.fillRect(fx + 4, fyb - fh, cw / 6 - 10, fh); c.fillRect(fx + cw / 6 - 16, fyb - fh - 16, 7, 16); c.fillStyle = R.surplus ? "#8fa0bf" : "#ffd166"; c.fillRect(fx + 9, fyb - fh + 8, 6, 6); }
+  const nf = Math.max(1, Math.min(12, Math.round(2 + 10 * R.Lind / R.L))); for (let i = 0; i < nf; i++) { const fx = cx + (i % 6) * cw / 6, fyb = gy - (i >= 6 ? 70 : 0), fh = 34 + 6 * (i % 3); LOOK.card(c, fx + 4, fyb - fh, cw / 6 - 10, fh, { r: 2, fill: "#4f5b80", blur: 5, dy: 3 }); c.fillStyle = "#6a7698"; c.fillRect(fx + cw / 6 - 16, fyb - fh - 16, 7, 16);   /* a factory and its chimney */ c.fillStyle = R.surplus ? "#8fa0bf" : "#ffd166"; c.fillRect(fx + 9, fyb - fh + 8, 6, 6); }
   TX(c, "City: factories", cx, gy - 8 - 160, "#5ad1ff", "left", "600 12px");
   for (let i = 0; i < nInd; i++) person(c, cx + 8 + (i % 18) * (cw - 16) / 18, gy + 18 + Math.floor(i / 18) * 13, 4, "#5ad1ff");
   // the mine and the commodity price
