@@ -133,7 +133,19 @@ function makeStars() { stars = []; for (let i = 0; i < 1400; i++) { const bulge 
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 // ---------------- Artwork (look only: none of this changes the model) ----------------
 // A deep-sky background and a lumpy, faint halo picture are painted ONCE with K.fx.sprite. Stars are
 // stamped as tiny glows and added together ("lighter"), so crowded regions glow brighter, as in a photo.
@@ -143,9 +155,11 @@ function skyArt(w, h) { return K.fx.sprite("dm-sky|" + w + "|" + h, w, h, g => {
   for (let i = 0; i < 320; i++) { g.fillStyle = `rgba(${215 + 40 * hashX(i)},225,255,${(0.12 + 0.5 * hashX(i * 7)).toFixed(2)})`; g.beginPath(); g.arc(hashX(i * 3) * w, hashX(i * 11) * h, hashX(i * 5) > 0.95 ? 1.3 : 0.6, 0, 6.3); g.fill(); } }); }
 const haloArt = K.fx.sprite("dm-halo", 300, 300, g => { const gr = g.createRadialGradient(150, 150, 0, 150, 150, 150); gr.addColorStop(0, "rgba(120,90,200,0.28)"); gr.addColorStop(1, "rgba(120,90,200,0)"); g.fillStyle = gr; g.fillRect(0, 0, 300, 300);
   for (let i = 0; i < 50; i++) { const a = hashX(i) * 6.283, d = 140 * Math.sqrt(hashX(i + 3)), r = 15 + 25 * hashX(i + 5), n = g.createRadialGradient(150 + d * Math.cos(a), 150 + d * Math.sin(a), 0, 150 + d * Math.cos(a), 150 + d * Math.sin(a), r); n.addColorStop(0, "rgba(150,110,230,0.06)"); n.addColorStop(1, "rgba(150,110,230,0)"); g.fillStyle = n; g.fillRect(0, 0, 300, 300); } });
+let span = null;   // how many kpc fill the face-on view: glides (K.tween) to the new galaxy's size instead of jumping
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(skyArt(w, h), 0, 0, w, h);
-  const cx = w * 0.3, cy = h * 0.45, sc = Math.min(w * 0.27, h * 0.4) / Math.max(10, Gx.rmax * 0.6);
+  const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(skyArt(w, h), 0, 0, w, h); lab.begin();
+  const kpc = Math.max(10, Gx.rmax * 0.6); if (!span) span = K.tween(kpc, { time: 0.6 });
+  const cx = w * 0.3, cy = h * 0.45, sc = Math.min(w * 0.27, h * 0.4) / span.to(kpc).value;
   if (Gx.halo.on && !P.mond) { const hr = Gx.rmax * sc * 1.2; c.drawImage(haloArt, cx - hr, cy - hr, 2 * hr, 2 * hr); TX(c, "dark halo (invisible: shown faintly)", cx, cy + Gx.rmax * sc * 1.2 - 6, "#9b7fe0", "center", "11px"); }
   // the bulge's warm glow, then every star as a small glow (old yellow stars in the bulge, young blue ones in the disc)
   K.fx.stamp(c, K.fx.glow("#ffd9a0", Math.max(4, Gx.ba * sc * 0.8), { halo: 3, core: 0.5 }), cx, cy, 0.8);
@@ -163,6 +177,7 @@ function draw() {
   for (let i = -40; i <= 40; i++) { const R = Gx.rmax * i / 40, v = Math.sign(R) * vModel(Math.abs(R) + 0.01, Gx), dl = 656.3 * v / 3e5, y = sy + sh / 2 - dl / 1.0 * sh / 2; K.fx.stamp(c, K.fx.glow("#ff5d6c", 1.8, { halo: 2.2 }), ex + ew / 2 + R * es, y); }
   c.strokeStyle = "rgba(255,255,255,0.25)"; c.beginPath(); c.moveTo(ex, sy + sh / 2); c.lineTo(ex + ew, sy + sh / 2); c.stroke();
   TX(c, "slit spectrum: Hα (656.3 nm),", ex, sy + sh + 16, "#aab6cc", "left", "11px"); TX(c, "shifted by Δλ = λv/c (±1 nm shown)", ex, sy + sh + 30, "#aab6cc", "left", "11px");
+  lab.end();
 }
 
 // ---------------- Charts ----------------

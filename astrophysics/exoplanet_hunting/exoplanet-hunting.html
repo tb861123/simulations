@@ -1330,7 +1330,19 @@ function set() { setPreset("hotj"); }
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, { title: "Light curve: brightness against time", xLabel: "days", yLabel: "relative brightness" }), chB = K.chart(ui.dock, {});
-const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. T() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 const PCOL = ["#ffd166", "#6fb1ff", "#c58cff"];
 // ---------------- Artwork (look only: none of this changes the model) ----------------
 // The starfield, the star's disc (darker towards its edge, "limb darkening", with a mottled surface) and a
@@ -1350,8 +1362,9 @@ function starDisc(col, R) { return K.fx.sprite("eh-star|" + col + "|" + Math.rou
 const scopeArt = K.fx.sprite("eh-scope", 90, 50, g => { g.translate(45, 25); g.rotate(-0.35);
   g.fillStyle = "#2a3c66"; g.fillRect(-40, -8, 22, 16); g.fillRect(18, -8, 22, 16); g.strokeStyle = "rgba(150,180,255,0.5)"; for (const x0 of [-40, 18]) for (let k = 1; k < 4; k++) { g.beginPath(); g.moveTo(x0 + k * 5.5, -8); g.lineTo(x0 + k * 5.5, 8); g.stroke(); }
   const tg = g.createLinearGradient(0, -9, 0, 9); tg.addColorStop(0, "#e8ecf2"); tg.addColorStop(1, "#8a92a0"); g.fillStyle = tg; g.fillRect(-16, -9, 32, 18); g.fillStyle = "#c9a24a"; g.fillRect(-18, -10, 5, 20); g.fillStyle = "#111"; g.beginPath(); g.ellipse(16, 0, 3, 8, 0, 0, 6.3); g.fill(); });
+let topScale = null;   // the top view's scale (AU to the edge), gliding (K.tween) when planets are switched on or off
 function draw() {
-  const c = cv.ctx, w = cv.w, h = cv.h, st = sys.star; c.drawImage(skyArt(w, h), 0, 0, w, h);
+  const c = cv.ctx, w = cv.w, h = cv.h, st = sys.star; c.drawImage(skyArt(w, h), 0, 0, w, h); lab.begin();
   // left: the star seen from Earth, with planets crossing its face (sizes to scale with the star)
   const cx = w * 0.25, cy = h * 0.48, Rs = Math.min(w * 0.18, h * 0.32), vr = rv(t, sys), shift = K.clamp(vr / 150, -1, 1);
   const scol = st.T > 7000 ? "#bcd4ff" : st.T > 5000 ? "#ffe9b0" : st.T > 3000 ? "#ffb070" : "#ff7a50";
@@ -1361,7 +1374,7 @@ function draw() {
   sys.planets.forEach((pl, i) => { if (!pl.on) return; const a = aAU(pl.P, st.M), ph = 2 * Math.PI * ((t - pl.t0) / pl.P), aR = a / (st.R * RSUN_AU), x = Math.sin(ph) * aR, z = Math.cos(ph), y = aR * Math.cos(sys.inc * Math.PI / 180) * Math.cos(ph); if (z < 0 || Math.abs(x) > 3) return; const pr = Math.max(1.5, pl.R * REARTH_RSUN / st.R * Rs); c.fillStyle = "#000"; c.beginPath(); c.arc(cx + x * Rs, cy + y * Rs, pr, 0, 6.3); c.fill(); c.strokeStyle = PCOL[i]; c.lineWidth = 1; c.stroke(); c.strokeStyle = "rgba(255,240,220,0.35)"; c.beginPath(); c.arc(cx + x * Rs, cy + y * Rs, pr + 1.2, 0, 6.3); c.stroke(); });   /* a thin lit ring: starlight through the planet's atmosphere */
   T(c, `${st.name} seen from Earth`, cx, cy + Rs + 24, "#eef2f8", "center", "600 12.5px"); T(c, vr > 1 ? "moving away: light red-shifted" : vr < -1 ? "moving towards us: blue-shifted" : "", cx, cy + Rs + 42, "#aab6cc", "center", "11.5px");
   // right: top view with the habitable zone
-  const ox = w * 0.72, oy = h * 0.48, maxA = Math.max(...sys.planets.filter(p => p.on).map(p => aAU(p.P, st.M)), 0.01) * 1.3, sc = Math.min(w * 0.25, h * 0.4) / maxA, [h1, h2] = hz(st);
+  const ox = w * 0.72, oy = h * 0.48, maxA = Math.max(...sys.planets.filter(p => p.on).map(p => aAU(p.P, st.M)), 0.01) * 1.3, sc = Math.min(w * 0.25, h * 0.4) / (topScale ? topScale.to(maxA) : (topScale = K.tween(maxA, { time: 0.5 }))).value, [h1, h2] = hz(st);
   const edge = Math.min(w * 0.25, h * 0.4); c.save(); c.beginPath(); c.rect(ox - edge - 4, oy - edge - 4, 2 * edge + 8, 2 * edge + 8); c.clip(); c.fillStyle = "rgba(127,227,160,0.15)"; c.beginPath(); c.arc(ox, oy, h2 * sc, 0, 6.3); c.moveTo(ox + h1 * sc, oy); c.arc(ox, oy, h1 * sc, 0, 6.3, true); c.fill(); c.restore();
   T(c, h1 * sc > edge ? `habitable zone: further out (${h1.toPrecision(2)}–${h2.toPrecision(2)} AU)` : "green: habitable zone", ox, oy + edge + 36, "#7fe3a0", "center", "11px");
   K.fx.stamp(c, K.fx.glow(scol, 4.5, { halo: 4 }), ox, oy);
@@ -1370,6 +1383,7 @@ function draw() {
   c.drawImage(scopeArt, 14, h - 64);   // the telescope watching the star (decoration)
   K.fx.vignette(c, w, h, 0.3);
   T(c, `day ${t.toFixed(1)} of ${P.days}`, 20, 30, "#eef2f8", "left", "600 14px");
+  lab.end();
 }
 
 // ---------------- The loop ----------------
