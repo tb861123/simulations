@@ -1434,15 +1434,37 @@ function paintTissue(x, w, h) {
   const br = (bx, by, a, len, wd, d, col) => { if (d > 4) return; const ex = bx + Math.cos(a) * len, ey = by + Math.sin(a) * len; x.strokeStyle = col; x.lineWidth = wd; x.beginPath(); x.moveTo(bx, by); x.lineTo(ex, ey); x.stroke(); for (const s of [-0.5, 0.5]) br(ex, ey, a + s + (rr() - 0.5) * 0.3, len * 0.7, wd * 0.7, d + 1, col); };
   br(w * 0.45, 0, Math.PI, w * 0.16, 2.2, 0, "rgba(232,62,62,0.28)"); br(-w * 0.45, 0, 0, w * 0.16, 2.2, 0, "rgba(72,112,232,0.28)");
 }
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
 const cv = ui.canvas(() => { });
+stageLabels(cv);   // sharp text labels over the stage (K.labels)
 const RED = [232, 62, 62], BLUE = [72, 112, 232], mix = f => `rgb(${RED.map((r, i) => Math.round(BLUE[i] + (r - BLUE[i]) * f)).join()})`;
 const oxy = (k, x) => k === "la" || k === "lv" || k === "pv" ? 1 : k === "sa" ? (x < 0.72 ? 1 : 1 - (x - 0.72) / 0.28) : k === "pa" ? (x < 0.62 ? 0 : (x - 0.62) / 0.38) : 0;
-function draw() {
+function draw() { labFrame(cv);   // a new frame of stage labels
   const c = cv.ctx, w = cv.w, h = cv.h, S = Math.min(h / 4.62, w / 6.2), cx = w * 0.47, cy = h * 0.548, X = x => cx + x * S, Y = y => cy + y * S, q = [0, 0, 0, 0], Vv = circ.V, Pr = circ.Pr, Q = circ.Q;
   // background: a dark gradient with soft out-of-focus blobs for depth (painted once per size)
   c.drawImage(K.fx.sprite("hbg|" + w + "x" + h, w, h, (x) => { const g = x.createRadialGradient(w * 0.47, h * 0.5, 20, w * 0.47, h * 0.5, Math.hypot(w, h) * 0.6); g.addColorStop(0, "#111526"); g.addColorStop(1, "#05070d"); x.fillStyle = g; x.fillRect(0, 0, w, h); paintBokeh(x, 0, 0, w, h, 40, "200,120,140", 4); }), 0, 0, w, h);
   // the lungs and the body, each drawn as one bed of fine vessels
-  const bed = (x, y, rx, ry, label, col) => { const W = 2 * rx * S, H = 2 * ry * S, art = col === "lungs" ? K.fx.sprite("lungs|" + Math.round(W), W, H * 1.5, (q, a, b) => { q.translate(a / 2, b / 2); paintLungs(q, a, b); }) : K.fx.sprite("tissue|" + Math.round(W), W, H, (q, a, b) => { q.translate(a / 2, b / 2); paintTissue(q, a, b); }); c.drawImage(art, X(x) - art.cw / 2, Y(y) - art.ch / 2, art.cw, art.ch); c.fillStyle = "rgba(220,228,245,.75)"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(label, X(x), Y(y) + 4); };
+  const bed = (x, y, rx, ry, label, col) => { const W = 2 * rx * S, H = 2 * ry * S, art = col === "lungs" ? K.fx.sprite("lungs|" + Math.round(W), W, H * 1.5, (q, a, b) => { q.translate(a / 2, b / 2); paintLungs(q, a, b); }) : K.fx.sprite("tissue|" + Math.round(W), W, H, (q, a, b) => { q.translate(a / 2, b / 2); paintTissue(q, a, b); }); c.drawImage(art, X(x) - art.cw / 2, Y(y) - art.ch / 2, art.cw, art.ch); c.fillStyle = "rgba(220,228,245,.75)"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, label, X(x), Y(y) + 4); };
   bed(0, -2.05, 1.05, 0.34, "LUNGS: oxygen in, carbon dioxide out", "lungs"); bed(0, 1.62, 1.2, 0.3, "BODY: oxygen delivered to the tissues", "body");
   // the vessels as tubes
   c.lineCap = "round"; c.lineJoin = "round";
@@ -1464,23 +1486,23 @@ function draw() {
   if (ui.level === "adv") { const a = circ.activation(), tv = circ.tc - a.pr, lit = (on) => on ? "#fff7b0" : "rgba(255,240,150,.25)"; c.lineWidth = 2; c.strokeStyle = lit(circ.tc < 0.09); c.beginPath(); c.moveTo(X(-0.78), Y(-0.7)); c.quadraticCurveTo(X(-0.4), Y(-0.75), X(-0.03), Y(-0.1)); c.stroke();
     c.strokeStyle = lit(tv > -0.03 && tv < 0.07); c.beginPath(); c.moveTo(X(-0.03), Y(-0.1)); c.lineTo(X(0.02), Y(0.72)); c.moveTo(X(0.02), Y(0.72)); c.quadraticCurveTo(X(-0.5), Y(0.8), X(-0.75), Y(0.2)); c.moveTo(X(0.02), Y(0.72)); c.quadraticCurveTo(X(0.55), Y(0.85), X(0.72), Y(0.2)); c.stroke();
     c.fillStyle = lit(circ.tc < 0.06); c.beginPath(); c.arc(X(-0.78), Y(-0.7), 5, 0, 6.3); c.fill(); c.fillStyle = lit(circ.tc > 0.06 && tv < 0.02); c.beginPath(); c.arc(X(-0.03), Y(-0.1), 5, 0, 6.3); c.fill();
-    c.fillStyle = "rgba(255,247,176,.85)"; c.font = "10.5px Segoe UI,sans-serif"; c.textAlign = "right"; c.fillText("SAN", X(-0.84), Y(-0.74)); c.textAlign = "left"; c.fillText("AVN", X(0.03), Y(-0.14)); }
+    c.fillStyle = "rgba(255,247,176,.85)"; c.font = "10.5px Segoe UI,sans-serif"; c.textAlign = "right"; putText(c, "SAN", X(-0.84), Y(-0.74)); c.textAlign = "left"; putText(c, "AVN", X(0.03), Y(-0.14)); }
   // blood
   for (const p of parts) { along(p.k, p.x, q); const L = Math.hypot(q[2], q[3]) || 1, wd = (p.k === "lv" || p.k === "rv" ? 0.15 : p.k === "la" || p.k === "ra" ? 0.13 : p.k === "sv" ? 0.1 : 0.075) * S * (p.k === "sa" && p.x > 0.75 || p.k === "pa" && p.x > 0.65 ? 2.6 : 1); K.fx.stamp(c, K.fx.ball(mix(Math.round(oxy(p.k, p.x) * 8) / 8), 2.4, { shadow: 0 }), X(q[0]) - q[3] / L * p.off * wd, Y(q[1]) + q[2] / L * p.off * wd); }      // each dot is a little shaded red cell: bright red full of oxygen, blue without
   // the valves: two flaps that swing open with the flow
   const valve = (x, y, ang, flow, name, lx, ly) => { const open = K.clamp(flow / 60, 0, 1), wd = 0.13 * S, a = ang + Math.PI / 2; c.strokeStyle = flow < -1 ? "#ffd166" : "#f4f0e6"; c.lineWidth = 2.6; for (const s of [-1, 1]) { const hx = X(x) + Math.cos(a) * wd * s, hy = Y(y) + Math.sin(a) * wd * s, th = a + Math.PI * (s > 0 ? 1 : 0) + s * open * 1.25; c.beginPath(); c.moveTo(hx, hy); c.lineTo(hx + Math.cos(th) * wd * 0.95, hy + Math.sin(th) * wd * 0.95); c.stroke(); }
-    c.fillStyle = flow < -1 ? "#ffd166" : "rgba(220,228,245,.7)"; c.font = "10.5px Segoe UI,sans-serif"; c.textAlign = lx < 0 ? "right" : "left"; c.fillText(name + (flow < -1 ? " (leaking!)" : ""), X(x + lx), Y(y + ly)); };
+    c.fillStyle = flow < -1 ? "#ffd166" : "rgba(220,228,245,.7)"; c.font = "10.5px Segoe UI,sans-serif"; c.textAlign = lx < 0 ? "right" : "left"; putText(c, name + (flow < -1 ? " (leaking!)" : ""), X(x + lx), Y(y + ly)); };
   valve(-0.52, -0.1, Math.PI / 2, Q.tv, "tricuspid valve", -0.2, 0.02); valve(0.46, -0.12, Math.PI / 2, Q.mv, "bicuspid (mitral) valve", 0.2, 0.02); valve(-0.16, -0.36, -Math.PI / 2, Q.pvv, "", 0, 0); valve(0.14, -0.34, -Math.PI / 2, Q.av, "", 0, 0);
   // labels and live pressures
-  const lab = (x, y, t, p, al) => { c.textAlign = al || "center"; c.fillStyle = "#f2f5fb"; c.font = "600 11.5px Segoe UI,sans-serif"; c.fillText(t, X(x), Y(y)); if (p != null) { c.fillStyle = "#ffd28a"; c.font = "11.5px Segoe UI,sans-serif"; c.fillText(Math.round(p) + " mmHg", X(x), Y(y) + 14); } };
+  const lab = (x, y, t, p, al) => { c.textAlign = al || "center"; c.fillStyle = "#f2f5fb"; c.font = "600 11.5px Segoe UI,sans-serif"; putText(c, t, X(x), Y(y)); if (p != null) { c.fillStyle = "#ffd28a"; c.font = "11.5px Segoe UI,sans-serif"; putText(c, Math.round(p) + " mmHg", X(x), Y(y) + 14); } };
   lab(-0.6, -0.48, "right atrium", Pr.ra); lab(0.58, -0.5, "left atrium", Pr.la); lab(-0.42, 0.2, "right ventricle", Pr.rv); lab(0.38, 0.2, "left ventricle", Pr.lv);
   lab(1.02, -1.38, "aorta", Pr.sa, "left"); lab(-1.2, -1.42, "pulmonary artery", Pr.pa, "right"); lab(1.3, -1.9, "pulmonary vein", null, "left"); lab(-2.2, -0.2, "vena cava", null, "right"); lab(2.2, -0.2, "arteries", null, "left"); lab(-2.2, 0.9, "veins", Pr.sv, "right");
-  c.fillStyle = "rgba(200,210,230,.55)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("Seen from the front: the heart's right side is on your left.", 12, h - 10);
+  c.fillStyle = "rgba(200,210,230,.55)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; putText(c, "Seen from the front: the heart's right side is on your left.", 12, h - 10);
   // the ECG, like a hospital monitor
   const ex = w - 262, ey = h - 84, ew = 250, eh = 72; c.fillStyle = "rgba(4,10,8,.85)"; c.strokeStyle = "#1f4a38"; c.lineWidth = 1; c.beginPath(); c.roundRect(ex, ey, ew, eh, 8); c.fill(); c.stroke(); c.strokeStyle = "#58f0a0"; c.lineWidth = 1.6; c.beginPath(); const t1 = circ.t; ecg.forEach((e, i) => { const px = ex + ew - 6 - (t1 - e[0]) / 3 * (ew - 12), py = ey + eh * 0.68 - e[1] * eh * 0.5; i ? c.lineTo(px, py) : c.moveTo(px, py); }); c.stroke();
-  c.fillStyle = "#58f0a0"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("ECG" + (ui.level === "adv" ? "  (P · QRS · T)" : ""), ex + 8, ey + 14); c.textAlign = "right"; c.fillText("♥ " + Math.round(circ.beat.hr || P.hr), ex + ew - 8, ey + 14);
+  c.fillStyle = "#58f0a0"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "left"; putText(c, "ECG" + (ui.level === "adv" ? "  (P · QRS · T)" : ""), ex + 8, ey + 14); c.textAlign = "right"; putText(c, "♥ " + Math.round(circ.beat.hr || P.hr), ex + ew - 8, ey + 14);
   K.fx.vignette(c, w, h, 0.4);
-  if (flash.s1 > 0 || flash.s2 > 0) { c.fillStyle = `rgba(255,255,255,${Math.max(flash.s1, flash.s2)})`; c.font = "600 15px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(flash.s1 > flash.s2 ? "lub" : "dub", X(0), Y(1.22)); flash.s1 -= 0.03; flash.s2 -= 0.03; }
+  if (flash.s1 > 0 || flash.s2 > 0) { c.fillStyle = `rgba(255,255,255,${Math.max(flash.s1, flash.s2)})`; c.font = "600 15px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, flash.s1 > flash.s2 ? "lub" : "dub", X(0), Y(1.22)); flash.s1 -= 0.03; flash.s2 -= 0.03; }
 }
 // a drawn ECG that keeps time with the model: P wave as the atria fire, QRS as the ventricles fire, T as they recover
 function ecgValue() { const a = circ.activation(), t = circ.tc, g = (t0, w, hh) => hh * Math.exp(-(((t - t0) / w) ** 2)); return g(0.05, 0.028, 0.12) - g(a.pr - 0.018, 0.009, 0.1) + g(a.pr, 0.011, 0.9) - g(a.pr + 0.02, 0.011, 0.2) + g(a.pr + a.Ts * 0.78, 0.05, 0.24); }

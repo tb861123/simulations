@@ -1359,9 +1359,31 @@ function shadeTube(len, th) { return K.fx.sprite("shadeTube|" + Math.round(len) 
 function channelHalf(col) { return ART.get("ch" + col, 12, (x) => { x.beginPath(); x.roundRect(-6, -19, 12, 38, 5); const g = x.createLinearGradient(-6, 0, 6, 0); g.addColorStop(0, mixCol(col, "#ffffff", 0.45)); g.addColorStop(0.45, col); g.addColorStop(1, mixCol(col, "#000000", 0.45)); x.fillStyle = g; x.fill(); x.strokeStyle = mixCol(col, "#000000", 0.5); x.lineWidth = 0.8; x.stroke(); x.strokeStyle = "rgba(255,255,255,0.35)"; x.lineWidth = 0.8; x.beginPath(); for (let k = 0; k <= 12; k++) x.lineTo(Math.sin(k * 1.6) * 2.5, -15 + k * 2.5); x.stroke(); }, 38); }
 const STOPS = [[-85, [20, 30, 90]], [-65, [38, 60, 150]], [-50, [125, 80, 215]], [-20, [255, 90, 140]], [10, [255, 180, 84]], [45, [255, 250, 205]]];
 function vcol(V) { for (let k = 1; k < STOPS.length; k++) if (V <= STOPS[k][0] || k === STOPS.length - 1) { const [v0, c0] = STOPS[k - 1], [v1, c1] = STOPS[k], t = K.clamp((V - v0) / (v1 - v0), 0, 1); return `rgb(${c0[0] + (c1[0] - c0[0]) * t | 0},${c0[1] + (c1[1] - c0[1]) * t | 0},${c0[2] + (c1[2] - c0[2]) * t | 0})`; } }
+// ---- Sharp stage text (K.labels) ----
+// Words drawn on the stage go into a layer of real web text over the canvas (K.labels), so they stay crisp when the
+// page is zoomed or projected, and fade out from under the heads-up box. The text helper still sets the canvas font,
+// so measureText keeps working for layouts. Words painted into offscreen pictures, or turned on their side, stay as
+// canvas text. Labels are only a picture: nothing the model calculates reads them.
+const LABS = new Map();                                                                  // stage drawing context -> its label layer
+function stageLabels(cv) { const lab = K.labels(cv); LABS.set(cv.ctx, { lab, cv }); return lab; }
+function labFrame(cv) { const S = LABS.get(cv.ctx); if (S) { S.lab.begin(); queueMicrotask(() => S.lab.end()); } }   // at the start of each stage drawing
+const LAB_AL = { left: "left", start: "left", center: "center", right: "right", end: "right" }, LAB_BL = { alphabetic: "alphabetic", middle: "middle", top: "top", hanging: "top", bottom: "bottom", ideographic: "bottom" };
+function labRGB(col) { let m = /^#([0-9a-f]{6})$/i.exec(col); if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255, 1]; } m = /^rgba?\(([^)]+)\)$/.exec(col); if (m) { const p = m[1].split(",").map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; } return null; }
+function putText(c, s, x, y) {
+  const S = LABS.get(c), m = c.getTransform();
+  if (!S || m.a <= 0 || m.d <= 0 || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) { c.fillText(s, x, y); return; }   // not the stage, or turned: canvas text
+  if (c.globalAlpha < 0.02) return;
+  const d = S.cv.dpr, k = m.a / d, rgb = labRGB(typeof c.fillStyle === "string" ? c.fillStyle : "#e9eef8") || [233, 238, 248, 1], a = rgb[3] * c.globalAlpha;
+  const col = a < 0.999 ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const el = S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    { font: Math.abs(k - 1) < 0.01 ? c.font : c.font.replace(/([\d.]+)px/, (_, v) => (v * k).toFixed(1) + "px"), color: col, align: LAB_AL[c.textAlign], base: LAB_BL[c.textBaseline] });
+  // dark words (on a pale part of the picture) get a pale halo instead of the default dark one
+  const sh = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 < 0.4 ? "0 0 3px rgba(255,255,255,.85)" : ""; if (el._sh !== sh) { el._sh = sh; el.style.textShadow = sh; }
+}
 const cv = ui.canvas(), SX = 80; let L = {};
+stageLabels(cv);   // sharp text labels over the stage (K.labels)
 function layout() { const w = cv.w, h = cv.h; L = { x0: 124, x1: w - 78, ya: h * 0.2, th: 9 + S.rad.value / 90, py0: h * 0.36, py1: h * 0.56, my0: h * 0.63, my1: h - 12 }; L.X = i => L.x0 + (i + .5) / NX * (L.x1 - L.x0); }
-function draw() {
+function draw() { labFrame(cv);   // a new frame of stage labels
   layout(); const c = cv.ctx, w = cv.w, h = cv.h, V = ax.V, { x0, x1, ya, th } = L, seg = (x1 - x0) / NX;
   // background: dark gradient with faint out-of-focus cells for depth (painted once per size)
   c.drawImage(K.fx.sprite("nbg|" + w + "x" + h, w, h, (x) => { const bg = x.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#0a1024"); bg.addColorStop(1, "#060912"); x.fillStyle = bg; x.fillRect(0, 0, w, h); paintBokeh(x, 0, 0, w, h * 0.35, 30, "120,140,255", 3); }), 0, 0, w, h);
@@ -1382,19 +1404,19 @@ function draw() {
     if (ax.node[i] === 0 && (i === 0 || ax.node[i - 1] !== 0)) { let j = i; while (j < NX && ax.node[j] === 0) j++; const gr = c.createLinearGradient(0, ya - th, 0, ya + th); gr.addColorStop(0, "#fff3c9"); gr.addColorStop(.5, "#e9d28f"); gr.addColorStop(1, "#b99d58"); c.fillStyle = gr; c.globalAlpha = .93; c.beginPath(); c.roundRect(x0 + i * seg + 1, ya - th * .95, (j - i) * seg - 2, th * 1.9, th * .8); c.fill(); c.globalAlpha = 1; }
     if (ax.node[i] === 2 && i % 3 === 0) { c.fillStyle = "rgba(233,210,143,.55)"; c.beginPath(); c.ellipse(x0 + i * seg, ya + (i % 2 ? -1 : 1) * th * .75, 3, 2, i, 0, 6.3); c.fill(); }
   }
-  if (ax.o.lesion) { c.fillStyle = "#ff6b81"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("damaged: myelin stripped", L.X(85), ya + th + 16); }
+  if (ax.o.lesion) { c.fillStyle = "#ff6b81"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, "damaged: myelin stripped", L.X(85), ya + th + 16); }
   // --- terminals and neurotransmitter
   c.strokeStyle = vcol(V[NX - 1]); for (const dy of [-26, 0, 26]) { c.lineWidth = 5; c.beginPath(); c.moveTo(x1, ya); c.quadraticCurveTo(x1 + 16, ya + dy * .4, x1 + 34, ya + dy); c.stroke(); c.fillStyle = vcol(V[NX - 1]); c.beginPath(); c.arc(x1 + 38, ya + dy, 7, 0, 6.3); c.fill(); K.fx.stamp(c, shadeDisc(7), x1 + 38, ya + dy); }
   if (lastTermV < 0 && V[NX - 1] >= 0) for (let k = 0; k < 45; k++) burst.push({ x: x1 + 44, y: ya + [-26, 0, 26][k % 3], vx: 1 + Math.random() * 2.2, vy: (Math.random() - .5) * 1.6, t: 1 }); lastTermV = V[NX - 1];
   burst = burst.filter(b => b.t > 0); for (const b of burst) { b.x += b.vx; b.y += b.vy; b.t -= 0.02; K.fx.stamp(c, K.fx.ball("#7ee787", 2.4, { shadow: 0 }), b.x, b.y, K.clamp(b.t, 0, 1)); }
-  c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; c.textAlign = "center"; c.fillText("cell body", SX, ya + 78); c.fillText("synapse", x1 + 36, ya + 52);
+  c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; c.textAlign = "center"; putText(c, "cell body", SX, ya + 78); putText(c, "synapse", x1 + 36, ya + 52);
   // --- electrodes and stimulator
-  [[ea, "#7ee787", "A"], [eb, "#ffb454", "B"]].forEach(([e, col, name]) => { const x = L.X(e); c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 2; c.beginPath(); c.moveTo(x, ya - th / 2 - 2); c.lineTo(x, ya - th / 2 - 30); c.stroke(); c.beginPath(); c.arc(x, ya - th / 2 - 38, 10, 0, 6.3); c.fill(); K.fx.stamp(c, shadeDisc(10), x, ya - th / 2 - 38); c.fillStyle = "#06101c"; c.font = "700 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(name, x, ya - th / 2 - 34); });
-  if (ax.stim.some(s => ax.t >= s.t0 && ax.t < s.t1 + .4)) { const s = ax.stim[ax.stim.length - 1]; c.fillStyle = "#ffe66d"; c.font = "22px Segoe UI,sans-serif"; c.fillText("⚡", L.X(s.x), ya + th / 2 + 26); }
+  [[ea, "#7ee787", "A"], [eb, "#ffb454", "B"]].forEach(([e, col, name]) => { const x = L.X(e); c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 2; c.beginPath(); c.moveTo(x, ya - th / 2 - 2); c.lineTo(x, ya - th / 2 - 30); c.stroke(); c.beginPath(); c.arc(x, ya - th / 2 - 38, 10, 0, 6.3); c.fill(); K.fx.stamp(c, shadeDisc(10), x, ya - th / 2 - 38); c.fillStyle = "#06101c"; c.font = "700 12px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, name, x, ya - th / 2 - 34); });
+  if (ax.stim.some(s => ax.t >= s.t0 && ax.t < s.t1 + .4)) { const s = ax.stim[ax.stim.length - 1]; c.fillStyle = "#ffe66d"; c.font = "22px Segoe UI,sans-serif"; putText(c, "⚡", L.X(s.x), ya + th / 2 + 26); }
   // --- voltage profile along the axon, lined up with the picture above
   const { py0, py1 } = L, PY = v => py1 - (v + 90) / 150 * (py1 - py0);
-  c.strokeStyle = "#24324f"; c.lineWidth = 1; c.setLineDash([4, 4]); for (const v of [-65, 0, 40]) { c.beginPath(); c.moveTo(x0, PY(v)); c.lineTo(x1, PY(v)); c.stroke(); c.fillStyle = "#8fa0bf"; c.textAlign = "right"; c.font = "11px Segoe UI,sans-serif"; c.fillText((v > 0 ? "+" : "") + v + " mV", x0 - 6, PY(v) + 4); } c.setLineDash([]);
-  c.textAlign = "left"; c.fillStyle = "#8fa0bf"; c.fillText("Voltage along the axon right now  (scale bar: 20 mm)", x0, py0 - 8); c.strokeStyle = "#8fa0bf"; c.beginPath(); c.moveTo(x1 - 20 * seg, py0 - 12); c.lineTo(x1, py0 - 12); c.stroke();
+  c.strokeStyle = "#24324f"; c.lineWidth = 1; c.setLineDash([4, 4]); for (const v of [-65, 0, 40]) { c.beginPath(); c.moveTo(x0, PY(v)); c.lineTo(x1, PY(v)); c.stroke(); c.fillStyle = "#8fa0bf"; c.textAlign = "right"; c.font = "11px Segoe UI,sans-serif"; putText(c, (v > 0 ? "+" : "") + v + " mV", x0 - 6, PY(v) + 4); } c.setLineDash([]);
+  c.textAlign = "left"; c.fillStyle = "#8fa0bf"; putText(c, "Voltage along the axon right now  (scale bar: 20 mm)", x0, py0 - 8); c.strokeStyle = "#8fa0bf"; c.beginPath(); c.moveTo(x1 - 20 * seg, py0 - 12); c.lineTo(x1, py0 - 12); c.stroke();
   const grd = c.createLinearGradient(0, py0, 0, py1); grd.addColorStop(0, "rgba(255,180,84,.5)"); grd.addColorStop(1, "rgba(90,140,255,.04)");
   c.beginPath(); c.moveTo(L.X(0), PY(-90)); for (let i = 0; i < NX; i++) c.lineTo(L.X(i), PY(V[i])); c.lineTo(L.X(NX - 1), PY(-90)); c.fillStyle = grd; c.fill();
   c.beginPath(); for (let i = 0; i < NX; i++) i ? c.lineTo(L.X(i), PY(V[i])) : c.moveTo(L.X(i), PY(V[i])); c.strokeStyle = "#ffd9a0"; c.lineWidth = 2; c.stroke();
@@ -1406,28 +1428,28 @@ function drawMembrane(c) {
   const { my0, my1 } = L, x0 = 24, x1 = cv.w - 24, mid = (my0 + my1) / 2 + 6, V = ax.V[ea], pNa = ax.m[ea] ** 3 * ax.h[ea] * (1 - ax.o.ttx), pK = ax.n[ea] ** 4, hasCh = ax.gna[ea] > 0 || ax.o.ttx === 1;
   // the panel: tissue fluid outside (above, a little pink for Na⁺) and cytoplasm inside (below, a little blue for K⁺)
   c.drawImage(K.fx.sprite("mpanel|" + Math.round(x1 - x0) + "x" + Math.round(my1 - my0) + "|" + Math.round(mid - my0), x1 - x0, my1 - my0, (x) => { const W = x1 - x0, H = my1 - my0, m = mid - my0, g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "rgba(255,123,156,0.07)"); g.addColorStop(m / H, "rgba(255,255,255,0.02)"); g.addColorStop(1, "rgba(90,209,255,0.07)"); x.fillStyle = g; x.beginPath(); x.roundRect(0.5, 0.5, W - 1, H - 1, 12); x.fill(); x.strokeStyle = "#24324f"; x.lineWidth = 1; x.stroke(); x.save(); x.clip(); paintBokeh(x, 0, 0, W, H, 16, "200,210,255", 12); x.restore(); }), x0, my0, x1 - x0, my1 - my0);
-  c.font = "600 12px Segoe UI,sans-serif"; c.fillStyle = "#7ee787"; c.textAlign = "left"; c.fillText("Close-up: the membrane under electrode A", x0 + 12, my0 + 17);
-  c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; c.fillText("OUTSIDE  (lots of Na⁺)", x0 + 12, my0 + 34); c.fillText("INSIDE  (lots of K⁺)", x0 + 12, my1 - 8);
-  c.textAlign = "right"; c.font = "600 20px Segoe UI,sans-serif"; c.fillStyle = vcol(Math.max(V, -40)); c.fillText((V > 0 ? "+" : "") + V.toFixed(0) + " mV", x1 - 14, my0 + 26);
-  c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; c.fillText(V > 0 ? "inside positive" : "inside negative", x1 - 14, my0 + 41);
+  c.font = "600 12px Segoe UI,sans-serif"; c.fillStyle = "#7ee787"; c.textAlign = "left"; putText(c, "Close-up: the membrane under electrode A", x0 + 12, my0 + 17);
+  c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; putText(c, "OUTSIDE  (lots of Na⁺)", x0 + 12, my0 + 34); putText(c, "INSIDE  (lots of K⁺)", x0 + 12, my1 - 8);
+  c.textAlign = "right"; c.font = "600 20px Segoe UI,sans-serif"; c.fillStyle = vcol(Math.max(V, -40)); putText(c, (V > 0 ? "+" : "") + V.toFixed(0) + " mV", x1 - 14, my0 + 26);
+  c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; putText(c, V > 0 ? "inside positive" : "inside negative", x1 - 14, my0 + 41);
   // lipid bilayer
   // lipid bilayer: shaded phosphate heads facing the water on each side, wavy fatty-acid tails in the middle (one sprite, painted once)
   const n = Math.floor((x1 - x0 - 20) / 11);
   c.drawImage(K.fx.sprite("bilayer|" + n, n * 11 + 8, 32, (x) => { x.strokeStyle = "#8a7340"; x.lineWidth = 1.1; x.lineCap = "round"; for (let k = 0; k < n; k++) { const bx = 4 + k * 11; for (const dx of [-1.6, 1.6]) { x.beginPath(); x.moveTo(bx + dx, 6); for (let j = 1; j <= 6; j++) x.lineTo(bx + dx + (j % 2 ? 0.9 : -0.9), 6 + j * 3.3); x.stroke(); } } for (let k = 0; k < n; k++) for (const y of [5, 27]) { x.save(); x.translate(4 + k * 11, y); paintBall(x, 4, "#d9b25f"); x.restore(); } }), x0 + 10, mid - 16, n * 11 + 8, 32);
-  if (!hasCh) { c.fillStyle = "#e9d28f"; c.textAlign = "center"; c.font = "600 13px Segoe UI,sans-serif"; c.fillText("No channels here: this stretch is under the myelin sheath. Drag electrode A onto a node.", (x0 + x1) / 2, mid - 26); return; }
+  if (!hasCh) { c.fillStyle = "#e9d28f"; c.textAlign = "center"; c.font = "600 13px Segoe UI,sans-serif"; putText(c, "No channels here: this stretch is under the myelin sheath. Drag electrode A onto a node.", (x0 + x1) / 2, mid - 26); return; }
   const nCh = 8, sp = (x1 - x0 - 260) / nCh;
   for (let k = 0; k < nCh; k++) {
     const isNa = k % 2 === 0, x = x0 + 150 + (k + .5) * sp, open = K.clamp((isNa ? pNa : pK) / 0.28, 0, 1), gap = 2 + open * 9, col = isNa ? "#ff7b9c" : "#5ad1ff";
     c.fillStyle = "#0a1024"; c.fillRect(x - 17, mid - 17, 34, 34);
     const half = channelHalf(col); c.drawImage(half, x - gap / 2 - 12, mid - 19, 12, 38); c.drawImage(half, x + gap / 2, mid - 19, 12, 38);
     if (isNa) { const hb = 1 - ax.h[ea]; c.strokeStyle = "#ffe66d"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x + 12, mid + 19); c.lineTo(x + 6 - hb * 6, mid + 28 - hb * 6); c.stroke(); K.fx.stamp(c, K.fx.ball("#ffe66d", 4.5, { shadow: 0 }), x + 6 - hb * 6, mid + 30 - hb * 9); }   // the inactivation "ball and chain"
-    if (ax.o.ttx > 0 && isNa && k / 2 < ax.o.ttx * 4) { c.fillStyle = "#c4a1ff"; c.beginPath(); c.arc(x, mid - 22, 6, 0, 6.3); c.fill(); c.fillStyle = "#06101c"; c.font = "700 8px Segoe UI"; c.textAlign = "center"; c.fillText("T", x, mid - 19); continue; }
-    c.fillStyle = col; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(isNa ? "Na⁺ channel" : "K⁺ channel", x, isNa ? mid + 46 : mid - 27);
+    if (ax.o.ttx > 0 && isNa && k / 2 < ax.o.ttx * 4) { c.fillStyle = "#c4a1ff"; c.beginPath(); c.arc(x, mid - 22, 6, 0, 6.3); c.fill(); c.fillStyle = "#06101c"; c.font = "700 8px Segoe UI"; c.textAlign = "center"; putText(c, "T", x, mid - 19); continue; }
+    c.fillStyle = col; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; putText(c, isNa ? "Na⁺ channel" : "K⁺ channel", x, isNa ? mid + 46 : mid - 27);
     // ions pass through at a rate set by how open the channel is and how hard the voltage pushes them
     const drive = isNa ? (ENA - V) / 115 : (V - EK) / 115; if (ui.playing && Math.random() < open * drive * 1.3) ions.push({ x: x + (Math.random() - .5) * gap * .5, y: isNa ? mid - 30 : mid + 30, vy: isNa ? 2.6 : -2.6, na: isNa, t: 1 });
   }
   ions = ions.filter(i => i.t > 0); for (const i of ions) { i.y += i.vy; i.t -= 0.03; K.fx.stamp(c, K.fx.ball(i.na ? "#ffd6e1" : "#bef0ff", 3, { shadow: 0 }), i.x, i.y, K.clamp(i.t, 0, 1)); }
-  c.textAlign = "left"; c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#ff7b9c"; c.fillText(`Na⁺ channels open: ${(pNa * 100).toFixed(0)}%`, x0 + 12, mid - 22); c.fillStyle = "#5ad1ff"; c.fillText(`K⁺ channels open: ${(pK * 100).toFixed(0)}%`, x0 + 12, mid + 30);
+  c.textAlign = "left"; c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#ff7b9c"; putText(c, `Na⁺ channels open: ${(pNa * 100).toFixed(0)}%`, x0 + 12, mid - 22); c.fillStyle = "#5ad1ff"; putText(c, `K⁺ channels open: ${(pK * 100).toFixed(0)}%`, x0 + 12, mid + 30);
 }
 // ---- Pointer: click the axon to stimulate; drag an electrode
 let dragE = null;
