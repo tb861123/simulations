@@ -139,7 +139,48 @@ function ranges(keepT) {
   const px = (x1 - x0) * 0.07 || 1; xRange = [x0 - px, x1 + px]; T = tRange[0] + f * (tRange[1] - tRange[0]);
 }
 // ---- Drawing ----
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas();
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 // a glowing dot (a light flash, a muon, a lit detector): the kit draws the glow once and stamps it, far cheaper than shadowBlur
 const glowDot = (c, x, y, r, col) => K.fx.stamp(c, K.fx.glow(col, r, { halo: 3.2 }), x, y);
 function draw() {
@@ -151,26 +192,26 @@ function draw() {
   c.save(); c.beginPath(); c.rect(0, 0, w, sh); c.clip();
   const P = name => at(W.lines[name], bView, T);
   for (const it of W.items) {
-    if (it.type === "ground") { c.fillStyle = "#26324f"; c.fillRect(0, gy, w, sh - gy); c.fillStyle = "#3d4c75"; c.fillRect(0, gy, w, 3); const g2 = gam(bView), st = it.step / sc.ux[1], k0 = Math.floor((xRange[0] + bView * T) * g2 / st) - 1, k1 = Math.ceil((xRange[1] + bView * T) * g2 / st) + 1; c.fillStyle = "#8fa0bf"; c.font = "10px Segoe UI,sans-serif"; c.textAlign = "center"; for (let k = k0; k <= k1; k++) { const x = X(k * st / g2 - bView * T); c.fillRect(x - 1, gy, 2, 9); c.fillText(k * it.step, x, gy + 21); } c.textAlign = "left"; c.fillText("marks on the platform (" + sc.ux[0] + ")", 8, sh - 4); }
+    if (it.type === "ground") { c.fillStyle = "#26324f"; c.fillRect(0, gy, w, sh - gy); c.fillStyle = "#3d4c75"; c.fillRect(0, gy, w, 3); const g2 = gam(bView), st = it.step / sc.ux[1], k0 = Math.floor((xRange[0] + bView * T) * g2 / st) - 1, k1 = Math.ceil((xRange[1] + bView * T) * g2 / st) + 1; c.fillStyle = "#8fa0bf"; c.font = "10px Segoe UI,sans-serif"; c.textAlign = "center"; for (let k = k0; k <= k1; k++) { const x = X(k * st / g2 - bView * T); c.fillRect(x - 1, gy, 2, 9); sharp.text(c, k * it.step, x, gy + 21); } c.textAlign = "left"; sharp.text(c, "marks on the platform (" + sc.ux[0] + ")", 8, sh - 4); }
     if (it.type === "space") { const r = K.rng(3); for (let i = 0; i < 90; i++) { c.fillStyle = `rgba(255,255,255,${.2 + r() * .6})`; c.fillRect(r() * w, r() * sh, 1.4, 1.4); } }
-    if (it.type === "tunnel") { const a = P(it.a), b = P(it.b); if (a && b) { c.fillStyle = "#4a5674"; c.beginPath(); c.roundRect(X(a.x), gy - 62, X(b.x) - X(a.x), 20, [10, 10, 0, 0]); c.fill(); c.fillStyle = "rgba(74,86,116,.5)"; c.fillRect(X(a.x), gy - 42, X(b.x) - X(a.x), 42); c.fillStyle = "#c9d2e6"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(`tunnel: ${((b.x - a.x) * sc.ux[1]).toFixed(1)} ${sc.ux[0]} long`, (X(a.x) + X(b.x)) / 2, gy - 68); } }
-    if (it.type === "air") { const a = P(it.a), b = P(it.b); if (a && b) { const gr = c.createLinearGradient(X(a.x), 0, X(b.x), 0); gr.addColorStop(0, "#081030"); gr.addColorStop(1, "#3b6fb5"); c.fillStyle = gr; c.fillRect(X(a.x), 22, X(b.x) - X(a.x), sh - 44); c.fillStyle = "#3f7a3d"; c.fillRect(X(b.x), 14, 14, sh - 28); c.fillStyle = "#dfe8f7"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "right"; c.fillText("15 km up: muons made here ▸", X(a.x) - 6, 40); c.textAlign = "left"; c.fillText("◂ ground", X(b.x) + 20, 40); c.textAlign = "center"; c.fillText(`atmosphere: ${(Math.abs(b.x - a.x) * 0.3).toFixed(2)} km thick in this frame`, (X(a.x) + X(b.x)) / 2, sh - 8); } }
+    if (it.type === "tunnel") { const a = P(it.a), b = P(it.b); if (a && b) { c.fillStyle = "#4a5674"; c.beginPath(); c.roundRect(X(a.x), gy - 62, X(b.x) - X(a.x), 20, [10, 10, 0, 0]); c.fill(); c.fillStyle = "rgba(74,86,116,.5)"; c.fillRect(X(a.x), gy - 42, X(b.x) - X(a.x), 42); c.fillStyle = "#c9d2e6"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; sharp.text(c, `tunnel: ${((b.x - a.x) * sc.ux[1]).toFixed(1)} ${sc.ux[0]} long`, (X(a.x) + X(b.x)) / 2, gy - 68); } }
+    if (it.type === "air") { const a = P(it.a), b = P(it.b); if (a && b) { const gr = c.createLinearGradient(X(a.x), 0, X(b.x), 0); gr.addColorStop(0, "#081030"); gr.addColorStop(1, "#3b6fb5"); c.fillStyle = gr; c.fillRect(X(a.x), 22, X(b.x) - X(a.x), sh - 44); c.fillStyle = "#3f7a3d"; c.fillRect(X(b.x), 14, 14, sh - 28); c.fillStyle = "#dfe8f7"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "right"; sharp.text(c, "15 km up: muons made here ▸", X(a.x) - 6, 40); c.textAlign = "left"; sharp.text(c, "◂ ground", X(b.x) + 20, 40); c.textAlign = "center"; sharp.text(c, `atmosphere: ${(Math.abs(b.x - a.x) * 0.3).toFixed(2)} km thick in this frame`, (X(a.x) + X(b.x)) / 2, sh - 8); } }
     if (it.type === "muons") for (const m of W.mu) { const p = at(m, bView, T), y = 30 + m.lane * (sh - 64); if (p) { glowDot(c, X(p.x), y, 3.4, "#ffe66d"); } else { const e = boost(m.pts[1][0], m.pts[1][1], bView); if (e[0] < T) { if (m.hit) { c.fillStyle = "#7ee787"; c.fillRect(X(e[1]) + 2, y - 2, 8, 4); } else { c.strokeStyle = "rgba(255,123,156,.7)"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(X(e[1]) - 3, y - 3); c.lineTo(X(e[1]) + 3, y + 3); c.moveTo(X(e[1]) + 3, y - 3); c.lineTo(X(e[1]) - 3, y + 3); c.stroke(); } } } }
-    if (it.type === "body") { const a = P(it.a), b = P(it.b); if (a && b) { const x0 = X(a.x), x1 = X(b.x), bw = x1 - x0; c.fillStyle = it.color; c.beginPath(); c.roundRect(x0, gy - 34, bw, 26, [6, Math.min(14, bw / 3), 3, 3]); c.fill(); c.fillStyle = "rgba(255,240,200,.85)"; const nw = Math.max(1, Math.round((b.x - a.x) * gam(relV(it.a)) / 6)); for (let k = 0; k < nw; k++) c.fillRect(x0 + bw * (k + .25) / nw, gy - 29, bw / nw * .5, 9); c.fillStyle = "#1a1f33"; for (const f of [.15, .85]) { c.beginPath(); c.ellipse(x0 + bw * f, gy - 5, Math.min(6, bw * .08), 5, 0, 0, 6.3); c.fill(); } c.fillStyle = "#fff"; c.font = "600 11px Segoe UI,sans-serif"; const lab = `${it.label}: ${((b.x - a.x) * sc.ux[1]).toFixed(1)} ${sc.ux[0]} long`; if (scene === "clock") { c.textAlign = "right"; c.fillText(lab, x0 - 8, gy - 17); } else { c.textAlign = "center"; c.fillText(lab, (x0 + x1) / 2, gy - 40 - (scene === "tunnel" ? 46 : 22)); } } }
+    if (it.type === "body") { const a = P(it.a), b = P(it.b); if (a && b) { const x0 = X(a.x), x1 = X(b.x), bw = x1 - x0; c.fillStyle = it.color; c.beginPath(); c.roundRect(x0, gy - 34, bw, 26, [6, Math.min(14, bw / 3), 3, 3]); c.fill(); c.fillStyle = "rgba(255,240,200,.85)"; const nw = Math.max(1, Math.round((b.x - a.x) * gam(relV(it.a)) / 6)); for (let k = 0; k < nw; k++) c.fillRect(x0 + bw * (k + .25) / nw, gy - 29, bw / nw * .5, 9); c.fillStyle = "#1a1f33"; for (const f of [.15, .85]) { c.beginPath(); c.ellipse(x0 + bw * f, gy - 5, Math.min(6, bw * .08), 5, 0, 0, 6.3); c.fill(); } c.fillStyle = "#fff"; c.font = "600 11px Segoe UI,sans-serif"; const lab = `${it.label}: ${((b.x - a.x) * sc.ux[1]).toFixed(1)} ${sc.ux[0]} long`; if (scene === "clock") { c.textAlign = "right"; sharp.text(c, lab, x0 - 8, gy - 17); } else { c.textAlign = "center"; sharp.text(c, lab, (x0 + x1) / 2, gy - 40 - (scene === "tunnel" ? 46 : 22)); } } }
     if (it.type === "clock") { const p = P(it.line); if (p) { const x = X(p.x), top = gy - 34 - 12 - 52 + (it.line === "P" ? 46 : 0), bot = top + 52, hw = 11, tau = Math.max(0, p.tau), ph = (tau % (2 * it.h)) / it.h, yy = ph < 1 ? bot - ph * 52 : top + (ph - 1) * 52; if (it.line === "P") { /* stands on the platform */ }
         c.strokeStyle = "rgba(255,230,109,.55)"; c.lineWidth = 1.5; c.beginPath(); let first = true; for (let k = 0; k <= 60; k++) { const pp = at(W.lines[it.line], bView, T - k * 0.3); if (!pp || pp.tau < 0) break; const f2 = (pp.tau % (2 * it.h)) / it.h, y2 = f2 < 1 ? bot - f2 * 52 : top + (f2 - 1) * 52; first ? c.moveTo(X(pp.x), y2) : c.lineTo(X(pp.x), y2); first = false; } c.stroke();   // the path the flash has taken, as seen in this frame
         c.fillStyle = it.color; c.fillRect(x - hw, top - 4, hw * 2, 4); c.fillRect(x - hw, bot, hw * 2, 4); c.strokeStyle = it.color; c.lineWidth = 1; c.strokeRect(x - hw + .5, top, hw * 2 - 1, 52);
         glowDot(c, x, yy, 4.2, "#ffe66d");
-        c.fillStyle = it.color; c.font = "700 13px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(`${Math.floor(tau / (2 * it.h))} ticks`, x + hw + 6, top + 14); c.font = "10.5px Segoe UI,sans-serif"; c.fillText(it.label, x + hw + 6, top + 28); } }
+        c.fillStyle = it.color; c.font = "700 13px Segoe UI,sans-serif"; c.textAlign = "left"; sharp.text(c, `${Math.floor(tau / (2 * it.h))} ticks`, x + hw + 6, top + 14); c.font = "10.5px Segoe UI,sans-serif"; sharp.text(c, it.label, x + hw + 6, top + 28); } }
     if (it.type === "dot") { const p = P(it.line); if (p) { c.fillStyle = it.color; c.beginPath(); c.arc(X(p.x), gy - 21, 5, 0, 6.3); c.fill(); } }
     if (it.type === "det") { const p = P(it.line); if (p) { const on = p.t >= it.lit; if (on) glowDot(c, X(p.x), gy - 44, 7, it.color); else { c.fillStyle = "#3a4466"; c.beginPath(); c.arc(X(p.x), gy - 44, 7, 0, 6.3); c.fill(); } } }
     if (it.type === "door") { const p = P(it.line); if (p) { const shut = p.t >= it.closed[0] && p.t <= it.closed[1]; c.fillStyle = it.color; c.fillRect(X(p.x) - 3, gy - 42, 6, shut ? 42 : 8); if (shut) { c.shadowColor = it.color; c.shadowBlur = 14; c.fillRect(X(p.x) - 3, gy - 42, 6, 42); c.shadowBlur = 0; } } }
-    if (it.type === "planet") { const p = P(it.line); if (p) { const gr = c.createRadialGradient(X(p.x) - 3, sh / 2 - 3, 1, X(p.x), sh / 2, it.r); gr.addColorStop(0, "#fff"); gr.addColorStop(.4, it.color); gr.addColorStop(1, "rgba(0,0,0,.6)"); c.fillStyle = gr; c.beginPath(); c.arc(X(p.x), sh / 2, it.r, 0, 6.3); c.fill(); c.fillStyle = "#c9d2e6"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(it.label, X(p.x), sh / 2 + it.r + 14); } }
-    if (it.type === "ship") { const p = P(it.line); if (p) { const x = X(p.x), y = sh / 2 - 30, dir = p.t < 0 || p.t > 2 * 4 / v ? 0 : p.t < 4 / v ? 1 : -1; c.save(); c.translate(x, y); if (dir < 0) c.scale(-1, 1); c.fillStyle = "#e9eef8"; c.beginPath(); c.moveTo(14, 0); c.lineTo(-8, -7); c.lineTo(-4, 0); c.lineTo(-8, 7); c.fill(); if (dir) { c.fillStyle = "#ffb454"; c.beginPath(); c.moveTo(-6, -3); c.lineTo(-18 - Math.random() * 6, 0); c.lineTo(-6, 3); c.fill(); } c.restore(); c.fillStyle = "#ffb454"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(`ship twin: ${K.clamp(p.tau, 0, 2 * 4 / v / gam(v)).toFixed(1)} yr older`, x, y - 14); const e = P("E"); if (e) { c.fillStyle = "#5ad1ff"; c.fillText(`Earth twin: ${K.clamp(e.tau, 0, 2 * 4 / v).toFixed(1)} yr older`, X(e.x), sh / 2 + 44); } } }
+    if (it.type === "planet") { const p = P(it.line); if (p) { const gr = c.createRadialGradient(X(p.x) - 3, sh / 2 - 3, 1, X(p.x), sh / 2, it.r); gr.addColorStop(0, "#fff"); gr.addColorStop(.4, it.color); gr.addColorStop(1, "rgba(0,0,0,.6)"); c.fillStyle = gr; c.beginPath(); c.arc(X(p.x), sh / 2, it.r, 0, 6.3); c.fill(); c.fillStyle = "#c9d2e6"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center"; sharp.text(c, it.label, X(p.x), sh / 2 + it.r + 14); } }
+    if (it.type === "ship") { const p = P(it.line); if (p) { const x = X(p.x), y = sh / 2 - 30, dir = p.t < 0 || p.t > 2 * 4 / v ? 0 : p.t < 4 / v ? 1 : -1; c.save(); c.translate(x, y); if (dir < 0) c.scale(-1, 1); c.fillStyle = "#e9eef8"; c.beginPath(); c.moveTo(14, 0); c.lineTo(-8, -7); c.lineTo(-4, 0); c.lineTo(-8, 7); c.fill(); if (dir) { c.fillStyle = "#ffb454"; c.beginPath(); c.moveTo(-6, -3); c.lineTo(-18 - Math.random() * 6, 0); c.lineTo(-6, 3); c.fill(); } c.restore(); c.fillStyle = "#ffb454"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; sharp.text(c, `ship twin: ${K.clamp(p.tau, 0, 2 * 4 / v / gam(v)).toFixed(1)} yr older`, x, y - 14); const e = P("E"); if (e) { c.fillStyle = "#5ad1ff"; sharp.text(c, `Earth twin: ${K.clamp(e.tau, 0, 2 * 4 / v).toFixed(1)} yr older`, X(e.x), sh / 2 + 44); } } }
   }
   for (const pl of W.pulses) { const p = at(pl, bView, T); if (p) { const y = scene === "twins" ? sh / 2 - 12 + (pl.color === "#ffb454" ? -6 : 6) : gy - 21; glowDot(c, X(p.x), y, 4.2, pl.color || "#ffe66d"); } }
   c.restore();
-  if (scene === "tunnel" && !W.fits) { c.fillStyle = "#ff6b81"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("At this speed the train is still longer than the tunnel, even for the tunnel crew: it does not fit.", w / 2, 18); }
+  if (scene === "tunnel" && !W.fits) { c.fillStyle = "#ff6b81"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "center"; sharp.text(c, "At this speed the train is still longer than the tunnel, even for the tunnel crew: it does not fit.", w / 2, 18); }
   // ============ spacetime diagram ============
   c.fillStyle = "#0a1020"; c.fillRect(L, d0, R - L, d1 - d0); c.strokeStyle = "#24324f"; c.lineWidth = 1; c.strokeRect(L + .5, d0 + .5, R - L, d1 - d0);
   c.save(); c.beginPath(); c.rect(L, d0, R - L, d1 - d0); c.clip();
@@ -181,13 +222,13 @@ function draw() {
   if (W.mu) for (const m of W.mu) pathOf(m, m.hit ? "rgba(255,230,109,.75)" : "rgba(255,230,109,.3)", 1);
   for (const k in W.lines) pathOf(W.lines[k], colOf[k] || "#8fa0bf", k === "ship" || k === "C" || k === "P" ? 2.6 : 1.8);
   if (W.items.some(i => i.type === "body")) { const a = W.lines.r.pts, b = W.lines.f.pts; c.fillStyle = "rgba(224,96,90,.16)"; c.beginPath(); for (const p of [a[0], a[1], b[1], b[0]]) { const [t, x] = boost(p[0], p[1], bView); c.lineTo(X(x), TY(t)); } c.fill(); }
-  for (const ev of W.events) { const [t, x] = boost(ev.e[0], ev.e[1], bView); c.fillStyle = ev.color; c.beginPath(); c.arc(X(x), TY(t), 5.5, 0, 6.3); c.fill(); c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = X(x) > (L + R) / 2 ? "right" : "left"; c.fillText(`${ev.label}  (t = ${t.toFixed(1)})`, X(x) + (c.textAlign === "right" ? -9 : 9), TY(t) - 7); }
-  c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(L, TY(T)); c.lineTo(R, TY(T)); c.stroke(); c.fillStyle = "#fff"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "right"; c.fillText("NOW in this frame ▴", R - 6, TY(T) + 14);
+  for (const ev of W.events) { const [t, x] = boost(ev.e[0], ev.e[1], bView); c.fillStyle = ev.color; c.beginPath(); c.arc(X(x), TY(t), 5.5, 0, 6.3); c.fill(); c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = X(x) > (L + R) / 2 ? "right" : "left"; sharp.text(c, `${ev.label}  (t = ${t.toFixed(1)})`, X(x) + (c.textAlign === "right" ? -9 : 9), TY(t) - 7); }
+  c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(L, TY(T)); c.lineTo(R, TY(T)); c.stroke(); c.fillStyle = "#fff"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "right"; sharp.text(c, "NOW in this frame ▴", R - 6, TY(T) + 14);
   c.restore();
-  c.fillStyle = "#8fa0bf"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "right"; for (let t = Math.ceil(tRange[0] / tn) * tn; t < tRange[1]; t += tn) c.fillText(t.toFixed(tn < 1 ? 1 : 0), L - 6, TY(t) + 4);
-  c.save(); c.translate(14, (d0 + d1) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.fillText(`time in this frame (${sc.ut})  →`, 0, 0); c.restore();
-  c.textAlign = "center"; c.fillText(`position in this frame: the diagram lines up with the picture above`, (L + R) / 2, h - 10);
-  c.textAlign = "left"; c.fillStyle = "#c9d2e6"; c.font = "600 12px Segoe UI,sans-serif"; const fi = frameIndex(); c.fillText("SPACETIME DIAGRAM · " + (fi >= 0 ? frames()[fi][0].toUpperCase() + " FRAME" : `OBSERVER MOVING AT ${bView.toFixed(2)} c`), L, d0 - 8);
+  c.fillStyle = "#8fa0bf"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "right"; for (let t = Math.ceil(tRange[0] / tn) * tn; t < tRange[1]; t += tn) sharp.text(c, t.toFixed(tn < 1 ? 1 : 0), L - 6, TY(t) + 4);
+  c.save(); c.translate(14, (d0 + d1) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; sharp.text(c, `time in this frame (${sc.ut})  →`, 0, 0); c.restore();
+  c.textAlign = "center"; sharp.text(c, `position in this frame: the diagram lines up with the picture above`, (L + R) / 2, h - 10);
+  c.textAlign = "left"; c.fillStyle = "#c9d2e6"; c.font = "600 12px Segoe UI,sans-serif"; const fi = frameIndex(); sharp.text(c, "SPACETIME DIAGRAM · " + (fi >= 0 ? frames()[fi][0].toUpperCase() + " FRAME" : `OBSERVER MOVING AT ${bView.toFixed(2)} c`), L, d0 - 8);
   ui.hud(`${fi >= 0 ? "Watching from the <b>" + frames()[fi][0].toLowerCase() + "</b> frame" : "Observer at " + bView.toFixed(2) + " c"}<br>t = ${T.toFixed(1)} ${sc.ut}`);
 }
 const niceStep = raw => { const p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
