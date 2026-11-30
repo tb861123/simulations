@@ -195,6 +195,7 @@ function draw() {
   const c = cv.ctx; c.clearRect(0, 0, cv.w, cv.h); if (!ok) return; const d = view.dpr;
   K.gl.bindTarget(gl, null); prShow.set({ uS: grid.read, uGrid: [GW, GH], uCanvas: [view.el.width, view.el.height], uPan: [pan.x, pan.y], uZoom: zoom * d, uTrails: trails ? 1 : 0, uPal: palette, uMode: mode === "1d" ? 1 : 0, uRow: row1 });
   quad.draw(prShow);
+  K.fx.vignette(c, cv.w, cv.h, 0.3);   // look only (2D overlay): soft dark corners
   if (hover && tool === "stamp" && mode === "2d") {   // a ghost of the pattern under the mouse
     const cells = parseRLE(PATTERNS[stamp][1]), w = Math.max(...cells.map(q => q[0])) + 1, h = Math.max(...cells.map(q => q[1])) + 1, q = toCell(hover);
     c.fillStyle = "rgba(255,255,255,.45)"; for (const [x, y] of cells) { const X = (Math.round(q.x - w / 2) + x - pan.x) * zoom + cv.w / 2, Y = (Math.round(q.y - h / 2) + y - pan.y) * zoom + cv.h / 2; c.fillRect(X, Y, Math.max(1, zoom - (zoom > 4 ? 1 : 0)), Math.max(1, zoom - (zoom > 4 ? 1 : 0))); }

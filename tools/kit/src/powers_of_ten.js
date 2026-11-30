@@ -300,6 +300,7 @@ let labelHits = [];
 function drawOverlay() {
   const c = cv.ctx, Wd = cv.w, H = cv.h, L = layers(); c.clearRect(0, 0, Wd, H);
   if (glOn && gv.ok) glDraw(L);
+  K.fx.vignette(c, Wd, H, 0.3);   // look only (2D overlay): soft dark corners give a sense of looking through a lens
   labelHits = [];
   if (showLabels) {
     c.font = "13px Segoe UI,system-ui,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
@@ -320,6 +321,7 @@ function drawOverlay() {
   c.textAlign = "left"; c.font = "13px Segoe UI,system-ui,sans-serif"; c.fillText(`${fmtLen(len)}  (${len / 10 ** e === 1 ? "" : len / 10 ** e + " × "}${pow10(e)} m)`, 28 + bw, H - 24);
   // the big power of ten
   const bigY = (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 14;   // below an investigation's question box, if one is showing
+  { const gl2 = c.createLinearGradient(0, bigY - 8, 0, bigY + 66); gl2.addColorStop(0, "rgba(6,10,22,0.55)"); gl2.addColorStop(1, "rgba(6,10,22,0)"); c.fillStyle = gl2; c.fillRect(0, bigY - 14, 300, 80); }   // a soft dark backing so the big number reads on any picture
   c.font = "600 34px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(255,255,255,.9)"; c.textBaseline = "top"; c.fillText(pow10(Math.round(z)) + " m", 18, bigY);
   c.font = "13px Segoe UI,system-ui,sans-serif"; c.fillStyle = "rgba(200,215,240,.85)"; c.fillText("width of the view: " + fmtLen(10 ** z), 20, bigY + 40); c.textBaseline = "middle";
   if (cmp) comparePanel(c);
@@ -330,7 +332,7 @@ function comparePanel(c) {
   c.fillStyle = "rgba(6,10,22,.88)"; c.strokeStyle = "rgba(140,170,230,.4)"; c.beginPath(); c.roundRect(x0, y0, pw, ph, 10); c.fill(); c.stroke();
   const R = 80, ratio = l.d / s.d, r = R / ratio, cx = x0 + 120, cy = y0 + ph / 2 + 4;
   c.fillStyle = "rgba(255,200,120,.25)"; c.strokeStyle = "#ffc878"; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.fill(); c.stroke();
-  c.fillStyle = "#7fd0ff"; c.beginPath(); c.arc(cx + R + 30, cy, Math.max(1.5, Math.min(R, r)), 0, 6.3); c.fill();
+  K.fx.stamp(c, K.fx.ball("#7fd0ff", Math.max(1.5, Math.min(R, r)), { shadow: 0 }), cx + R + 30, cy);
   if (r < 3) { c.strokeStyle = "#7fd0ff"; c.lineWidth = 1; c.beginPath(); c.arc(cx + R + 30, cy, 9, 0, 6.3); c.stroke(); }
   c.textAlign = "left"; c.fillStyle = "#ffc878"; c.font = "600 13px Segoe UI,system-ui,sans-serif"; c.fillText(l.name + ": " + fmtLen(l.d), x0 + 250, y0 + 34);
   c.fillStyle = "#7fd0ff"; c.fillText(s.name + ": " + (s.k === "quark" ? "< 10⁻¹⁸ m" : fmtLen(s.d)), x0 + 250, y0 + 56);
