@@ -1049,6 +1049,74 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       attachment was usually to the most RESPONSIVE carer, not the one who
       spent most time with the baby.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
+/* A drawn person from the waist up (appearance only): shaded shoulders in a shirt colour, neck, head and hair.
+   Drawn once for each size and colour and then copied. (x, y) is the middle of the shoulders' base; s is the
+   height of the figure; k picks one of four skin tones and hair styles. */
+const SKINS = ["#e0ac85", "#8d5a3b", "#c68b63", "#f1c9a5"], HAIRS = ["#3b2a1f", "#1b1410", "#6b4a2b", "#b07a3a"];
+function bust(c, x, y, s, shirt, k = 0, a = 1) {
+  k = ((k % 4) + 4) % 4; const S = Math.round(s), W = Math.ceil(S * 0.9);
+  const im = LOOK.sprite(`bust${S}|${shirt}|${k}`, W, S + 2, (g) => { const cx = W / 2, hr = S * 0.2;
+    const sg = g.createLinearGradient(0, S * 0.45, 0, S); sg.addColorStop(0, LOOK.shade(shirt, 0.18)); sg.addColorStop(1, LOOK.shade(shirt, -0.3)); g.fillStyle = sg;
+    g.beginPath(); g.moveTo(cx - S * 0.42, S); g.quadraticCurveTo(cx - S * 0.44, S * 0.5, cx, S * 0.5); g.quadraticCurveTo(cx + S * 0.44, S * 0.5, cx + S * 0.42, S); g.closePath(); g.fill();   /* shoulders */
+    g.fillStyle = LOOK.shade(SKINS[k], -0.2); g.fillRect(cx - hr * 0.4, S * 0.38, hr * 0.8, S * 0.14);                                                                       /* neck */
+    const hg = g.createRadialGradient(cx - hr * 0.35, S * 0.27 - hr * 0.4, hr * 0.1, cx, S * 0.27, hr); hg.addColorStop(0, LOOK.shade(SKINS[k], 0.35)); hg.addColorStop(1, LOOK.shade(SKINS[k], -0.25));
+    g.fillStyle = hg; g.beginPath(); g.arc(cx, S * 0.27, hr, 0, 6.2832); g.fill();                                                                                         /* head */
+    g.fillStyle = HAIRS[k]; g.beginPath(); g.arc(cx, S * 0.25, hr * 1.04, Math.PI * 1.02, Math.PI * 1.98); g.quadraticCurveTo(cx, S * 0.2, cx - hr * 1.02, S * 0.27); g.fill();   /* hair */
+  });
+  const o = c.globalAlpha; c.globalAlpha = o * a; c.drawImage(im, x - W / 2, y - S, W, S + 2); c.globalAlpha = o;
+}
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 // how far down the stage an investigation's question box reaches (0 when none is showing), so the picture can start below it
 let bannerH = () => 0;
@@ -1218,24 +1286,34 @@ bannerH = () => parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#c9d4ea", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,system-ui,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const TYPE = { A: ["insecure-avoidant (Type A)", "#ffd166"], B: ["secure (Type B)", "#7ee787"], C: ["insecure-resistant (Type C)", "#ff9aa9"] };
-function person(c, x, y, col, lab, s = 1) { c.fillStyle = col; c.beginPath(); c.arc(x, y - 46 * s, 13 * s, 0, 6.3); c.fill(); c.fillRect(x - 12 * s, y - 32 * s, 24 * s, 34 * s); TX(c, lab, x, y + 18, col, "center", "600 12px"); }
+// an adult sitting on a chair: the chair back, then a drawn figure from the waist up, then the seat in front
+function person(c, x, y, col, lab, s = 1) { LOOK.card(c, x - 22 * s, y - 58 * s, 44 * s, 52 * s, { r: 8, fill: "#6a4c34" }); bust(c, x, y - 2 * s, 62 * s, col, lab === "stranger" ? 1 : 0); LOOK.card(c, x - 26 * s, y - 6 * s, 52 * s, 10 * s, { r: 4, fill: "#7d5a3c", blur: 6, dy: 3 }); TX(c, lab, x, y + 18, col, "center", "600 12px"); }
+/* The playroom, drawn once for each size: wooden floor, a wall along the top, a rug and a door with a handle */
+function room(w, h) { return LOOK.sprite(`room${Math.round(w)}x${Math.round(h)}`, w, h, g => {
+  const fg = g.createLinearGradient(0, 0, 0, h); fg.addColorStop(0, "#3d3026"); fg.addColorStop(1, "#2a2019"); g.fillStyle = fg; g.fillRect(0, 0, w, h);
+  g.strokeStyle = "rgba(0,0,0,.25)"; g.lineWidth = 1; for (let y = 24; y < h; y += 24) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); for (let x = (y / 24 % 2) * 60; x < w; x += 120) { g.beginPath(); g.moveTo(x, y - 24); g.lineTo(x, y); g.stroke(); } }   /* floorboards */
+  const wg = g.createLinearGradient(0, 0, 0, h * 0.16); wg.addColorStop(0, "#4a5a7a"); wg.addColorStop(1, "#38466a"); g.fillStyle = wg; g.fillRect(0, 0, w, h * 0.16); g.fillStyle = "#2a3350"; g.fillRect(0, h * 0.16, w, 4);   /* wall and skirting */
+  const rg = g.createRadialGradient(w * 0.6, h * 0.5, 10, w * 0.6, h * 0.5, w * 0.3); rg.addColorStop(0, "#5a4a7a"); rg.addColorStop(1, "#40345c"); g.fillStyle = rg; g.beginPath(); g.ellipse(w * 0.6, h * 0.5, w * 0.24, h * 0.26, 0, 0, 6.2832); g.fill();   /* the rug the toys are on */
+  g.strokeStyle = "rgba(255,255,255,.08)"; g.lineWidth = 3; g.beginPath(); g.ellipse(w * 0.6, h * 0.5, w * 0.22, h * 0.235, 0, 0, 6.2832); g.stroke();
+}); }
 function drawSS(c, w, h) {
   const I = SAMPLE[who], e = X.ep, [nm, mum, str] = EP[e], bh = bannerH(), rx = 20, ry = bh ? bh + 26 : 40, rwid = w * 0.58, rh = Math.max(160, h - ry - 40);
-  c.fillStyle = "#121b30"; c.fillRect(rx, ry, rwid, rh); c.strokeStyle = "#3a4a6c"; c.strokeRect(rx, ry, rwid, rh);
-  c.fillStyle = "#2a3a5c"; c.fillRect(rx + rwid - 10, ry + rh * 0.35, 10, rh * 0.3); TX(c, "door", rx + rwid - 14, ry + rh * 0.33, "#8fa0bf", "right", "11px");
+  LOOK.shadow(c, rx, ry, rwid, rh, 6, { blur: 12, dy: 5 }); c.drawImage(room(rwid, rh), rx, ry, rwid, rh); c.strokeStyle = "#3a4a6c"; c.strokeRect(rx, ry, rwid, rh);
+  LOOK.card(c, rx + rwid - 12, ry + rh * 0.35, 12, rh * 0.3, { r: 2, fill: "#7a5a3c" }); LOOK.ball(c, rx + rwid - 8, ry + rh * 0.5, 3, "#e8c060");   /* the door and its handle */ TX(c, "door", rx + rwid - 14, ry + rh * 0.33, "#8fa0bf", "right", "11px");
   TX(c, `Episode ${e + 1} of 7: ${nm}`, rx, ry - 14, "#fff", "left", "700 15px");
   // toys, caregiver's chair, stranger's chair
-  for (let k = 0; k < 4; k++) { c.fillStyle = ["#ffd166", "#5ad1ff", "#7ee787", "#b388ff"][k]; c.fillRect(rx + rwid * (0.55 + 0.07 * (k % 2)), ry + rh * (0.25 + 0.12 * k), 16, 16); } TX(c, "toys", rx + rwid * 0.6, ry + rh * 0.2, "#8fa0bf", "center", "11px");
+  for (let k = 0; k < 4; k++) { const col = ["#ffd166", "#5ad1ff", "#7ee787", "#b388ff"][k], tx0 = rx + rwid * (0.55 + 0.07 * (k % 2)), ty0 = ry + rh * (0.25 + 0.12 * k); if (k === 1) LOOK.ball(c, tx0 + 8, ty0 + 8, 9, col, { ground: true }); else { LOOK.card(c, tx0, ty0, 16, 16, { r: 3, fill: col, blur: 4, dy: 2 }); TX(c, "ABC"[k % 3], tx0 + 8, ty0 + 12, "rgba(0,0,0,.45)", "center", "700 10px"); } }   /* toys: building blocks and a ball */ TX(c, "toys", rx + rwid * 0.6, ry + rh * 0.2, "#8fa0bf", "center", "11px");
   const mx = rx + rwid * 0.18, my = ry + rh * 0.55;
   if (mum) person(c, mx, my, "#ff9aa9", "caregiver"); if (str) person(c, rx + rwid * 0.4, ry + rh * 0.88, "#8fa0bf", "stranger");
   // the infant moves towards the toys when exploring and towards the caregiver when seeking proximity; towards the door when alone and upset
   const toyX = rx + rwid * 0.6, tx = mum ? toyX - (toyX - mx - 40) * clamp(X.seek - 0.25 * X.avoid) : (X.shown > 0.4 ? rx + rwid - 60 : toyX - 30);
   X.x = X.x == null ? toyX : X.x; X.bx = (X.bx == null ? tx : X.bx + (tx - X.bx) * 0.06); const bx = X.bx, by = ry + rh * 0.62;
-  c.fillStyle = "#ffe0bd"; c.beginPath(); c.arc(bx, by - 18, 10, 0, 6.3); c.fill(); c.fillStyle = TYPE[I.type][1]; c.beginPath(); c.ellipse(bx, by, 11, 13, 0, 0, 6.3); c.fill();
+  LOOK.blob(c, bx, by + 12, 14, 4, 0.45); const og = c.createRadialGradient(bx - 4, by - 5, 2, bx, by, 14); og.addColorStop(0, LOOK.shade(TYPE[I.type][1], 0.35)); og.addColorStop(1, LOOK.shade(TYPE[I.type][1], -0.3)); c.fillStyle = og; c.beginPath(); c.ellipse(bx, by, 11, 13, 0, 0, 6.3); c.fill();   /* the infant: a shaded romper suit in the colour of its attachment type */
+  LOOK.ball(c, bx, by - 18, 10, "#ffe0bd"); c.fillStyle = "#8a6440"; c.beginPath(); c.arc(bx, by - 22, 5, Math.PI, 0); c.fill();
   if (X.shown > 0.45) TX(c, X.shown > 0.75 ? "😭" : "😟", bx + 14, by - 26, "#fff", "left", "18px"); else if (X.explore > 0.5) TX(c, "🙂", bx + 14, by - 26, "#fff", "left", "16px");
   if (X.resist > 0.3) TX(c, "pushes away!", bx, by + 34, "#ff9aa9", "center", "600 12px"); else if (X.avoid > 0.4) TX(c, "turns away", bx, by + 34, "#ffd166", "center", "600 12px"); else if (mum && X.seek > 0.5) TX(c, "seeks contact", bx, by + 34, "#7ee787", "center", "600 12px");
   // ratings panel
-  const px = rx + rwid + 24; let y = 50; const bar = (lab, v, col) => { TX(c, lab, px, y, "#c9d4ea", "left", "12px"); c.fillStyle = "#1d2b4a"; c.fillRect(px, y + 5, w - px - 20, 10); c.fillStyle = col; c.fillRect(px, y + 5, (w - px - 20) * clamp(v), 10); y += 34; };
+  const px = rx + rwid + 24; let y = 50; const bar = (lab, v, col) => { TX(c, lab, px, y, "#c9d4ea", "left", "12px"); LOOK.bar(c, px, y + 5, w - px - 20, 10, clamp(v), col); y += 34; };
   bar("exploration (secure base)", X.explore, "#7ee787"); bar("distress SHOWN", X.shown, "#ff9aa9"); bar("heart rate (inner arousal)", X.H, "#ff6b81"); bar("proximity seeking", X.seek, "#5ad1ff"); bar("contact resistance", X.resist, "#ffb454"); bar("avoidance of caregiver", X.avoid, "#ffd166");
   y += 6; TX(c, `Reunion codes (1–7): avoidance ${I.av.toFixed(1)} · resistance ${I.rs.toFixed(1)}`, px, y, "#fff", "left", "600 12.5px"); y += 22;
   TX(c, X.t >= 21 ? "Classified: " + TYPE[I.type][0] : "Classification after episode 7…", px, y, X.t >= 21 ? TYPE[I.type][1] : "#8fa0bf", "left", "700 14px"); y += 22;
@@ -1246,11 +1324,11 @@ function drawDev(c, w, h) {
   // 60 babies in a 10 × 6 grid. Rings show who each baby has a specific attachment to (outer ring = first attachment).
   const bh = bannerH(), ty = bh ? bh + 18 : 26, cols = 10, rows = 6, cw = (w - 40) / cols, ch = (h - ty - 54) / rows;
   TX(c, `Age ${age.toFixed(1)} months: ${age < 2 ? "asocial stage" : babies.some(b => nAtt(b) > 0) ? (babies.filter(b => nAtt(b) >= 2).length > 30 ? "multiple attachments" : "specific attachments forming") : "indiscriminate stage"}`, 20, ty, "#fff", "left", "700 15px");
-  babies.forEach((b, i) => { const x = 20 + cw * (i % cols + 0.5), y = ty + 24 + ch * (Math.floor(i / cols) + 0.5); c.fillStyle = "#ffe0bd"; c.beginPath(); c.arc(x, y, 9, 0, 6.3); c.fill();
+  babies.forEach((b, i) => { const x = 20 + cw * (i % cols + 0.5), y = ty + 24 + ch * (Math.floor(i / cols) + 0.5); LOOK.ball(c, x, y, 9, "#ffe0bd");
     let r = 13; const order = [b.first, ...[0, 1, 2, 3].filter(j => j !== b.first)]; for (const j of order) if (j >= 0 && b.att[j]) { c.strokeStyle = CARERS[j][1]; c.lineWidth = 3; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.stroke(); r += 4; } c.lineWidth = 1;
     // a faint bar for the strongest bond still forming
     const s = Math.max(...b.A); if (!nAtt(b)) { c.fillStyle = "#2a3a5c"; c.fillRect(x - 12, y + 16, 24, 3); c.fillStyle = "#8fa0bf"; c.fillRect(x - 12, y + 16, 24 * clamp(s), 3); } });
-  let x = 20; for (const [nm, col] of CARERS) { c.fillStyle = col; c.fillRect(x, h - 22, 12, 12); TX(c, nm, x + 16, h - 12, "#c9d4ea", "left", "12px"); x += 110; } TX(c, "ring = specific attachment (innermost = first)", x + 10, h - 12, "#8fa0bf", "left", "12px");
+  let x = 20; for (const [nm, col] of CARERS) { LOOK.ball(c, x + 6, h - 16, 6, col); TX(c, nm, x + 16, h - 12, "#c9d4ea", "left", "12px"); x += 110; } TX(c, "ring = specific attachment (innermost = first)", x + 10, h - 12, "#8fa0bf", "left", "12px");
   ui.hud(`${babies.filter(b => nAtt(b) >= 1).length} of 60 attached · ${babies.filter(b => nAtt(b) >= 2).length} with multiple`);
 }
 function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1222"; c.fillRect(0, 0, w, h); if (P.mode === "ss") drawSS(c, w, h); else drawDev(c, w, h); }

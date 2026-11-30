@@ -21,6 +21,74 @@
    (and episodic buffer). Two tasks that need the SAME part interfere;
    tasks using different parts can be done together (dual-task studies).
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
+/* A drawn person from the waist up (appearance only): shaded shoulders in a shirt colour, neck, head and hair.
+   Drawn once for each size and colour and then copied. (x, y) is the middle of the shoulders' base; s is the
+   height of the figure; k picks one of four skin tones and hair styles. */
+const SKINS = ["#e0ac85", "#8d5a3b", "#c68b63", "#f1c9a5"], HAIRS = ["#3b2a1f", "#1b1410", "#6b4a2b", "#b07a3a"];
+function bust(c, x, y, s, shirt, k = 0, a = 1) {
+  k = ((k % 4) + 4) % 4; const S = Math.round(s), W = Math.ceil(S * 0.9);
+  const im = LOOK.sprite(`bust${S}|${shirt}|${k}`, W, S + 2, (g) => { const cx = W / 2, hr = S * 0.2;
+    const sg = g.createLinearGradient(0, S * 0.45, 0, S); sg.addColorStop(0, LOOK.shade(shirt, 0.18)); sg.addColorStop(1, LOOK.shade(shirt, -0.3)); g.fillStyle = sg;
+    g.beginPath(); g.moveTo(cx - S * 0.42, S); g.quadraticCurveTo(cx - S * 0.44, S * 0.5, cx, S * 0.5); g.quadraticCurveTo(cx + S * 0.44, S * 0.5, cx + S * 0.42, S); g.closePath(); g.fill();   /* shoulders */
+    g.fillStyle = LOOK.shade(SKINS[k], -0.2); g.fillRect(cx - hr * 0.4, S * 0.38, hr * 0.8, S * 0.14);                                                                       /* neck */
+    const hg = g.createRadialGradient(cx - hr * 0.35, S * 0.27 - hr * 0.4, hr * 0.1, cx, S * 0.27, hr); hg.addColorStop(0, LOOK.shade(SKINS[k], 0.35)); hg.addColorStop(1, LOOK.shade(SKINS[k], -0.25));
+    g.fillStyle = hg; g.beginPath(); g.arc(cx, S * 0.27, hr, 0, 6.2832); g.fill();                                                                                         /* head */
+    g.fillStyle = HAIRS[k]; g.beginPath(); g.arc(cx, S * 0.25, hr * 1.04, Math.PI * 1.02, Math.PI * 1.98); g.quadraticCurveTo(cx, S * 0.2, cx - hr * 1.02, S * 0.27); g.fill();   /* hair */
+  });
+  const o = c.globalAlpha; c.globalAlpha = o * a; c.drawImage(im, x - W / 2, y - S, W, S + 2); c.globalAlpha = o;
+}
 // ---------------- 1. One simulated participant ----------------
 // learn a list of n words at 'rate' seconds per word, buffer of B slots, transfer rate theta per second; 'delay' seconds of counting backwards before recall
 function freeRecall(r, Q) {
@@ -124,7 +192,7 @@ function set(o) { Object.assign(P, DEF, o); if (P.mode === "dual" && ui.setLevel
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#c9d4ea", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,system-ui,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
-function rbox(c, x, y, w, h, col, title) { c.fillStyle = "#121b30"; c.fillRect(x, y, w, h); c.strokeStyle = col; c.lineWidth = 2; c.strokeRect(x, y, w, h); c.lineWidth = 1; TX(c, title, x + w / 2, y - 8, col, "center", "600 13px"); }
+function rbox(c, x, y, w, h, col, title) { LOOK.card(c, x, y, w, h, { r: 10, fill: "#151f37", stroke: col, lw: 2, blur: 12, dy: 5 }); TX(c, title, x + w / 2, y - 8, col, "center", "600 13px"); }
 function tick(dt) {
   if (P.mode !== "serial" || !demo) return; demo.t += dt * 1.6;
   if (demo.phase === "learn") { const i = Math.floor(demo.t / P.rate); while (demo.i < Math.min(i, P.n - 1)) { demo.i++; if (demo.buf.length >= P.B) demo.buf.splice(rand.int(demo.buf.length), 1); demo.buf.push(demo.i); } for (const j of demo.buf) { const share = dt * 1.6 / demo.buf.length; demo.time[j] += share; if (!demo.ltm.has(j) && rand() < 1 - Math.exp(-P.theta * share)) demo.ltm.add(j); } if (demo.t > P.n * P.rate + 1) { demo.phase = P.delay ? "delay" : "recall"; demo.t0 = demo.t; if (P.delay) demo.buf = []; } }
@@ -139,7 +207,7 @@ function draw() {
     c.strokeStyle = "#5d6e93"; c.lineWidth = 2; for (const [a, b, lab] of [[sx + sw, stx, "attention"], [stx + stw, lx, "rehearsal"]]) { c.beginPath(); c.moveTo(a + 4, y0 + 40); c.lineTo(b - 4, y0 + 40); c.stroke(); TX(c, lab, (a + b) / 2, y0 + 30, "#8fa0bf", "center", "11px"); } c.lineWidth = 1;
     if (d.i >= 0 && d.phase === "learn") TX(c, WORDS[d.i % WORDS.length], sx + sw / 2, y0 + 50, "#fff", "center", "600 16px");
     // rehearsal buffer slots
-    for (let k = 0; k < P.B; k++) { const y = y0 + 20 + k * 44, j = d.buf[k]; c.fillStyle = "#0b1222"; c.fillRect(stx + 14, y, stw - 28, 36); c.strokeStyle = "#5d6e93"; c.strokeRect(stx + 14, y, stw - 28, 36); if (j != null) TX(c, WORDS[j % WORDS.length], stx + stw / 2, y + 23, "#ffd9a0", "center", "600 14px"); }
+    for (let k = 0; k < P.B; k++) { const y = y0 + 20 + k * 44, j = d.buf[k]; LOOK.card(c, stx + 14, y, stw - 28, 36, { r: 6, fill: j != null ? "#2a2a3a" : "#0f1628", stroke: "#5d6e93", blur: 5, dy: 2, alpha: j != null ? 0.5 : 0.2 }); if (j != null) TX(c, WORDS[j % WORDS.length], stx + stw / 2, y + 23, "#ffd9a0", "center", "600 14px"); }
     TX(c, d.phase === "delay" ? "counting backwards: 397, 394, 391…" : `${P.B} slots: a new word pushes out a random old one`, stx + stw / 2, y0 + hh - 14, "#8fa0bf", "center", "11px");
     [...d.ltm].sort((a, b) => a - b).forEach((j, k) => TX(c, WORDS[j % WORDS.length] + "  (word " + (j + 1) + ")", lx + 16 + (k % 2) * lw / 2, y0 + 30 + Math.floor(k / 2) * 22, "#7ee787", "left", "13px"));
     // list and recall result
@@ -149,21 +217,21 @@ function draw() {
   } else if (P.mode === "duration") {
     const t = P.ppDelay, p = ppTheory(t), cols = 12, rows = Math.ceil(P.people / cols), s = Math.min(46, (w - 60) / cols, (h - 200) / rows);
     TX(c, `PETERSON AND PETERSON: see a trigram (e.g. KXR), count backwards in 3s for ${t} s, then recall it`, 20, 30, "#ffd166", "left", "600 14px");
-    const rr = K.rng(7 + t); for (let i = 0; i < P.people; i++) { const ok = rr() < p, x = 30 + (i % cols) * (s + 8), y = 70 + Math.floor(i / cols) * (s + 26); c.fillStyle = ok ? "#2e9e5b" : "#7a2633"; c.beginPath(); c.arc(x + s / 2, y + s / 2, s / 2, 0, 6.3); c.fill(); TX(c, ok ? "KXR" : "K??", x + s / 2, y + s + 14, ok ? "#7ee787" : "#ff9aa9", "center", "11px"); }
+    const rr = K.rng(7 + t); for (let i = 0; i < P.people; i++) { const ok = rr() < p, x = 30 + (i % cols) * (s + 8), y = 70 + Math.floor(i / cols) * (s + 26); LOOK.card(c, x, y, s, s, { r: s / 4, fill: ok ? "#1f6e40" : "#5a1c28", blur: 5, dy: 2 }); bust(c, x + s / 2, y + s - 2, s * 0.85, ok ? "#7ee787" : "#ff9aa9", i);   /* each participant, framed green if they recalled the trigram */ TX(c, ok ? "KXR" : "K??", x + s / 2, y + s + 14, ok ? "#7ee787" : "#ff9aa9", "center", "11px"); }
     ui.hud(`delay ${t} s: about ${(100 * p).toFixed(0)}% recall the trigram`);
   } else if (P.mode === "span") {
     const sp = others.spans, m = K.mean(sp); TX(c, `SPAN TEST (${P.span}${P.chunk ? ", with chunking" : ""}): read a sequence, repeat it back; the sequence grows until they fail`, 20, 30, "#ffd166", "left", "600 14px");
     const ex = P.span === "digits" ? "7 3 9 1 5 8 2 6 4 0 3" : P.chunk ? "FBI BBC USA NHS ITV" : "K R P T M L B X Q S W"; TX(c, "example sequence: " + ex, 20, 60, "#c9d4ea", "left", "14px Consolas,monospace,");
-    sp.slice(0, 40).forEach((v, i) => { const y = 90 + (i % 20) * ((h - 120) / 20), x = 20 + Math.floor(i / 20) * w / 2; TX(c, `P${i + 1}`, x, y + 12, "#8fa0bf", "left", "11px"); c.fillStyle = "#5ad1ff"; c.fillRect(x + 36, y, v * (w / 2 - 80) / 20, 12); TX(c, v, x + 40 + v * (w / 2 - 80) / 20, y + 11, "#fff", "left", "11px"); });
+    sp.slice(0, 40).forEach((v, i) => { const y = 90 + (i % 20) * ((h - 120) / 20), x = 20 + Math.floor(i / 20) * w / 2; TX(c, `P${i + 1}`, x, y + 12, "#8fa0bf", "left", "11px"); if (v > 0) LOOK.card(c, x + 36, y, v * (w / 2 - 80) / 20, 12, { r: 4, fill: "#5ad1ff", blur: 4, dy: 1, alpha: 0.35 }); TX(c, v, x + 40 + v * (w / 2 - 80) / 20, y + 11, "#fff", "left", "11px"); });
     ui.hud(`class mean span ${m.toFixed(1)} ${P.chunk ? "items (in chunks)" : P.span}`);
   } else {
     const rt = others.rt, lab = ["task alone", "+ verbal task (same system)", "+ visual task (different system)"];
     TX(c, "WORKING MEMORY: a verbal reasoning task, alone or with a second task", 20, 30, "#ffd166", "left", "600 14px");
     // the working memory model diagram, highlighting which systems are in use
-    const cx = w / 2, cy = 120; const box = (x, y, bw, bh, t, on) => { c.fillStyle = on ? "rgba(255,180,84,.22)" : "#121b30"; c.fillRect(x - bw / 2, y, bw, bh); c.strokeStyle = on ? "#ffb454" : "#5d6e93"; c.lineWidth = 2; c.strokeRect(x - bw / 2, y, bw, bh); c.lineWidth = 1; TX(c, t, x, y + bh / 2 + 5, "#fff", "center", "600 13px"); };
+    const cx = w / 2, cy = 120; const box = (x, y, bw, bh, t, on) => { LOOK.card(c, x - bw / 2, on ? y - 2 : y, bw, bh, { r: 10, fill: on ? "#4a3a28" : "#151f37", stroke: on ? "#ffb454" : "#5d6e93", lw: 2, blur: on ? 14 : 8, dy: on ? 6 : 3 }); TX(c, t, x, y + bh / 2 + 5, "#fff", "center", "600 13px"); };
     box(cx, cy - 40, 220, 44, "central executive", true); box(cx - 200, cy + 70, 220, 44, "phonological loop", true); box(cx + 200, cy + 70, 220, 44, "visuo-spatial sketchpad", P.task2 === "different"); box(cx, cy + 150, 200, 40, "episodic buffer", false);
     if (P.task2 === "same") TX(c, "BOTH tasks need the phonological loop → interference", cx - 200, cy + 140, "#ff9aa9", "center", "600 12px"); if (P.task2 === "different") TX(c, "tasks use different slave systems → little interference", cx, cy + 220, "#7ee787", "center", "600 12px");
-    const yb = h - 110; lab.forEach((l, i) => { const m = K.mean(rt[i]), on = (i === 0 && P.task2 === "none") || (i === 1 && P.task2 === "same") || (i === 2 && P.task2 === "different"); c.fillStyle = on ? "#ffb454" : "#3d7fbf"; c.fillRect(220, yb + i * 30, m * 160, 22); TX(c, l, 210, yb + i * 30 + 16, "#c9d4ea", "right", "12px"); TX(c, m.toFixed(2) + " s", 226 + m * 160, yb + i * 30 + 16, "#fff", "left", "600 12px"); });
+    const yb = h - 110; lab.forEach((l, i) => { const m = K.mean(rt[i]), on = (i === 0 && P.task2 === "none") || (i === 1 && P.task2 === "same") || (i === 2 && P.task2 === "different"); LOOK.card(c, 220, yb + i * 30, m * 160, 22, { r: 5, fill: on ? "#ffb454" : "#3d7fbf", blur: 5, dy: 2, alpha: 0.4 }); TX(c, l, 210, yb + i * 30 + 16, "#c9d4ea", "right", "12px"); TX(c, m.toFixed(2) + " s", 226 + m * 160, yb + i * 30 + 16, "#fff", "left", "600 12px"); });
     ui.hud(`mean time: alone ${K.mean(rt[0]).toFixed(2)} s`);
   }
 }

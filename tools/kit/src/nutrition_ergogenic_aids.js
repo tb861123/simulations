@@ -15,6 +15,77 @@
    DRUG TESTING: even an accurate test gives many false positives when few
    athletes dope, because the rare true positives are outnumbered (Bayes).
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, blob, svg, pic, sprite };
+})();
+/* A drawn person (appearance only). J holds the joints in canvas pixels: head (centre), neck, hip, and for each side
+   elbow/hand (eL, hL, eR, hR) and knee/foot (kL, fL, kR, fR). Limbs on the far side (L) are drawn first and a little
+   darker, so the figure looks solid. o: { s: size (head radius), shirt, shorts, skin, legs (skin colour of the legs), hair, shoes, ground: y of the floor } */
+function person(c, J, o = {}) {
+  const s = o.s || 12, shirt = o.shirt || "#3d7bd9", shorts = o.shorts || "#1d2b4a", skin = o.skin || "#e0ac85", hair = o.hair || "#3b2a1f", shoe = o.shoes || "#f2f4f8";
+  if (o.ground != null) LOOK.blob(c, (J.fL[0] + J.fR[0]) / 2, o.ground + 2, Math.abs(J.fL[0] - J.fR[0]) / 2 + s * 1.4, s * 0.45, 0.4);
+  c.lineCap = "round"; c.lineJoin = "round";
+  const limb = (a, b, d, col, wd) => { c.strokeStyle = col; c.lineWidth = wd; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(d[0], d[1]); c.stroke(); };
+  const legSkin = o.legs || skin, leg = (k, f, dark) => { limb(J.hip, k, f, LOOK.shade(legSkin, dark ? -0.25 : 0), s * 0.62); c.strokeStyle = LOOK.shade(shorts, dark ? -0.2 : 0); c.lineWidth = s * 0.8; c.beginPath(); c.moveTo(J.hip[0], J.hip[1]); c.lineTo(J.hip[0] + (k[0] - J.hip[0]) * 0.55, J.hip[1] + (k[1] - J.hip[1]) * 0.55); c.stroke(); c.fillStyle = LOOK.shade(shoe, dark ? -0.25 : 0); c.beginPath(); c.ellipse(f[0] + s * 0.2, f[1], s * 0.42, s * 0.24, 0, 0, 6.2832); c.fill(); };
+  const arm = (e, h, dark) => { limb(J.neck, e, h, LOOK.shade(skin, dark ? -0.25 : 0), s * 0.48); c.strokeStyle = LOOK.shade(shirt, dark ? -0.22 : 0); c.lineWidth = s * 0.62; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.25); c.lineTo(J.neck[0] + (e[0] - J.neck[0]) * 0.55, J.neck[1] + s * 0.25 + (e[1] - J.neck[1] - s * 0.25) * 0.55); c.stroke(); };
+  leg(J.kL, J.fL, true); arm(J.eL, J.hL, true);
+  // torso: a thick rounded stroke from neck to hip in the shirt colour, with a lighter stripe for roundness
+  c.strokeStyle = shirt; c.lineWidth = s * 1.15; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.2); c.lineTo(J.hip[0], J.hip[1] - s * 0.1); c.stroke();
+  c.strokeStyle = LOOK.shade(shirt, 0.22); c.lineWidth = s * 0.35; c.beginPath(); c.moveTo(J.neck[0] - s * 0.2, J.neck[1] + s * 0.35); c.lineTo(J.hip[0] - s * 0.2, J.hip[1] - s * 0.3); c.stroke();
+  leg(J.kR, J.fR, false); arm(J.eR, J.hR, false);
+  // head: shaded skin, hair on top
+  const [hx, hy] = J.head; c.strokeStyle = LOOK.shade(skin, -0.2); c.lineWidth = s * 0.5; c.beginPath(); c.moveTo(J.neck[0], J.neck[1] + s * 0.3); c.lineTo(hx, hy); c.stroke(); LOOK.ball(c, hx, hy, s, skin); c.fillStyle = hair; c.beginPath(); c.arc(hx, hy - s * 0.1, s * 1.02, Math.PI * 1.05, Math.PI * 1.95); c.quadraticCurveTo(hx, hy - s * 0.55, hx - s * 0.98, hy - s * 0.32); c.fill();
+  c.lineCap = "butt";
+}
 const AIDS = {
   carbo: { name: "Glycogen (carbo-) loading", type: "nutritional", legal: "legal", eff: "glycogen stores up to 1.6 × normal", risk: "weight gain from stored water; digestive upset" },
   caffeine: { name: "Caffeine", type: "nutritional / pharmacological", legal: "legal (monitored by WADA)", eff: "more fat used, effort feels easier (+1.5% pace)", risk: "dehydration, insomnia, anxiety, heart palpitations" },
@@ -143,20 +214,22 @@ function drawInner(c, w, h, adv) { if (!res) return;
     if (P.event === "marathon") { const R = res.out, i = Math.min(R.length - 1, Math.floor(k)), s = R[i];
       TX(c, `Marathon: ${s.km.toFixed(1)} km after ${s.t} min`, 24, 34, "#eef2f8", "left", "600 15px");
       // the course as a line with the runner, and the glycogen and water tanks
-      const x0 = 30, x1 = w * 0.5, y = 100; c.strokeStyle = "#3a4a6b"; c.lineWidth = 6; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.lineWidth = 1; for (let km = 0; km <= 42; km += 5) TX(c, km + "", x0 + (x1 - x0) * km / 42.195, y + 20, "#8fa0bf", "center", "10.5px");
+      const x0 = 30, x1 = w * 0.5, y = 100; LOOK.card(c, x0 - 4, y - 5, x1 - x0 + 8, 10, { r: 5, fill: "#4a5570", blur: 5, dy: 2 }); c.strokeStyle = "rgba(255,255,255,.5)"; c.setLineDash([6, 6]); c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.setLineDash([]);   /* the road, with its centre line */ for (let km = 0; km <= 42; km += 5) TX(c, km + "", x0 + (x1 - x0) * km / 42.195, y + 20, "#8fa0bf", "center", "10.5px");
       if (res.wall) { const xw = x0 + (x1 - x0) * res.wall.km / 42.195; c.fillStyle = "#ff6b81"; c.fillRect(xw - 2, y - 16, 4, 32); TX(c, "the wall", xw, y - 22, "#ff6b81", "center", "600 11px"); }
-      const xr = x0 + (x1 - x0) * Math.min(1, s.km / 42.195); c.fillStyle = "#ffd166"; c.beginPath(); c.arc(xr, y, 8, 0, 6.3); c.fill();
-      const tank = (x, frac, lab, col, v) => { c.strokeStyle = "#8fa0bf"; c.strokeRect(x, 160, 60, 130); c.fillStyle = col; c.fillRect(x, 160 + 130 * (1 - frac), 60, 130 * frac); TX(c, lab, x + 30, 308, "#cfd8ea", "center", "11.5px"); TX(c, v, x + 30, 324, "#aab6cc", "center", "11px"); };
+      const xr = x0 + (x1 - x0) * Math.min(1, s.km / 42.195); { const ph = s.km * 6, sw = 0.7, q = Math.sin(ph), ly = y - 4, lim = (a, L, a1, a2) => { const m = [a[0] + Math.sin(a1) * L, a[1] + Math.cos(a1) * L]; return [m, [m[0] + Math.sin(a2) * L, m[1] + Math.cos(a2) * L]]; }, hip = [xr, ly - 12], nk = [xr + 2, ly - 23];   /* a small runner on the road */
+        const [kL, fL] = lim(hip, 6, -sw * q, -sw * q - 0.5), [kR, fR] = lim(hip, 6, sw * q, sw * q - 0.5), [eL, hL] = lim(nk, 5, sw * q + 0.2, sw * q - 1.2), [eR, hR] = lim(nk, 5, -sw * q + 0.2, -sw * q - 1.2);
+        person(c, { head: [xr + 3, ly - 28], neck: nk, hip, eL, hL, eR, hR, kL, fL, kR, fR }, { s: 4, shirt: "#ffd166", shorts: "#1d2b4a", ground: ly }); }
+      const tank = (x, frac, lab, col, v) => { LOOK.card(c, x, 160, 60, 130, { r: 10, fill: "#121a2b", stroke: "#3a4c6c", lw: 1.5, gloss: false }); const fh = 124 * Math.max(0, Math.min(1, frac)); if (fh > 0.5) { const lg = c.createLinearGradient(x, 0, x + 60, 0); lg.addColorStop(0, LOOK.shade(col, 0.15)); lg.addColorStop(0.5, col); lg.addColorStop(1, LOOK.shade(col, -0.3)); LOOK.rr(c, x + 3, 287 - fh, 54, fh, 7); c.fillStyle = lg; c.fill(); } c.fillStyle = "rgba(255,255,255,.08)"; LOOK.rr(c, x + 6, 166, 6, 118, 3); c.fill();   /* a glass tank with shaded liquid */ TX(c, lab, x + 30, 308, "#cfd8ea", "center", "11.5px"); TX(c, v, x + 30, 324, "#aab6cc", "center", "11px"); };
       tank(40, s.gly / 900, "glycogen", "#ffb454", s.gly.toFixed(0) + " g"); tank(140, Math.max(0, 1 - s.loss / 6), "body water", s.loss > 2 ? "#ff6b81" : "#5ad1ff", `${s.loss.toFixed(1)}% lost`);
       TX(c, `pace ${s.speed.toFixed(1)} km/h`, 240, 190, "#eef2f8", "left", "600 14px"); TX(c, s.i < P.pct / 100 * 0.99 ? "slowed: no glycogen left" : "at target effort", 240, 210, s.i < P.pct / 100 * 0.99 ? "#ff6b81" : "#7ee787", "left", "12px");
       if (i >= R.length - 1) { TX(c, `Finish: ${fmtT(res.time)}`, 240, 250, "#ffd166", "left", "600 16px"); TX(c, `without aids: ${fmtT(cmp.time)}`, 240, 270, "#aab6cc", "left", "12px"); if (res.hypo) TX(c, "⚠ drinking far more than sweat: risk of hyponatraemia", 24, h - 20, "#ff6b81", "left", "600 12px"); }
     } else if (P.event === "800") { TX(c, "800 m", 24, 34, "#eef2f8", "left", "600 15px"); TX(c, `Time: ${(res.time / 60 | 0)}:${(res.time % 60).toFixed(2).padStart(5, "0")}`, 24, 80, "#ffd166", "left", "600 22px"); TX(c, `without aids: 2:00.00 · ${(100 * (1 - res.time / cmp.time)).toFixed(1)}% faster`, 24, 106, "#aab6cc", "left", "12.5px");
       WRAP(c, "The 800 m draws on aerobic respiration and anaerobic glycolysis: lactic acid (H⁺) builds up. Aids that buffer acid (bicarbonate) or carry more oxygen (EPO, altitude) help most.", 24, 140, w * 0.48, 17, "#cfd8ea", "12.5px");
-    } else { const R = res.reps; TX(c, "Ten 30 m sprints, 30 s rest", 24, 34, "#eef2f8", "left", "600 15px"); R.forEach(([n, tt], j) => { const y = 60 + j * 26; c.fillStyle = "#5ad1ff"; c.fillRect(110, y, (tt - 3.8) * 300, 16); TX(c, `sprint ${n}: ${tt.toFixed(2)} s`, 24, y + 13, "#cfd8ea", "left", "12px"); });
+    } else { const R = res.reps; TX(c, "Ten 30 m sprints, 30 s rest", 24, 34, "#eef2f8", "left", "600 15px"); R.forEach(([n, tt], j) => { const y = 60 + j * 26; LOOK.card(c, 110, y, Math.max(4, (tt - 3.8) * 300), 16, { r: 5, fill: "#5ad1ff", blur: 5, dy: 2, alpha: 0.4 }); TX(c, `sprint ${n}: ${tt.toFixed(2)} s`, 24, y + 13, "#cfd8ea", "left", "12px"); });
       WRAP(c, "Each sprint uses phosphocreatine (ATP–PC system); 30 s of rest restores only part of it, so later sprints slow. Creatine raises the store and speeds recovery.", 24, 340, w * 0.48, 17, "#cfd8ea", "12.5px"); }
   } else { const T = tst; TX(c, "1000 athletes tested", 24, 34, "#eef2f8", "left", "600 15px");
-    const cols = 40, sz = Math.min(14, (w * 0.55) / cols); T.dope.forEach((d, i) => { const x = 24 + (i % cols) * sz, y = 56 + Math.floor(i / cols) * sz; c.fillStyle = T.pos[i] ? (d ? "#ff6b81" : "#ffd166") : (d ? "#7a2a3a" : "#2a3550"); c.fillRect(x, y, sz - 2, sz - 2); });
-    let tx = 24 + cols * sz + 20, ty = 70; [["#ff6b81", "doping, tested positive"], ["#7a2a3a", "doping, missed"], ["#ffd166", "clean, but tested positive (false positive)"], ["#2a3550", "clean, negative"]].forEach(([col, s]) => { c.fillStyle = col; c.fillRect(tx, ty - 10, 12, 12); TX(c, s, tx + 18, ty, "#cfd8ea", "left", "12px"); ty += 20; });
+    const cols = 40, sz = Math.min(14, (w * 0.55) / cols); T.dope.forEach((d, i) => { const x = 24 + (i % cols) * sz, y = 56 + Math.floor(i / cols) * sz; c.fillStyle = T.pos[i] ? (d ? "#ff6b81" : "#ffd166") : (d ? "#7a2a3a" : "#2a3550"); LOOK.rr(c, x, y, sz - 2, sz - 2, 2.5); c.fill(); });
+    let tx = 24 + cols * sz + 20, ty = 70; [["#ff6b81", "doping, tested positive"], ["#7a2a3a", "doping, missed"], ["#ffd166", "clean, but tested positive (false positive)"], ["#2a3550", "clean, negative"]].forEach(([col, s]) => { c.fillStyle = col; LOOK.rr(c, tx, ty - 10, 12, 12, 3); c.fill(); TX(c, s, tx + 18, ty, "#cfd8ea", "left", "12px"); ty += 20; });
     ty += 10; TX(c, `${T.tp} true positives, ${T.fp} false positives`, tx, ty, "#eef2f8", "left", "600 13px"); ty += 22; TX(c, `Share of positives that are real: ${isFinite(T.ppv) ? (100 * T.ppv).toFixed(0) + "%" : "–"}`, tx, ty, "#ffd166", "left", "600 14px"); ty += 26;
     WRAP(c, "When doping is rare, even a very accurate test flags almost as many clean athletes as cheats. Confirming with a B sample and the biological passport protects the innocent.", tx, ty, w - tx - 16, 16, "#aab6cc", "12px"); }
   ui.hud("");
