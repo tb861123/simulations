@@ -136,13 +136,59 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const heatCol = T => { const u = K.clamp((T - 20) / 70, 0, 1); return `rgb(${Math.round(80 + 175 * u)},${Math.round(120 - 60 * u)},${Math.round(220 - 180 * u)})`; };
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   The can, its lagging, the lid, the Leslie cube's sheen, the heater, the coins and the house are painted once
+   (cached by K.fx.sprite) and stamped each frame with drawImage, so it stays smooth on a tablet. */
+const labArt = (w, h) => K.fx.sprite(`hi-lab${w}x${h}`, w, h, (g) => { const b = g.createLinearGradient(0, 0, 0, h); b.addColorStop(0, "#111a2e"); b.addColorStop(.8, "#0b1020"); b.addColorStop(.8, "#1a2236"); b.addColorStop(1, "#0e1424"); g.fillStyle = b; g.fillRect(0, 0, w, h); });
+const benchShadow = () => K.fx.sprite("hi-shadow", 128, 32, (g) => { g.translate(64, 16); g.scale(1, .25); const r = g.createRadialGradient(0, 0, 0, 0, 0, 64); r.addColorStop(0, "rgba(0,0,0,.6)"); r.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = r; g.fillRect(-64, -64, 128, 128); });
+// a metal can: shaded like a cylinder (bright stripe left of centre, dark edges)
+const canArt = (W, H) => K.fx.sprite(`hi-can${W}x${H}`, W, H, (g) => { const m = g.createLinearGradient(0, 0, W, 0); m.addColorStop(0, "#4b5262"); m.addColorStop(.3, "#e3e8f0"); m.addColorStop(.45, "#a9b1c0"); m.addColorStop(1, "#3d4352"); g.fillStyle = m; g.fillRect(0, 0, W, H); g.fillStyle = "rgba(0,0,0,.25)"; for (const y of [8, H - 10]) g.fillRect(0, y, W, 2); });
+const canShine = (W, H) => K.fx.sprite(`hi-canshine${W}x${H}`, W, H, (g) => { const r = g.createLinearGradient(0, 0, W, 0); r.addColorStop(0, "rgba(0,0,0,.35)"); r.addColorStop(.25, "rgba(255,255,255,.12)"); r.addColorStop(.35, "rgba(255,255,255,0)"); r.addColorStop(.8, "rgba(0,0,0,0)"); r.addColorStop(1, "rgba(0,0,0,.4)"); g.fillStyle = r; g.fillRect(5, 20, W - 10, H - 25); });
+const lidArt = (W) => K.fx.sprite("hi-lid" + W, W, 10, (g) => { const m = g.createLinearGradient(0, 0, W, 0); m.addColorStop(0, "#4b5262"); m.addColorStop(.3, "#d0d6e2"); m.addColorStop(1, "#3d4352"); g.fillStyle = m; g.beginPath(); g.roundRect(0, 0, W, 10, 3); g.fill(); });
+const tubeArt = (H) => K.fx.sprite("hi-tube" + H, 12, H + 4, (g) => { const t = g.createLinearGradient(0, 0, 12, 0); t.addColorStop(0, "#9aa3b2"); t.addColorStop(.4, "#ffffff"); t.addColorStop(1, "#aab2c0"); g.fillStyle = t; g.beginPath(); g.roundRect(1, 1, 10, H + 2, 5); g.fill(); });
+// the lagging, drawn so each material is recognisable
+const wrapArt = (ins, W, H) => K.fx.sprite(`hi-wrap${ins}${W}x${H}`, W, H, (g) => {
+  const base = { news: "#c8c0a8", bubble: "rgba(200,230,255,.55)", cotton: "#f4f4f4", felt: "#6a4a7a", foil: "#d8dce4" }[ins], r = K.rng(3); g.fillStyle = base; g.beginPath(); g.roundRect(0, 0, W, H, 6); g.fill(); g.save(); g.clip();
+  if (ins === "news") { g.fillStyle = "rgba(40,40,40,.28)"; for (let y = 6; y < H; y += 5) for (let x = 4; x < W - 4; x += 14 + (r() * 10 | 0)) g.fillRect(x, y, 8 + r() * 10, 1.5); }
+  if (ins === "bubble") { for (let y = 5; y < H; y += 10) for (let x = (y / 10 % 2) * 5 + 5; x < W; x += 10) { const b = g.createRadialGradient(x - 1.5, y - 1.5, 0, x, y, 4.5); b.addColorStop(0, "rgba(255,255,255,.9)"); b.addColorStop(1, "rgba(160,200,240,.2)"); g.fillStyle = b; g.beginPath(); g.arc(x, y, 4.2, 0, 6.3); g.fill(); } }
+  if (ins === "cotton") for (let i = 0; i < W * H / 30; i++) { g.fillStyle = `rgba(${r() < .5 ? "255,255,255" : "200,200,210"},.6)`; g.beginPath(); g.arc(r() * W, r() * H, 2 + r() * 3, 0, 6.3); g.fill(); }
+  if (ins === "felt") for (let i = 0; i < W * H / 6; i++) { g.fillStyle = `rgba(${r() < .5 ? "150,110,170" : "60,30,70"},.35)`; g.fillRect(r() * W, r() * H, 2, 1); }
+  if (ins === "foil") for (let i = 0; i < 90; i++) { const x = r() * W, y = r() * H, L = 6 + r() * 16, a = r() * 3; g.strokeStyle = r() < .5 ? "rgba(255,255,255,.7)" : "rgba(90,96,110,.45)"; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + L * Math.cos(a), y + L * Math.sin(a)); g.stroke(); }
+  const sh = g.createLinearGradient(0, 0, W, 0); sh.addColorStop(0, "rgba(0,0,0,.3)"); sh.addColorStop(.3, "rgba(255,255,255,.1)"); sh.addColorStop(1, "rgba(0,0,0,.35)"); g.fillStyle = sh; g.fillRect(0, 0, W, H); g.restore();
+});
+// a surface's sheen: shiny faces get a strong diagonal reflection, matt ones a faint even one
+const faceSheen = (W, k, H = W) => K.fx.sprite(`hi-sheen${k}${W | 0}x${H | 0}`, W, H, (g) => { const shiny = k === "silver" || k === "sblack", r = g.createLinearGradient(0, 0, W, H); r.addColorStop(0, `rgba(255,255,255,${shiny ? .35 : .06})`); r.addColorStop(.35, "rgba(255,255,255,0)"); r.addColorStop(.55, `rgba(255,255,255,${shiny ? .18 : 0})`); r.addColorStop(.62, "rgba(255,255,255,0)"); r.addColorStop(1, "rgba(0,0,0,.15)"); g.fillStyle = r; g.fillRect(0, 0, W, H); });
+// a thermopile: a polished cone that collects radiation, on a box
+const thermopileArt = () => K.fx.sprite("hi-tp", 52, 40, (g) => { const m = g.createLinearGradient(0, 4, 0, 36); m.addColorStop(0, "#c9cfda"); m.addColorStop(.5, "#6c7385"); m.addColorStop(1, "#2c3140"); g.fillStyle = m; g.beginPath(); g.moveTo(2, 4); g.lineTo(22, 14); g.lineTo(22, 26); g.lineTo(2, 36); g.fill(); g.fillStyle = "#3d4352"; g.beginPath(); g.roundRect(20, 8, 30, 24, 3); g.fill(); g.fillStyle = "#11141b"; g.beginPath(); g.ellipse(3, 20, 2, 15, 0, 0, 6.3); g.fill(); });
+// the radiant heater: a red-hot element with a soft orange glow around it
+const heaterArt = (H) => K.fx.sprite("hi-heater" + (H | 0), 88, H + 48, (g) => {
+  const gl = g.createLinearGradient(0, 0, 88, 0); gl.addColorStop(0, "rgba(255,110,50,0)"); gl.addColorStop(.5, "rgba(255,110,50,.35)"); gl.addColorStop(1, "rgba(255,110,50,0)"); g.fillStyle = gl; g.fillRect(0, 12, 88, H + 24);
+  const e = g.createLinearGradient(24, 0, 64, 0); e.addColorStop(0, "#b83218"); e.addColorStop(.5, "#ffb36b"); e.addColorStop(1, "#b83218"); g.fillStyle = e; g.beginPath(); g.roundRect(24, 24, 40, H, 6); g.fill();
+  g.strokeStyle = "rgba(255,230,180,.55)"; g.lineWidth = 1.5; for (let y = 32; y < H + 20; y += 10) { g.beginPath(); g.moveTo(28, y); g.lineTo(60, y); g.stroke(); }
+});
+const coinArt = () => K.fx.sprite("hi-coin", 22, 22, (g) => { const b = g.createRadialGradient(8, 8, 1, 11, 11, 10); b.addColorStop(0, "#fff2b5"); b.addColorStop(.5, "#d4af37"); b.addColorStop(1, "#7a5f12"); g.fillStyle = b; g.beginPath(); g.arc(11, 11, 9, 0, 6.3); g.fill(); g.strokeStyle = "rgba(90,70,10,.6)"; g.beginPath(); g.arc(11, 11, 6.5, 0, 6.3); g.stroke(); });
+// the house view: an evening sky and lawn, then a brick house with a tiled roof
+const sceneArt = (w, h, y0) => K.fx.sprite(`hi-scene${w}x${h}`, w, h, (g) => { const sky = g.createLinearGradient(0, 0, 0, y0); sky.addColorStop(0, "#0c1430"); sky.addColorStop(1, "#33406e"); g.fillStyle = sky; g.fillRect(0, 0, w, y0); const gr = g.createLinearGradient(0, y0, 0, h); gr.addColorStop(0, "#2f5a2a"); gr.addColorStop(1, "#13240f"); g.fillStyle = gr; g.fillRect(0, y0, w, h - y0); });
+const houseArt = (W, H) => K.fx.sprite(`hi-house${W | 0}x${H | 0}`, W + 48, H + 124, (g) => {
+  const x0 = 24, y0 = 124; g.fillStyle = "#3a2e2a"; g.fillRect(x0, y0, W, H);
+  const r = K.rng(8); for (let y = 0, row = 0; y < H; y += 10, row++) for (let x = (row % 2) * -12; x < W; x += 24) { const v = 70 + r() * 30; g.fillStyle = `rgb(${v + 50 | 0},${v * .55 | 0},${v * .42 | 0})`; g.fillRect(x0 + Math.max(0, x) + 1, y0 + y + 1, Math.min(22, W - Math.max(0, x) - 1), 8); }   // bricks
+  const sh = g.createLinearGradient(x0, 0, x0 + W, 0); sh.addColorStop(0, "rgba(255,255,255,.06)"); sh.addColorStop(1, "rgba(0,0,0,.25)"); g.fillStyle = sh; g.fillRect(x0, y0, W, H);
+  g.save(); g.beginPath(); g.moveTo(x0 - 20, y0); g.lineTo(x0 + W / 2, y0 - 120); g.lineTo(x0 + W + 20, y0); g.closePath(); g.clip();
+  g.fillStyle = "#59403a"; g.fillRect(0, 0, W + 48, y0); g.strokeStyle = "rgba(0,0,0,.3)"; g.lineWidth = 1; for (let y = y0; y > 0; y -= 9) { g.beginPath(); g.moveTo(0, y); g.lineTo(W + 48, y); g.stroke(); }   // roof tiles
+  const rs = g.createLinearGradient(0, y0 - 120, 0, y0); rs.addColorStop(0, "rgba(255,255,255,.08)"); rs.addColorStop(1, "rgba(0,0,0,.25)"); g.fillStyle = rs; g.fillRect(0, 0, W + 48, y0); g.restore();
+  g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(x0, y0, W, 5);   // shadow under the eaves
+});
 function drawCans(c, w, h) {
   const cx = w * 0.3, by = h * 0.8, cw = 120, ch = 170, wrap = P.layers * (P.ins === "none" ? 0 : 10);
-  if (wrap) { c.fillStyle = { news: "#c8c0a8", bubble: "rgba(200,230,255,.6)", cotton: "#f4f4f4", felt: "#6a4a7a", foil: "#d8dce4" }[P.ins]; c.fillRect(cx - cw / 2 - wrap, by - ch - (P.lid ? 6 : 0), cw + 2 * wrap, ch + wrap); }
-  c.fillStyle = "#9aa3b2"; c.fillRect(cx - cw / 2, by - ch, cw, ch); c.fillStyle = heatCol(Tc); c.fillRect(cx - cw / 2 + 5, by - ch + 20, cw - 10, ch - 25);
-  if (P.lid) { c.fillStyle = "#7a8394"; c.fillRect(cx - cw / 2 - 6, by - ch - 8, cw + 12, 10); } else { const t = performance.now() / 1000; c.strokeStyle = "rgba(220,230,255,.35)"; for (let i = 0; i < 5; i++) { c.beginPath(); for (let k = 0; k <= 20; k++) { const y = by - ch - 10 - k * 4, x = cx - 40 + i * 20 + 6 * Math.sin(k * 0.6 + t * 2 + i); k ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); } TX(c, "steam: evaporation", cx, by - ch - 100, "#cfd8ea", "center", "11px"); }
+  c.drawImage(benchShadow(), cx - cw / 2 - wrap - 30, by - 14, cw + 2 * wrap + 60, 30);
+  if (wrap) c.drawImage(wrapArt(P.ins, cw + 2 * wrap, ch + wrap + (P.lid ? 6 : 0)), cx - cw / 2 - wrap, by - ch - (P.lid ? 6 : 0));
+  c.drawImage(canArt(cw, ch), cx - cw / 2, by - ch);
+  // the hot water, its colour showing its temperature, darker at the bottom, with a bright surface line
+  const wg = c.createLinearGradient(0, by - ch + 20, 0, by - 5); wg.addColorStop(0, heatCol(Tc)); wg.addColorStop(1, heatCol(Tc - 12)); c.fillStyle = wg; c.fillRect(cx - cw / 2 + 5, by - ch + 20, cw - 10, ch - 25);
+  c.fillStyle = "rgba(255,255,255,.35)"; c.fillRect(cx - cw / 2 + 5, by - ch + 20, cw - 10, 2); c.drawImage(canShine(cw, ch), cx - cw / 2, by - ch);
+  if (P.lid) { c.drawImage(lidArt(cw + 12), cx - cw / 2 - 6, by - ch - 8); } else { const t = performance.now() / 1000; c.strokeStyle = "rgba(220,230,255,.35)"; for (let i = 0; i < 5; i++) { c.beginPath(); for (let k = 0; k <= 20; k++) { const y = by - ch - 10 - k * 4, x = cx - 40 + i * 20 + 6 * Math.sin(k * 0.6 + t * 2 + i); k ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); } TX(c, "steam: evaporation", cx, by - ch - 100, "#cfd8ea", "center", "11px"); }
   // thermometer
-  c.fillStyle = "#eee"; c.fillRect(cx + 20, by - ch - 70, 8, ch + 50); c.fillStyle = "#ff4d4d"; const hh = (Tc - 0) / 100 * (ch + 40); c.fillRect(cx + 21, by - 20 - hh, 6, hh); TX(c, Tc.toFixed(1) + " °C", cx + 36, by - 20 - hh + 4, "#ff8a70", "left", "600 14px");
+  c.drawImage(tubeArt(ch + 50), cx + 18, by - ch - 72); c.fillStyle = "#ff4d4d"; const hh = (Tc - 0) / 100 * (ch + 40); c.fillRect(cx + 21, by - 20 - hh, 6, hh); TX(c, Tc.toFixed(1) + " °C", cx + 36, by - 20 - hh + 4, "#ff8a70", "left", "600 14px");
   // heat flow arrows, length ∝ rate
   const rate = kCan(P.ins, P.layers) * (Tc - 20) + (P.lid ? 0 : evap(Tc)); const L = Math.min(80, rate * 4e4); c.strokeStyle = "#ff8a70"; c.lineWidth = 2; for (const [x, y, dx] of [[cx - cw / 2 - wrap, by - ch / 2, -1], [cx + cw / 2 + wrap, by - ch / 2, 1]]) { c.beginPath(); c.moveTo(x, y); c.lineTo(x + dx * L, y); c.stroke(); } c.lineWidth = 1;
   TX(c, `${INS[P.ins].name}${P.ins !== "none" ? ` × ${P.layers}` : ""} · ${P.lid ? "lid on" : "no lid"} · ${(tC / 60).toFixed(1)} min · fallen ${(P.T0 - Tc).toFixed(1)} °C`, 20, 30, "#eef2f8", "left", "600 14px");
@@ -152,28 +198,35 @@ function drawCans(c, w, h) {
 function drawRad(c, w, h) {
   // Leslie cube with a thermopile in front of the chosen face
   const cx = w * 0.22, cy = h * 0.35, s = 120; const faces = Object.entries(SURF);
-  c.fillStyle = SURF[P.surf].col; c.fillRect(cx - s / 2, cy - s / 2, s, s); c.strokeStyle = "#cfd8ea"; c.strokeRect(cx - s / 2, cy - s / 2, s, s); TX(c, SURF[P.surf].name + " face", cx, cy + s / 2 + 18, "#cfd8ea", "center", "12px");
-  const mv = leslie(SURF[P.surf].e, P.Tcube); c.fillStyle = "#555"; c.fillRect(cx + s / 2 + 70, cy - 14, 40, 28); TX(c, "thermopile", cx + s / 2 + 90, cy - 22, "#cfd8ea", "center", "11px"); TX(c, mv.toFixed(2) + " mV", cx + s / 2 + 90, cy + 34, "#7ee787", "center", "600 14px");
+  // the Leslie cube drawn as a block: the chosen face at the front, the next two faces as its top and side
+  { const keys = Object.keys(SURF), i = keys.indexOf(P.surf), top = SURF[keys[(i + 1) % 4]].col, side = SURF[keys[(i + 2) % 4]].col, d = s * 0.16, x0 = cx - s / 2, y0 = cy - s / 2;
+    c.drawImage(benchShadow(), x0 - 10, y0 + s - 10, s + d + 30, 26);
+    c.fillStyle = top; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0 + d, y0 - d); c.lineTo(x0 + s + d, y0 - d); c.lineTo(x0 + s, y0); c.fill(); c.fillStyle = "rgba(255,255,255,.12)"; c.fill();
+    c.fillStyle = side; c.beginPath(); c.moveTo(x0 + s, y0); c.lineTo(x0 + s + d, y0 - d); c.lineTo(x0 + s + d, y0 + s - d); c.lineTo(x0 + s, y0 + s); c.fill(); c.fillStyle = "rgba(0,0,0,.35)"; c.fill();
+    c.fillStyle = SURF[P.surf].col; c.fillRect(x0, y0, s, s); c.drawImage(faceSheen(s, P.surf), x0, y0); c.strokeStyle = "rgba(207,216,234,.6)"; c.strokeRect(x0, y0, s, s); } TX(c, SURF[P.surf].name + " face", cx, cy + s / 2 + 18, "#cfd8ea", "center", "12px");
+  const mv = leslie(SURF[P.surf].e, P.Tcube); c.drawImage(thermopileArt(), cx + s / 2 + 64, cy - 20); TX(c, "thermopile", cx + s / 2 + 90, cy - 22, "#cfd8ea", "center", "11px"); TX(c, mv.toFixed(2) + " mV", cx + s / 2 + 90, cy + 34, "#7ee787", "center", "600 14px");
   const n = Math.round(mv * 6), t = performance.now() / 1000; c.strokeStyle = "#ff8a70"; for (let i = 0; i < n; i++) { const u = (t * 0.8 + i / Math.max(1, n)) % 1, y = cy - s / 2 + 10 + (i * 37 % (s - 20)); c.beginPath(); c.moveTo(cx + s / 2 + u * 60, y); c.lineTo(cx + s / 2 + u * 60 + 10, y); c.stroke(); }
   TX(c, `water at ${P.Tcube} °C`, cx, cy - s / 2 - 10, "#cfd8ea", "center", "12px");
   // coin drop: four plates facing a heater
-  const hx = w * 0.62, top = 110; c.fillStyle = "#ff6b3d"; c.fillRect(hx - 20, top, 40, h * 0.62); TX(c, "radiant heater", hx, top - 10, "#ff8a70", "center", "12px");
-  faces.forEach(([k, v], i) => { const side = i % 2 ? 1 : -1, row = Math.floor(i / 2), px = hx + side * 130, py = top + 30 + row * (h * 0.32); c.fillStyle = v.col; c.fillRect(px - 8, py, 16, h * 0.24); c.strokeStyle = "#cfd8ea"; c.strokeRect(px - 8, py, 16, h * 0.24); const fell = dropped[k] != null, cyc = fell ? Math.min(h * 0.88, py + h * 0.12 + (tR - dropped[k]) * 30) : py + h * 0.12; c.fillStyle = "#d4af37"; c.beginPath(); c.arc(px + side * 18, cyc, 9, 0, 6.3); c.fill(); TX(c, `${v.name}: ${fell ? "dropped at " + dropped[k].toFixed(0) + " s" : Number.isFinite(coinTime(v.e)) ? "waiting" : "never melts"}`, px + side * 34, py + 14, "#cfd8ea", side > 0 ? "left" : "right", "11.5px"); });
+  const hx = w * 0.62, top = 110; c.drawImage(heaterArt(h * 0.62), hx - 20 - 24, top - 24); TX(c, "radiant heater", hx, top - 10, "#ff8a70", "center", "12px");
+  faces.forEach(([k, v], i) => { const side = i % 2 ? 1 : -1, row = Math.floor(i / 2), px = hx + side * 130, py = top + 30 + row * (h * 0.32); c.fillStyle = v.col; c.fillRect(px - 8, py, 16, h * 0.24); c.drawImage(faceSheen(16, k, h * 0.24), px - 8, py); c.strokeStyle = "rgba(207,216,234,.6)"; c.strokeRect(px - 8, py, 16, h * 0.24); const fell = dropped[k] != null, cyc = fell ? Math.min(h * 0.88, py + h * 0.12 + (tR - dropped[k]) * 30) : py + h * 0.12; K.fx.stamp(c, coinArt(), px + side * 18, cyc); TX(c, `${v.name}: ${fell ? "dropped at " + dropped[k].toFixed(0) + " s" : Number.isFinite(coinTime(v.e)) ? "waiting" : "never melts"}`, px + side * 34, py + 14, "#cfd8ea", side > 0 ? "left" : "right", "11.5px"); });
   TX(c, `${tR.toFixed(0)} s since the heater was switched on`, hx, h - 18, "#eef2f8", "center", "600 13px");
 }
 function drawHouse(c, w, h) {
   const r = houseLoss(P), x0 = 170, y0 = h * 0.82, W = w * 0.5, H = h * 0.42, total = Object.values(r.parts).reduce((a, b) => a + b, 0), parts = r.parts;
-  c.fillStyle = "#3a2e2a"; c.fillRect(x0, y0 - H, W, H); c.fillStyle = "#59403a"; c.beginPath(); c.moveTo(x0 - 20, y0 - H); c.lineTo(x0 + W / 2, y0 - H - 120); c.lineTo(x0 + W + 20, y0 - H); c.fill();
+  c.drawImage(sceneArt(w, h, y0), 0, 0, w, h); c.drawImage(houseArt(W, H), x0 - 24, y0 - H - 124);
   if (P.loft) { c.fillStyle = "#e8d080"; c.fillRect(x0, y0 - H - Math.min(30, P.loft / 10), W, Math.min(30, P.loft / 10)); }
   c.fillStyle = heatCol(P.Tin + 45); c.globalAlpha = 0.3; c.fillRect(x0 + 10, y0 - H + 10, W - 20, H - 20); c.globalAlpha = 1;
-  for (let i = 0; i < 3; i++) { c.fillStyle = P.glazing === "single" ? "#7fb2e8" : P.glazing === "double" ? "#5a8fc8" : "#3d6fa8"; c.fillRect(x0 + 30 + i * (W - 60) / 3, y0 - H + 40, 60, 60); }
+  for (let i = 0; i < 3; i++) { const wx = x0 + 30 + i * (W - 60) / 3, wy = y0 - H + 40; c.fillStyle = "#e8e2d6"; c.fillRect(wx - 4, wy - 4, 68, 68); c.fillStyle = P.glazing === "single" ? "#7fb2e8" : P.glazing === "double" ? "#5a8fc8" : "#3d6fa8"; c.fillRect(wx, wy, 60, 60);
+    c.fillStyle = "#e8e2d6"; c.fillRect(wx + 28, wy, 4, 60); c.fillRect(wx, wy + 28, 60, 4); c.fillStyle = "rgba(255,255,255,.25)"; c.beginPath(); c.moveTo(wx + 4, wy + 26); c.lineTo(wx + 22, wy + 4); c.lineTo(wx + 28, wy + 4); c.lineTo(wx + 10, wy + 26); c.fill();   // frame, glazing bars and a reflection
+    if (P.glazing !== "single") { c.strokeStyle = "rgba(255,255,255,.35)"; c.strokeRect(wx + 3.5, wy + 3.5, 53, 53); } }
   if (P.cavity) { c.strokeStyle = "#e8d080"; c.lineWidth = 6; c.strokeRect(x0 + 3, y0 - H + 3, W - 6, H - 6); c.lineWidth = 1; }
   // heat-loss arrows, thickness ∝ watts through each part
   const Wt = k => parts[k] * (P.Tin - P.Tnow); const arrowW = (k, x1, y1, x2, y2) => { const wv = Wt(k); c.strokeStyle = "#ff6b3d"; c.lineWidth = Math.max(1, Math.min(22, wv / 80)); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.lineWidth = 1; TX(c, `${k}: ${wv.toFixed(0)} W`, x2 + (x2 > x1 ? 8 : -8), y2 + 4, "#ff8a70", x2 > x1 ? "left" : "right", "600 12px"); };
   arrowW("loft", x0 + W / 2, y0 - H - 40, x0 + W / 2 + 120, y0 - H - 130); arrowW("walls", x0 + W, y0 - H / 2, x0 + W + 90, y0 - H / 2); arrowW("windows", x0 + W, y0 - H + 70, x0 + W + 90, y0 - H + 40); arrowW("floor", x0 + W / 2, y0, x0 + W / 2 + 90, y0 + 30); arrowW("air", x0, y0 - H / 2, x0 - 60, y0 - H / 2 - 40);
   TX(c, `Heat loss now: ${r.watts.toFixed(0)} W (UA = ${r.UA.toFixed(0)} W/K × ${(P.Tin - P.Tnow).toFixed(0)} K) · yearly bill £${r.cost.toFixed(0)}`, 20, 30, "#eef2f8", "left", "600 14px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ cans: drawCans, rad: drawRad, house: drawHouse })[P.view](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(labArt(w, h), 0, 0, w, h); ({ cans: drawCans, rad: drawRad, house: drawHouse })[P.view](c, w, h); K.fx.vignette(c, w, h); }
 
 // ---------------- Charts and readings ----------------
 function charts() {

@@ -1639,12 +1639,28 @@ const cv = ui.canvas(() => { grainImg = null; });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function niceMag(v) { const opts = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]; let best = 1; for (const o of opts) if (o <= v) best = o; return best; }
+/* ---- Apparatus artwork (look only: nothing here changes the physics) ----
+   The testing machine's grips, the support beam, the vernier scales and the slotted masses are painted once
+   (cached by K.fx.sprite) and stamped each frame with drawImage. */
+// lighten (f > 0) or darken (f < 0) a #rgb / #rrggbb colour
+function tintCol(col, f) { let h = col.replace("#", ""); if (h.length === 3) h = h.replace(/./g, ch => ch + ch); if (!/^[0-9a-f]{6}$/i.test(h)) return col; const n = parseInt(h, 16), m = v => Math.round(f > 0 ? v + (255 - v) * f : v * (1 + f)); return `rgb(${m(n >> 16)},${m(n >> 8 & 255)},${m(n & 255)})`; }
+// a machined steel grip: shaded block, serrated jaws facing the sample, two bolt heads
+const gripArt = (right) => K.fx.sprite("ym-grip" + right, 74, 112, (g) => {
+  const st = g.createLinearGradient(0, 6, 0, 106); st.addColorStop(0, "#8e98ad"); st.addColorStop(.25, "#5d6880"); st.addColorStop(1, "#2a3142"); g.fillStyle = st; g.beginPath(); g.roundRect(2, 6, 70, 100, 6); g.fill();
+  g.fillStyle = "rgba(255,255,255,.25)"; g.fillRect(6, 8, 62, 2);
+  const jx = right ? 2 : 64; g.fillStyle = "#3b4356"; g.fillRect(jx, 30, 8, 52); g.fillStyle = "#1a1f2a"; for (let y = 32; y < 80; y += 5) { g.beginPath(); g.moveTo(jx + (right ? 0 : 8), y); g.lineTo(jx + (right ? 5 : 3), y + 2.5); g.lineTo(jx + (right ? 0 : 8), y + 5); g.fill(); }
+  for (const by of [22, 90]) { const b = g.createRadialGradient(37 - 2, by - 2, 0, 37, by, 7); b.addColorStop(0, "#e6eaf2"); b.addColorStop(1, "#59627a"); g.fillStyle = b; g.beginPath(); g.arc(37, by, 6, 0, 6.3); g.fill(); g.strokeStyle = "#2a3142"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(33, by); g.lineTo(41, by); g.stroke(); }
+});
+const beamArt = () => K.fx.sprite("ym-beam", 204, 20, (g) => { const m = g.createLinearGradient(0, 2, 0, 18); m.addColorStop(0, "#aab3c6"); m.addColorStop(.3, "#6b768d"); m.addColorStop(1, "#353d50"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 2, 200, 16, 3); g.fill(); g.fillStyle = "rgba(0,0,0,.35)"; for (const x of [20, 184]) { g.beginPath(); g.arc(x, 10, 3, 0, 6.3); g.fill(); } });
+const scaleArt = (col) => K.fx.sprite("ym-scale" + col, 34, 60, (g) => { const m = g.createLinearGradient(0, 0, 34, 0); m.addColorStop(0, tintCol(col, -.35)); m.addColorStop(.4, tintCol(col, .25)); m.addColorStop(1, tintCol(col, -.45)); g.fillStyle = m; g.beginPath(); g.roundRect(0, 0, 34, 60, 3); g.fill(); });
+// one slotted mass: a brass disc seen edge-on, with the slot for the hanger
+const discArt = () => K.fx.sprite("ym-disc", 52, 8, (g) => { const b = g.createLinearGradient(0, 0, 52, 0); b.addColorStop(0, "#6e5216"); b.addColorStop(.3, "#f0cf78"); b.addColorStop(.6, "#c39332"); b.addColorStop(1, "#5a4110"); g.fillStyle = b; g.beginPath(); g.roundRect(0, 0, 52, 8, 2); g.fill(); g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(24, 0, 4, 4); });
 function drawTensile(c, w, h) {
   const M = MATS[P.mat], efin = M.kind === "metal" ? M.epF : M.kind === "brittle" ? brittleEf(M, T.sf) * 1.1 : rubberBreak();
   const mag = niceMag(0.9 / efin), G0 = w * 0.36, cy = h * 0.4, x0 = w * 0.5 - G0 * 0.5 - 40;
   const ext = T.e * G0 * mag, bw = Math.max(8, Math.min(46, 30 * P.D)), lenNow = G0 + ext;
   // grips
-  c.fillStyle = "#3a4560"; c.fillRect(x0 - 70, cy - 50, 70, 100); c.fillRect(x0 + lenNow + (T.broken ? 30 : 0), cy - 50, 70, 100);
+  c.drawImage(gripArt(false), x0 - 72, cy - 56); c.drawImage(gripArt(true), x0 + lenNow + (T.broken ? 30 : 0) - 2, cy - 56);
   TX(c, "fixed grip", x0 - 35, cy + 68, "#7d8aa5", "center", "11px"); TX(c, "pulled →", x0 + lenNow + 35 + (T.broken ? 30 : 0), cy + 68, "#7d8aa5", "center", "11px");
   // the sample: its width shrinks a little as it stretches, and much more at a neck
   const necking = M.kind === "metal" && T.ep > M.epU, nf = necking ? Math.min(1, (T.ep - M.epU) / (M.epF - M.epU)) : 0;
@@ -1652,7 +1668,9 @@ function drawTensile(c, w, h) {
   const drawLen = M.draws && T.ep > 0.08 ? Math.min(1, (T.ep - 0.08) / 3.5) : 0;
   const widthAt = u => { let k = thin; if (necking && !M.draws) k *= 1 - 0.55 * nf * Math.exp(-(((u - 0.5) / 0.08) ** 2)); if (M.draws && T.ep > 0.05) { const half = 0.03 + 0.47 * drawLen; k *= Math.abs(u - 0.5) < half ? 0.5 : 1 - 0.5 * Math.exp(-(((Math.abs(u - 0.5) - half) / 0.02) ** 2)); } return bw * k; };
   const shape = (u0, u1, shift) => { c.beginPath(); for (let i = 0; i <= 60; i++) { const u = u0 + (u1 - u0) * i / 60; c.lineTo(x0 + shift + u * lenNow, cy - widthAt(u) / 2); } for (let i = 60; i >= 0; i--) { const u = u0 + (u1 - u0) * i / 60; c.lineTo(x0 + shift + u * lenNow, cy + widthAt(u) / 2); } c.closePath(); };
-  c.fillStyle = M.col;
+  // shade the sample like a round bar: lighter along the top, darker underneath
+  const sg = c.createLinearGradient(0, cy - bw / 2, 0, cy + bw / 2); sg.addColorStop(0, tintCol(M.col, .45)); sg.addColorStop(.35, M.col); sg.addColorStop(1, tintCol(M.col, -.5));
+  c.fillStyle = sg;
   if (!T.broken) { shape(0, 1, 0); c.fill(); }
   else if (M.kind === "metal" && !M.draws) {
     // ductile fracture: a cup-and-cone break at the neck
@@ -1794,17 +1812,17 @@ function drawPoly(c, w, h) {
 function drawPractical(c, w, h) {
   // Searle's apparatus: a reference wire and a test wire hang from one beam; a vernier between them reads the extension
   const M = MATS[P.smat], top = 40, len = h * 0.36, xr = w * 0.3, xt = w * 0.3 + 70, ext = PR.e * P.sL * 1000, shown = Math.min(60, ext * 12);
-  c.fillStyle = "#56607a"; c.fillRect(xr - 60, top - 16, 200, 16); TX(c, "rigid support", xr + 40, top - 22, "#7d8aa5", "center", "11px");
+  c.drawImage(beamArt(), xr - 62, top - 18); TX(c, "rigid support", xr + 40, top - 22, "#7d8aa5", "center", "11px");
   c.strokeStyle = "#c9d3e6"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(xr, top); c.lineTo(xr, top + len); c.stroke();
   c.strokeStyle = M.col; c.lineWidth = Math.max(1.5, P.sD * 5); c.beginPath(); c.moveTo(xt, top); c.lineTo(xt, top + len + shown); c.stroke();
   TX(c, "reference wire", xr - 8, top + 30, "#7d8aa5", "right", "11px"); TX(c, `test wire (${M.name})`, xt + 10, top + 30, M.col, "left", "11px");
   // vernier: main scale on the reference wire, sliding vernier on the test wire
-  const vy = top + len - 40; c.fillStyle = "#3a4560"; c.fillRect(xr - 4, vy - 30, 34, 60); c.fillStyle = "#56607a"; c.fillRect(xt - 30, vy - 20 + shown, 34, 60);
+  const vy = top + len - 40; c.drawImage(scaleArt("#3a4560"), xr - 4, vy - 30); c.drawImage(scaleArt("#5a6680"), xt - 30, vy - 20 + shown);
   c.strokeStyle = "#eef2f8"; c.lineWidth = 1; for (let i = 0; i < 12; i++) { c.beginPath(); c.moveTo(xr + 22, vy - 28 + i * 5); c.lineTo(xr + 30, vy - 28 + i * 5); c.stroke(); }
   TX(c, "vernier scale", xt + 10, vy + 40 + shown, "#aab6cc", "left", "11px");
   // hanger and slotted masses
   const hy = top + len + shown + 40; c.strokeStyle = "#aab6cc"; c.beginPath(); c.moveTo(xt, top + len + shown); c.lineTo(xt, hy); c.stroke();
-  for (let i = 0; i < PR.n; i++) { c.fillStyle = i % 2 ? "#8a8f99" : "#9fa6b2"; c.fillRect(xt - 26, hy + 2 + i * 9 - (PR.n * 9 - 30) * 0, 52, 8); }
+  for (let i = 0; i < PR.n; i++) c.drawImage(discArt(), xt - 26, hy + 2 + i * 9);   // slotted masses
   TX(c, `${(PR.n * 0.25).toFixed(2)} kg`, xt + 34, hy + 14, "#eef2f8", "left", "600 13px");
   if (PR.broken) TX(c, "SNAPPED", xt, top + len / 2, "#ff5d6c", "center", "700 16px");
   TX(c, `(extension drawn × ${shown > 0 && ext > 0 ? Math.round(shown / ext) : 12})`, xr - 60, h - 14, "#7d8aa5", "left", "11px");
@@ -1813,7 +1831,7 @@ function drawPractical(c, w, h) {
   for (const q of PR.reads.slice(-16)) { TX(c, `${q.F.toFixed(2).padStart(6)}            ${q.x.toFixed(2)} ${q.up ? "" : "(unloading)"}`, tx, y, q.up ? "#aab6cc" : "#ff8a70", "left", "12px"); y += 17; }
   y += 10; TX(c, "micrometer readings (mm): " + (PR.dReads.length ? PR.dReads.map(d => d.toFixed(2)).join(", ") : "none yet: press 📏 Micrometer"), tx, y, "#ffd166", "left", "12px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ practical: drawPractical, tensile: drawTensile, md: drawMD, grains: drawGrains, brittle: drawFrac, poly: drawPoly })[P.mode](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ practical: drawPractical, tensile: drawTensile, md: drawMD, grains: drawGrains, brittle: drawFrac, poly: drawPoly })[P.mode](c, w, h); if (P.mode === "practical" || P.mode === "tensile") K.fx.vignette(c, w, h); }
 
 // ---------------- Charts and readouts ----------------
 function chartsPractical() {

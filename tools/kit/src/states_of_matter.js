@@ -192,20 +192,42 @@ const cv = ui.canvas(() => { box = null; });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const speedCol = v => { const u = Math.max(0, Math.min(1, (v - 0.6) / 1.4)); return `rgb(${Math.round(80 + 175 * u)},${Math.round(160 + 60 * (1 - Math.abs(u - 0.5) * 2) - 40 * u)},${Math.round(255 - 205 * u)})`; };
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   The room, glass beaker, thermometer tube and water are painted once (K.fx.sprite caches them) and stamped
+   each frame with drawImage, which is fast on a tablet. */
+const roomArt = (w, h) => K.fx.sprite(`som-room${w}x${h}`, w, h, (g) => { const b = g.createLinearGradient(0, 0, 0, h); b.addColorStop(0, "#111a2e"); b.addColorStop(.8, "#0a0f1d"); b.addColorStop(1, "#151b2a"); g.fillStyle = b; g.fillRect(0, 0, w, h); g.fillStyle = "rgba(255,255,255,.04)"; g.fillRect(0, h - 36, w, 1); });
+// a glass beaker: thick translucent walls with bright rims, open at the top
+const beakerArt = (W, H) => K.fx.sprite(`som-beaker${W | 0}x${H | 0}`, W + 16, H + 16, (g) => {
+  const wall = (x) => { const gl = g.createLinearGradient(x, 0, x + 8, 0); gl.addColorStop(0, "rgba(200,225,255,.15)"); gl.addColorStop(.5, "rgba(230,242,255,.55)"); gl.addColorStop(1, "rgba(200,225,255,.12)"); g.fillStyle = gl; g.fillRect(x, 6, 8, H + 2); };
+  wall(0); wall(W + 8); const bt = g.createLinearGradient(0, H + 6, 0, H + 16); bt.addColorStop(0, "rgba(230,242,255,.5)"); bt.addColorStop(1, "rgba(200,225,255,.12)"); g.fillStyle = bt; g.beginPath(); g.roundRect(0, H + 6, W + 16, 9, [0, 0, 6, 6]); g.fill();
+  g.fillStyle = "rgba(240,248,255,.7)"; g.fillRect(-1, 4, 10, 3); g.fillRect(W + 7, 4, 10, 3);                         // the rims
+  g.fillStyle = "rgba(255,255,255,.18)"; for (let y = H * .2; y < H; y += H * .15) g.fillRect(W + 2, y + 8, 6, 1);     // measuring marks
+});
+// a faint reflection on the front of the glass, drawn over the contents
+const glassShine = (W, H) => K.fx.sprite(`som-shine${W | 0}x${H | 0}`, W, H, (g) => { const r = g.createLinearGradient(0, 0, W, 0); r.addColorStop(0, "rgba(255,255,255,0)"); r.addColorStop(.08, "rgba(255,255,255,.07)"); r.addColorStop(.14, "rgba(255,255,255,0)"); r.addColorStop(.85, "rgba(255,255,255,0)"); r.addColorStop(.9, "rgba(255,255,255,.04)"); r.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = r; g.fillRect(0, 0, W, H); });
+const waterArt = (W, H) => K.fx.sprite(`som-water${W | 0}x${H | 0}`, W, H, (g) => { const b = g.createLinearGradient(0, 0, 0, H); b.addColorStop(0, "rgba(120,185,255,.38)"); b.addColorStop(1, "rgba(50,110,210,.45)"); g.fillStyle = b; g.fillRect(0, 0, W, H); g.fillStyle = "rgba(210,235,255,.55)"; g.fillRect(0, 0, W, 2); });
+// the thermometer's glass tube (the red liquid and bulb are drawn on top each frame)
+const thermoArt = (H) => K.fx.sprite("som-thermo" + (H | 0), 18, H + 18, (g) => { const t = g.createLinearGradient(0, 0, 18, 0); t.addColorStop(0, "#1a2133"); t.addColorStop(.45, "#3a4560"); t.addColorStop(1, "#151b2a"); g.fillStyle = t; g.beginPath(); g.roundRect(3, 3, 12, H + 14, 6); g.fill(); g.strokeStyle = "rgba(200,220,255,.35)"; g.lineWidth = 1; g.stroke(); });
 function drawHeat(c, w, h) {
   const s = SUB[P.sub], st = state(s, P.m, H), bw = Math.min(420, w * 0.45), bh = Math.min(360, h - 120);
   if (!box) { const r = bw / COLS / 2; box = { x0: w * 0.08, x1: w * 0.08 + bw, y0: h - 40 - bh, y1: h - 40, r }; initPos(box); }
-  c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.strokeRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+  c.drawImage(beakerArt(box.x1 - box.x0, box.y1 - box.y0), box.x0 - 8, box.y0 - 8);
   if (!P.setT && dir) { c.fillStyle = dir > 0 ? "rgba(255,120,60,0.6)" : "rgba(110,170,255,0.6)"; for (let i = 0; i < 6; i++) c.fillRect(box.x0 + 10 + i * (box.x1 - box.x0 - 20) / 6, box.y1 + 6, (box.x1 - box.x0) / 9, 8); TX(c, dir > 0 ? "heater on" : "cooling", (box.x0 + box.x1) / 2, box.y1 + 30, dir > 0 ? "#ff8a70" : "#6fb1ff", "center", "600 12px"); }
   const v0 = Math.sqrt((st.T + 273) / 293);
-  for (const p of parts) { c.fillStyle = speedCol(v0 * (p.ph === 2 ? 1.15 : 1)); c.beginPath(); c.arc(p.x, p.y, box.r * 0.9, 0, 6.3); c.fill(); }
-  if (P.setT === false && st.st === 3) { c.strokeStyle = "rgba(255,255,255,0.5)"; for (let i = 0; i < 6; i++) { const bx = box.x0 + ((performance.now() / 9 + i * 97) % (box.x1 - box.x0)), by = box.y1 - ((performance.now() / 4 + i * 61) % 80); c.beginPath(); c.arc(bx, by, 4, 0, 6.3); c.stroke(); } }
-  // solid bonds
+  // solid bonds (drawn first, so the particles sit on top of them)
   c.strokeStyle = "rgba(255,255,255,0.15)"; c.lineWidth = 1; const S = parts.filter(p => p.ph === 0);
   for (const p of S) for (const q of S) if (q.i > p.i && Math.hypot(q.x - p.x, q.y - p.y) < 2.4 * box.r) { c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); c.stroke(); }
+  // each particle is a shaded ball (a sprite made once by K.fx.ball), coloured by how fast particles move at this temperature.
+  // The speed is rounded to steps of 0.02 so only a few dozen ball pictures are ever needed.
+  const ballFor = v => K.fx.ball(speedCol(Math.round(v * 50) / 50), box.r * 0.9, { shadow: 0.25 });
+  const bS = ballFor(v0), bG = ballFor(v0 * 1.15);
+  for (const p of parts) K.fx.stamp(c, p.ph === 2 ? bG : bS, p.x, p.y);
+  if (P.setT === false && st.st === 3) { c.strokeStyle = "rgba(255,255,255,0.5)"; for (let i = 0; i < 6; i++) { const bx = box.x0 + ((performance.now() / 9 + i * 97) % (box.x1 - box.x0)), by = box.y1 - ((performance.now() / 4 + i * 61) % 80); c.beginPath(); c.arc(bx, by, 4, 0, 6.3); c.stroke(); } }
+  c.drawImage(glassShine(box.x1 - box.x0, box.y1 - box.y0), box.x0, box.y0);
   // thermometer
   const tx = box.x1 + 50, ty0 = box.y0 + 10, ty1 = box.y1 - 10, f = (st.T - s.lo) / (s.hi - s.lo);
-  c.fillStyle = "#222b40"; c.fillRect(tx - 6, ty0, 12, ty1 - ty0); c.fillStyle = "#ff5d6c"; c.fillRect(tx - 4, ty1 - f * (ty1 - ty0), 8, f * (ty1 - ty0)); c.beginPath(); c.arc(tx, ty1 + 8, 10, 0, 6.3); c.fill();
+  c.drawImage(thermoArt(ty1 - ty0), tx - 9, ty0 - 9); c.fillStyle = "#ff5d6c"; c.fillRect(tx - 3, ty1 - f * (ty1 - ty0), 6, f * (ty1 - ty0) + 4); K.fx.stamp(c, K.fx.ball("#ff5d6c", 10, { shadow: 0 }), tx, ty1 + 8);
+  c.fillStyle = "rgba(255,255,255,.35)"; c.fillRect(tx - 2.5, ty0 + 4, 1.5, ty1 - ty0 - 4);   // glass glint
   for (const [T, lab] of [[s.Tm, "melts"], [s.Tb, "boils"]]) if (T >= s.lo && T <= s.hi) { const y = ty1 - (T - s.lo) / (s.hi - s.lo) * (ty1 - ty0); c.fillStyle = "#aab6cc"; c.fillRect(tx + 8, y, 10, 1); TX(c, `${T} °C ${lab}`, tx + 22, y + 4, "#aab6cc", "left", "11px"); }
   TX(c, `${st.T.toFixed(1)} °C`, tx, ty0 - 10, "#ff8a70", "center", "600 14px");
   const words = ["solid", "melting", "liquid", "boiling", "gas"][st.st], x = box.x1 + 150; let y = box.y0 + 60;
@@ -218,8 +240,12 @@ function drawHeat(c, w, h) {
 function drawMix(c, w, h) {
   const Tf = mixT(P), k = 0.25, tt = mixT0, Tb = Tf + (P.Tb - Tf) * Math.exp(-k * tt), Tw = Tf + (P.Tw - Tf) * Math.exp(-k * tt);
   const bx = w * 0.32, by = h - 60, bw = 220, bh = 200;
-  c.fillStyle = "rgba(111,177,255,0.28)"; c.fillRect(bx - bw / 2, by - bh * 0.75, bw, bh * 0.75); c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.strokeRect(bx - bw / 2, by - bh, bw, bh);
-  const hot = Math.max(0, Math.min(1, (Tb - 20) / 200)); c.fillStyle = `rgb(${180 + 75 * hot},${120 - 40 * hot},${80 - 40 * hot})`; const bs = 30 + 50 * Math.sqrt(P.mb); c.fillRect(bx - bs / 2, by - bs - 4, bs, bs);
+  c.drawImage(waterArt(bw, bh * 0.75), bx - bw / 2, by - bh * 0.75); c.drawImage(beakerArt(bw, bh), bx - bw / 2 - 8, by - bh - 8);
+  // the metal block: a front face shaded by its temperature, plus a lit top face and a darker side for depth
+  const hot = Math.max(0, Math.min(1, (Tb - 20) / 200)), R = 180 + 75 * hot, Gc = 120 - 40 * hot, B = 80 - 40 * hot, bs = 30 + 50 * Math.sqrt(P.mb), d = bs * 0.22, x0 = bx - bs / 2, y0 = by - bs - 4;
+  c.fillStyle = `rgb(${R * .62 | 0},${Gc * .62 | 0},${B * .62 | 0})`; c.beginPath(); c.moveTo(x0 + bs, y0); c.lineTo(x0 + bs + d, y0 - d); c.lineTo(x0 + bs + d, y0 + bs - d); c.lineTo(x0 + bs, y0 + bs); c.fill();
+  c.fillStyle = `rgb(${Math.min(255, R * 1.2) | 0},${Math.min(255, Gc * 1.25) | 0},${Math.min(255, B * 1.3) | 0})`; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0 + d, y0 - d); c.lineTo(x0 + bs + d, y0 - d); c.lineTo(x0 + bs, y0); c.fill();
+  c.fillStyle = `rgb(${R | 0},${Gc | 0},${B | 0})`; c.fillRect(x0, y0, bs, bs); c.drawImage(glassShine(bw, bh), bx - bw / 2, by - bh);
   TX(c, `${BLOCK[P.b].name} ${Tb.toFixed(1)} °C`, bx, by - bs - 14, "#ff8a70", "center", "600 13px"); TX(c, `water ${Tw.toFixed(1)} °C`, bx, by - bh * 0.75 + 20, "#6fb1ff", "center", "600 13px");
   const x = w * 0.5; let y = 130; const L = (q, col = "#eef2f8", f = "13px") => { TX(c, q, x, y, col, "left", f); y += 24; };
   L("Energy lost by the block = energy gained by the water", "#eef2f8", "600 14px");
@@ -228,7 +254,7 @@ function drawMix(c, w, h) {
   L(`T = ${Tf.toFixed(2)} °C`, "#7fe3a0", "600 15px");
   L("Assumes no energy is lost to the air or the beaker.", "#7d8aa5", "12px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); (P.view === "heat" ? drawHeat : drawMix)(c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(roomArt(w, h), 0, 0, w, h); (P.view === "heat" ? drawHeat : drawMix)(c, w, h); K.fx.vignette(c, w, h); }
 
 // ---------------- Charts ----------------
 const stageCol = ["#6fb1ff", "#c9a0ff", "#7fe3a0", "#ffd166", "#ff8a70"];
