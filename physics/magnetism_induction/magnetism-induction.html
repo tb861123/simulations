@@ -1156,14 +1156,47 @@ K.pointer(cv.el, { down: p => { if (P.view === "ind") xDrag = (p.x - cv.w / 2) /
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const arrow = (c, x1, y1, x2, y2, col, w = 3) => { c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); const a = Math.atan2(y2 - y1, x2 - x1); c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - 12 * Math.cos(a - 0.4), y2 - 12 * Math.sin(a - 0.4)); c.lineTo(x2 - 12 * Math.cos(a + 0.4), y2 - 12 * Math.sin(a + 0.4)); c.fill(); c.lineWidth = 1; };
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   Magnets, the iron core, the meter and the background are painted once (cached by K.fx.sprite) and stamped
+   each frame with drawImage. Red = north pole, blue = south pole, as on school magnets. */
+const benchArt = (w, h) => K.fx.sprite(`mi-bg${w}x${h}`, w, h, (g) => { const b = g.createRadialGradient(w * .45, h * .4, 0, w * .45, h * .4, w * .7); b.addColorStop(0, "#131c33"); b.addColorStop(1, "#080c18"); g.fillStyle = b; g.fillRect(0, 0, w, h); });
+const POLE = { N: ["#ff8a80", "#d9534f", "#7a1f1c"], S: ["#93bbff", "#3b82f6", "#173a7a"] };
+// a pole block: lit from the top left, a bevelled edge, a soft shadow and the letter
+const poleArt = (p, W, H) => K.fx.sprite(`mi-pole${p}${W}x${H}`, W + 16, H + 16, (g) => {
+  const [hi, mid, lo] = POLE[p];
+  const sh = g.createLinearGradient(0, 0, 0, H + 16); sh.addColorStop(0, "rgba(0,0,0,0)"); sh.addColorStop(1, "rgba(0,0,0,.3)"); g.fillStyle = sh; g.beginPath(); g.roundRect(12, 12, W, H, 6); g.fill();
+  const f = g.createLinearGradient(8, 0, 8 + W, 0); f.addColorStop(0, hi); f.addColorStop(.35, mid); f.addColorStop(1, lo); g.fillStyle = f; g.beginPath(); g.roundRect(8, 8, W, H, 5); g.fill();
+  g.fillStyle = "rgba(255,255,255,.28)"; g.fillRect(11, 10, W - 6, 2); g.fillStyle = "rgba(0,0,0,.2)"; g.fillRect(11, 8 + H - 3, W - 6, 2);
+  g.fillStyle = "#fff"; g.font = "700 20px Segoe UI,sans-serif"; g.textAlign = "center"; g.fillText(p, 8 + W / 2, 8 + H / 2 + 7);
+});
+// a bar magnet, S on the left and N on the right, with a metallic sheen
+const barMagnetArt = () => K.fx.sprite("mi-bar", 152, 48, (g) => {
+  for (const [p, x] of [["S", 6], ["N", 76]]) { const [hi, mid, lo] = POLE[p], f = g.createLinearGradient(0, 6, 0, 42); f.addColorStop(0, hi); f.addColorStop(.4, mid); f.addColorStop(1, lo); g.fillStyle = f; g.beginPath(); g.roundRect(x, 6, 70, 36, p === "S" ? [4, 0, 0, 4] : [0, 4, 4, 0]); g.fill(); g.fillStyle = "#fff"; g.font = "700 16px Segoe UI,sans-serif"; g.textAlign = "center"; g.fillText(p, x + 35, 30); }
+  g.fillStyle = "rgba(255,255,255,.3)"; g.fillRect(8, 9, 136, 2);
+});
+// a moving-coil meter: dark face, a pale scale arc with ticks, and a chrome rim
+const meterArt = () => K.fx.sprite("mi-meter", 96, 52, (g) => {
+  const rim = g.createLinearGradient(0, 0, 0, 48); rim.addColorStop(0, "#dfe5f0"); rim.addColorStop(1, "#5c6579"); g.fillStyle = rim; g.beginPath(); g.arc(48, 48, 44, Math.PI, 0); g.fill();
+  const face = g.createRadialGradient(48, 40, 2, 48, 48, 40); face.addColorStop(0, "#f4efe2"); face.addColorStop(1, "#c9c1ab"); g.fillStyle = face; g.beginPath(); g.arc(48, 48, 40, Math.PI, 0); g.fill();
+  g.strokeStyle = "#3a3a3a"; g.lineWidth = 1; for (let k = -5; k <= 5; k++) { const a = k * 0.24; g.beginPath(); g.moveTo(48 + 30 * Math.sin(a), 48 - 30 * Math.cos(a)); g.lineTo(48 + (k ? 35 : 37) * Math.sin(a), 48 - (k ? 35 : 37) * Math.cos(a)); g.stroke(); }
+});
+// the transformer's iron core: a square ring built from thin laminated sheets
+const coreArt = () => K.fx.sprite("mi-core", 352, 252, (g) => {
+  g.save(); g.beginPath(); g.rect(2, 2, 348, 248); g.rect(30, 30, 292, 192); g.clip("evenodd");
+  const m = g.createLinearGradient(0, 0, 352, 252); m.addColorStop(0, "#9aa1b0"); m.addColorStop(.5, "#6c7383"); m.addColorStop(1, "#454b58"); g.fillStyle = m; g.fillRect(0, 0, 352, 252);
+  g.strokeStyle = "rgba(20,24,32,.35)"; g.lineWidth = 1; for (let k = 5; k < 28; k += 4) { g.strokeRect(2 + k, 2 + k, 348 - 2 * k, 248 - 2 * k); }
+  g.restore(); g.strokeStyle = "rgba(255,255,255,.25)"; g.strokeRect(2.5, 2.5, 347, 247);
+});
+// a copper wire: a dark edge, the copper colour, then a bright highlight down the middle
+function copperLine(c, x0, y0, x1, y1, wd) { c.lineCap = "round"; for (const [col, f] of [["#7a4a14", 1], ["#d0903c", 0.7], ["#ffd59a", 0.25]]) { c.strokeStyle = col; c.lineWidth = wd * f; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); } c.lineCap = "butt"; c.lineWidth = 1; }
 function drawForce(c, w, h) {
   const cx = w * 0.3, cy = h * 0.45, F = Fwire(P.B, P.I, P.L, P.th);
   // N and S poles with field lines left to right
-  c.fillStyle = "#d9534f"; c.fillRect(30, cy - 120, 50, 240); c.fillStyle = "#3b82f6"; c.fillRect(w * 0.6 - 80, cy - 120, 50, 240); TX(c, "N", 55, cy + 6, "#fff", "center", "700 20px"); TX(c, "S", w * 0.6 - 55, cy + 6, "#fff", "center", "700 20px");
+  c.drawImage(poleArt("N", 50, 240), 30 - 8, cy - 120 - 8); c.drawImage(poleArt("S", 50, 240), w * 0.6 - 80 - 8, cy - 120 - 8);
   c.globalAlpha = 0.25 + 0.75 * P.B; for (let i = 0; i < 7; i++) arrow(c, 90, cy - 105 + i * 35, w * 0.6 - 95, cy - 105 + i * 35, "#7aa2d6", 1.5); c.globalAlpha = 1;
   // the wire, drawn at angle θ to the field (in the plane of the screen); current shown by moving dots
   const a = P.th * Math.PI / 180, Lp = 90 + 600 * P.L, dx = Math.cos(a) * Lp, dy = -Math.sin(a) * Lp * 0.5;
-  c.strokeStyle = "#e8b04a"; c.lineWidth = 6; c.beginPath(); c.moveTo(cx - dx, cy - dy); c.lineTo(cx + dx, cy + dy); c.stroke(); c.lineWidth = 1;
+  copperLine(c, cx - dx, cy - dy, cx + dx, cy + dy, 6);
   const tt = performance.now() / 1000; for (let i = 0; i < 8; i++) { const u = ((tt * 0.3 * Math.sign(P.I || 1) + i / 8) % 1 + 1) % 1; c.fillStyle = "#fff"; c.beginPath(); c.arc(cx - dx + 2 * dx * u, cy - dy + 2 * dy * u, 3, 0, 6.3); c.fill(); }
   arrow(c, cx + dx * 0.6, cy + dy * 0.6 - 20, cx + dx * 0.9, cy + dy * 0.9 - 20, "#fff", 2); TX(c, `I = ${P.I} A`, cx + dx * 0.9 + 6, cy + dy * 0.9 - 26, "#fff", "left", "12px");
   // force into or out of the screen (the wire lies in the screen with the field)
@@ -1176,12 +1209,15 @@ function drawForce(c, w, h) {
 function drawInd(c, w, h) {
   const cx = w / 2, cy = h * 0.4, sc = w * 0.11, mx = cx + mag.x * sc, e = emfHist.length ? emfHist[emfHist.length - 1][1] : 0;
   // coil
-  c.strokeStyle = "#e8b04a"; c.lineWidth = 3; for (let i = 0; i < 12; i++) { const x = cx - 70 + i * 12; c.beginPath(); c.ellipse(x, cy, 6, 46, 0, 0, 6.3); c.stroke(); } c.lineWidth = 1; TX(c, `${P.N} turns`, cx, cy - 60, "#e8b04a", "center", "12px");
+  // the back half of each loop first (darker), then the magnet, then the front half: so the magnet passes INSIDE the coil
+  const loops = (front) => { c.strokeStyle = front ? "#f0b860" : "#7a5520"; c.lineWidth = front ? 3 : 2.5; for (let i = 0; i < 12; i++) { const x = cx - 70 + i * 12; c.beginPath(); c.ellipse(x, cy, 6, 46, 0, front ? -Math.PI / 2 : Math.PI / 2, front ? Math.PI / 2 : 3 * Math.PI / 2); c.stroke(); } c.lineWidth = 1; };
+  loops(false);
   // magnet (drag it)
-  c.fillStyle = "#d9534f"; c.fillRect(mx, cy - 18, 70, 36); c.fillStyle = "#3b82f6"; c.fillRect(mx - 70, cy - 18, 70, 36); TX(c, "N", mx + 35, cy + 6, "#fff", "center", "700 16px"); TX(c, "S", mx - 35, cy + 6, "#fff", "center", "700 16px");
+  c.drawImage(barMagnetArt(), mx - 70 - 6, cy - 18 - 6);
+  loops(true); TX(c, `${P.N} turns`, cx, cy - 60, "#e8b04a", "center", "12px");
   // galvanometer
   const gx = cx, gy = h * 0.78; c.strokeStyle = "#cfd8ea"; c.beginPath(); c.moveTo(cx - 70, cy + 46); c.lineTo(cx - 70, gy); c.lineTo(gx - 40, gy); c.moveTo(cx + 62, cy + 46); c.lineTo(cx + 62, gy); c.lineTo(gx + 40, gy); c.stroke();
-  c.fillStyle = "#151c2e"; c.beginPath(); c.arc(gx, gy, 40, Math.PI, 0); c.fill(); c.strokeStyle = "#cfd8ea"; c.stroke(); const needle = K.clamp(e / (P.N * P.Bmax * P.A * 3), -1, 1) * 1.2; c.strokeStyle = "#ff6b81"; c.lineWidth = 2; c.beginPath(); c.moveTo(gx, gy); c.lineTo(gx + 36 * Math.sin(needle), gy - 36 * Math.cos(needle)); c.stroke(); c.lineWidth = 1; TX(c, "0", gx, gy - 44, "#8fa0bf", "center", "10px");
+  c.drawImage(meterArt(), gx - 48, gy - 48); const needle = K.clamp(e / (P.N * P.Bmax * P.A * 3), -1, 1) * 1.2; c.strokeStyle = "#ff6b81"; c.lineWidth = 2; c.beginPath(); c.moveTo(gx, gy); c.lineTo(gx + 36 * Math.sin(needle), gy - 36 * Math.cos(needle)); c.stroke(); c.lineWidth = 1; TX(c, "0", gx, gy - 44, "#8fa0bf", "center", "10px");
   TX(c, `EMF ${e.toFixed(3)} V · current ${(e / P.R * 1000).toFixed(1)} mA`, gx, gy + 24, "#eef2f8", "center", "600 13px");
   if (Math.abs(e) > 0.005) TX(c, e * (mag.x < 0 ? 1 : -1) < 0 || true ? (mag.x < 0 ? "the coil's near end becomes an N pole: it repels the approaching magnet (Lenz)" : "the coil's end becomes an S pole: it attracts the leaving magnet (Lenz)") : "", cx, 40, "#ffd166", "center", "12.5px");
   TX(c, "drag the magnet, or press ▶ Push the magnet through", 20, h - 12, "#8fa0bf", "left", "11.5px");
@@ -1189,10 +1225,10 @@ function drawInd(c, w, h) {
 function drawTrans(c, w, h) {
   const Vs = P.Vp * P.Ns / P.Np, Is = Vs / P.RL, Ip = Vs * Is / (P.Vp * P.eff), cx = w / 2, cy = h * 0.45, t = tT;
   // iron core
-  c.strokeStyle = "#7a8090"; c.lineWidth = 28; c.strokeRect(cx - 160, cy - 110, 320, 220); c.lineWidth = 1;
+  c.drawImage(coreArt(), cx - 160 - 16, cy - 110 - 16);
   // flux arrows going round the core, reversing with the a.c.
   const ph = Math.sin(2 * Math.PI * 0.8 * t); c.globalAlpha = Math.abs(ph); for (let i = 0; i < 4; i++) { const yy = cy - 60 + i * 40; arrow(c, cx - 160, yy, cx - 160, yy + 18 * Math.sign(ph), "#ffd166", 2); arrow(c, cx + 160, yy + 18, cx + 160, yy + 18 - 18 * Math.sign(ph), "#ffd166", 2); } c.globalAlpha = 1;
-  const coil = (x, n, col, lab) => { const k = Math.min(18, Math.max(3, Math.round(Math.log2(n) * 2))); c.strokeStyle = col; c.lineWidth = 2.5; for (let i = 0; i < k; i++) { const y = cy - 80 + i * 160 / k; c.beginPath(); c.ellipse(x, y, 26, 6, 0, 0, 6.3); c.stroke(); } c.lineWidth = 1; TX(c, lab, x, cy + 104, col, "center", "600 12px"); };
+  const coil = (x, n, col, lab) => { const k = Math.min(18, Math.max(3, Math.round(Math.log2(n) * 2))); c.lineWidth = 2.5; for (let i = 0; i < k; i++) { const y = cy - 80 + i * 160 / k; c.strokeStyle = col; c.globalAlpha = 0.4; c.beginPath(); c.ellipse(x, y, 26, 6, 0, Math.PI, 2 * Math.PI); c.stroke(); c.globalAlpha = 1; c.beginPath(); c.ellipse(x, y, 26, 6, 0, 0, Math.PI); c.stroke(); } c.lineWidth = 1; /* the back of each turn is hidden behind the core, so it is drawn faint */ TX(c, lab, x, cy + 104, col, "center", "600 12px"); };
   coil(cx - 160, P.Np, "#5ad1ff", `primary: ${P.Np} turns`); coil(cx + 160, P.Ns, "#ff8a70", `secondary: ${P.Ns} turns`);
   TX(c, `${P.Vp} V a.c.`, cx - 230, cy, "#5ad1ff", "right", "600 14px"); TX(c, `${Vs.toFixed(1)} V`, cx + 230, cy, "#ff8a70", "left", "600 14px");
   TX(c, `Ip = ${Ip.toFixed(3)} A`, cx - 230, cy + 24, "#5ad1ff", "right", "12px"); TX(c, `Is = ${Is.toFixed(3)} A`, cx + 230, cy + 24, "#ff8a70", "left", "12px");
@@ -1200,17 +1236,17 @@ function drawTrans(c, w, h) {
 }
 function drawMotor(c, w, h) {
   const cx = w * 0.4, cy = h * 0.45, R = 110, a = ang, dir = P.comm ? (Math.sign(Math.cos(a)) || 1) : 1;
-  c.fillStyle = "#d9534f"; c.fillRect(cx - 230, cy - 120, 60, 240); c.fillStyle = "#3b82f6"; c.fillRect(cx + 170, cy - 120, 60, 240); TX(c, "N", cx - 200, cy + 6, "#fff", "center", "700 20px"); TX(c, "S", cx + 200, cy + 6, "#fff", "center", "700 20px");
+  c.drawImage(poleArt("N", 60, 240), cx - 230 - 8, cy - 120 - 8); c.drawImage(poleArt("S", 60, 240), cx + 170 - 8, cy - 120 - 8);
   for (let i = 0; i < 5; i++) arrow(c, cx - 165, cy - 90 + i * 45, cx + 165, cy - 90 + i * 45, "rgba(122,162,214,.3)", 1.2);
   // end view: the two sides of the coil, current into (⊗) and out of (⊙) the screen
   const x1 = cx + R * Math.sin(a), y1 = cy - R * Math.cos(a), x2 = cx - R * Math.sin(a), y2 = cy + R * Math.cos(a);
-  c.strokeStyle = "#e8b04a"; c.lineWidth = 4; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.lineWidth = 1;
-  for (const [x, y, s] of [[x1, y1, dir], [x2, y2, -dir]]) { c.fillStyle = "#151c2e"; c.beginPath(); c.arc(x, y, 16, 0, 6.3); c.fill(); c.strokeStyle = "#e8b04a"; c.stroke(); TX(c, s > 0 ? "⊗" : "⊙", x, y + 7, "#fff", "center", "20px"); if (P.Im > 0) arrow(c, x, y, x, y + (s > 0 ? -1 : 1) * (30 + 40 * P.Im * P.Bm), "#7ee787", 3); }
+  copperLine(c, x1, y1, x2, y2, 4);
+  for (const [x, y, s] of [[x1, y1, dir], [x2, y2, -dir]]) { K.fx.stamp(c, K.fx.ball("#b8742a", 16), x, y); /* the coil's side, seen end-on: a copper wire */ TX(c, s > 0 ? "⊗" : "⊙", x, y + 7, "#fff", "center", "20px"); if (P.Im > 0) arrow(c, x, y, x, y + (s > 0 ? -1 : 1) * (30 + 40 * P.Im * P.Bm), "#7ee787", 3); }
   // commutator
   if (P.comm) { c.strokeStyle = "#c8a050"; c.lineWidth = 6; c.beginPath(); c.arc(cx, cy, 22, a + 0.2, a + Math.PI - 0.2); c.stroke(); c.beginPath(); c.arc(cx, cy, 22, a + Math.PI + 0.2, a - 0.2); c.stroke(); c.lineWidth = 1; c.fillStyle = "#555"; c.fillRect(cx - 40, cy - 6, 14, 12); c.fillRect(cx + 26, cy - 6, 14, 12); TX(c, "split ring + brushes", cx, cy + 46, "#c8a050", "center", "11px"); }
   TX(c, `${P.comm ? "With a commutator the current reverses every half turn: the coil keeps turning" : "No commutator: the forces turn the coil back, so it rocks and stops"} · ${(omega * 60 / (2 * Math.PI)).toFixed(0)} rpm`, 30, h - 22, "#eef2f8", "left", "600 13px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ force: drawForce, ind: drawInd, trans: drawTrans, motor: drawMotor })[P.view](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(benchArt(w, h), 0, 0, w, h); ({ force: drawForce, ind: drawInd, trans: drawTrans, motor: drawMotor })[P.view](c, w, h); K.fx.vignette(c, w, h); }
 
 // ---------------- Charts and readings ----------------
 function charts() {

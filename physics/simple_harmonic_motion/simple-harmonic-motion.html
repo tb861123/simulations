@@ -1175,21 +1175,50 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 let geo = null, dragging = false;
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   The lab bench background, the clamp, the brass bob and the slotted mass are painted once by the kit's sprite
+   cache (K.fx.sprite / K.fx.ball) and stamped with drawImage each frame. Only the string and the spring, which
+   change shape, are drawn afresh. */
+const labBg = (w, h) => K.fx.sprite(`shm-bg${w}x${h}`, w, h, (g) => {
+  const b = g.createLinearGradient(0, 0, 0, h); b.addColorStop(0, "#121a30"); b.addColorStop(1, "#070b16"); g.fillStyle = b; g.fillRect(0, 0, w, h);
+  const L = g.createRadialGradient(w * .4, 0, 0, w * .4, 0, h * .9); L.addColorStop(0, "rgba(140,170,230,.13)"); L.addColorStop(1, "rgba(140,170,230,0)"); g.fillStyle = L; g.fillRect(0, 0, w, h);
+});
+// a clamp-stand bar: a metal beam with a lit top edge and a boss (the clamp) in the middle
+const clampArt = () => K.fx.sprite("shm-clamp", 150, 26, (g) => {
+  const m = g.createLinearGradient(0, 6, 0, 16); m.addColorStop(0, "#c3cbdb"); m.addColorStop(.4, "#7c869c"); m.addColorStop(1, "#3c4458"); g.fillStyle = m; g.beginPath(); g.roundRect(3, 6, 144, 10, 3); g.fill();
+  const bo = g.createLinearGradient(60, 0, 90, 0); bo.addColorStop(0, "#5a6378"); bo.addColorStop(.4, "#b8c0d0"); bo.addColorStop(1, "#454d60"); g.fillStyle = bo; g.beginPath(); g.roundRect(61, 2, 28, 22, 4); g.fill();
+  g.fillStyle = "#1b1f29"; g.beginPath(); g.arc(75, 18, 2.5, 0, 6.3); g.fill();
+});
+// a slotted mass hanger: a stack of shiny brass discs, seen side-on
+const massArt = (sz) => K.fx.sprite("shm-mass" + sz, sz + 8, sz + 14, (g) => {
+  const n = 3, dh = sz / n;
+  for (let i = 0; i < n; i++) { const y = 10 + i * dh, br = g.createLinearGradient(4, 0, sz + 4, 0); br.addColorStop(0, "#7a5a1e"); br.addColorStop(.3, "#f3d27a"); br.addColorStop(.55, "#c99a37"); br.addColorStop(1, "#5c4214"); g.fillStyle = br; g.beginPath(); g.roundRect(4, y + 1, sz, dh - 2, 3); g.fill(); g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(4 + sz * .45, y + 1, sz * .1, dh * .55); }
+  g.strokeStyle = "#9aa3b5"; g.lineWidth = 2; g.beginPath(); g.moveTo(sz / 2 + 4, 0); g.lineTo(sz / 2 + 4, 11); g.stroke();   // the hanger's hook
+});
 function drawOsc(c, w, h) {
   const x = S[0], cx = w * 0.4;
+  c.drawImage(labBg(w, h), 0, 0, w, h);
   if (P.sys === "pend") {
     const top = 50, Lpx = Math.min(h - 110, 130 + 60 * Math.log2(1 + P.L)), bx = cx + Lpx * Math.sin(x), by = top + Lpx * Math.cos(x); geo = { cx, top, Lpx };
-    c.fillStyle = "#56607a"; c.fillRect(cx - 60, top - 8, 120, 8); c.strokeStyle = "#aab6cc"; c.lineWidth = 2; c.beginPath(); c.moveTo(cx, top); c.lineTo(bx, by); c.stroke();
     c.setLineDash([3, 4]); c.strokeStyle = "rgba(255,255,255,0.2)"; c.beginPath(); c.moveTo(cx, top); c.lineTo(cx, top + Lpx + 20); c.stroke(); c.setLineDash([]);
-    for (const p of trail) { c.fillStyle = "rgba(255,209,102,0.25)"; c.beginPath(); c.arc(p[0], p[1], 2, 0, 6.3); c.fill(); }
-    c.fillStyle = "#ffd166"; c.beginPath(); c.arc(bx, by, 10 + 6 * Math.sqrt(P.m), 0, 6.3); c.fill();
-    const a = accel(opts(), S[0], S[1], S[2]); c.strokeStyle = c.fillStyle = "#ff5d6c"; c.lineWidth = 3; const ax = a * Lpx * 0.15; c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + ax * Math.cos(x), by - ax * Math.sin(x) * 0); c.stroke(); T(c, "restoring force", bx + ax * Math.cos(x) + (ax < 0 ? -90 : 6), by - 10, "#ff5d6c", "left", "11px");
+    K.fx.fadePath(c, trail, "#ffd166", { width: 3, from: 0.02, to: 0.5 });                                         // the bob's recent path
+    c.strokeStyle = "#d5dbe8"; c.lineWidth = 1.6; c.beginPath(); c.moveTo(cx, top); c.lineTo(bx, by); c.stroke();
+    c.drawImage(clampArt(), cx - 75, top - 14, 150, 26);
+    K.fx.stamp(c, K.fx.ball("#e8b84a", 10 + 6 * Math.sqrt(P.m)), bx, by);                                           // a brass bob
+    const a = accel(opts(), S[0], S[1], S[2]); c.strokeStyle = c.fillStyle = "#ff5d6c"; c.lineWidth = 3; const ax = a * Lpx * 0.15; c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + ax * Math.cos(x), by - ax * Math.sin(x) * 0); c.stroke();
+    T(c, "restoring force", bx + ax * Math.cos(x) + (ax < 0 ? -90 : 6), by - 10, "#ff5d6c", "left", "11px");
     T(c, `θ = ${(x * 180 / Math.PI).toFixed(1)}°`, cx, top + Lpx + 50, "#eef2f8", "center", "600 13px");
   } else {
     const top = 40, eq = h * 0.45, scale = Math.min(500, (h * 0.35) / 0.3), y = eq + x * scale, coils = 14; geo = { cx, eq, scale };
-    c.fillStyle = "#56607a"; c.fillRect(cx - 60, top - 8, 120, 8); c.strokeStyle = "#aab6cc"; c.lineWidth = 2; c.beginPath(); c.moveTo(cx, top);
-    for (let i = 1; i <= coils; i++) c.lineTo(cx + (i % 2 ? 14 : -14), top + (y - 30 - top) * i / coils); c.lineTo(cx, y - 30); c.stroke();
-    c.fillStyle = "#6fb1ff"; c.fillRect(cx - 28, y - 30, 56, 56); T(c, P.m + " kg", cx, y + 3, "#0b1020", "center", "600 12px");
+    // the spring, drawn as a helix: the back of each loop darker and thinner, the front brighter, so it looks round
+    const y0 = top + 4, y1 = y - 30, rad = 14, turns = coils / 2, N = coils * 8;
+    for (const front of [false, true]) {
+      c.strokeStyle = front ? "#d7deeb" : "#5f6a82"; c.lineWidth = front ? 2.2 : 1.6; c.beginPath();
+      for (let k = 0; k <= N; k++) { const f = k / N, ang = f * turns * 6.2832, px = cx + rad * Math.sin(ang), py = y0 + (y1 - y0) * f + 3 * Math.cos(ang); const isFront = Math.cos(ang) > 0; if (isFront === front) { if (k && (Math.cos(ang - turns * 6.2832 / N) > 0) === front) c.lineTo(px, py); else c.moveTo(px, py); } }
+      c.stroke();
+    }
+    c.drawImage(clampArt(), cx - 75, top - 14, 150, 26);
+    const sz = 56; c.drawImage(massArt(sz), cx - sz / 2 - 4, y - 30 - 10, sz + 8, sz + 14); T(c, P.m + " kg", cx, y + 3, "#2a1d05", "center", "600 12px");
     c.setLineDash([4, 4]); c.strokeStyle = "rgba(255,255,255,0.3)"; c.beginPath(); c.moveTo(cx - 80, eq - 2); c.lineTo(cx + 80, eq - 2); c.stroke(); c.setLineDash([]); T(c, "equilibrium", cx + 84, eq + 2, "#7d8aa5", "left", "11px");
     T(c, `x = ${(x * 100).toFixed(1)} cm`, cx + 84, y, "#eef2f8", "left", "600 13px");
   }
@@ -1201,16 +1230,16 @@ function drawOsc(c, w, h) {
 function drawBart(c, w, h) {
   const top = 50, B = bart, sc = Math.min(260, h - 120), drvX = w * 0.15, dAng = 0.25 * Math.sin(Math.sqrt(9.81 / P.bart) * B.t);
   c.strokeStyle = "#aab6cc"; c.lineWidth = 3; c.beginPath(); c.moveTo(40, top); c.lineTo(w - 40, top); c.stroke(); T(c, "string carrying the driver's swing to the others", w / 2, top - 10, "#7d8aa5", "center", "11px");
-  const dl = P.bart * sc; c.lineWidth = 2; c.beginPath(); c.moveTo(drvX, top); c.lineTo(drvX + dl * Math.sin(dAng), top + dl * Math.cos(dAng)); c.stroke(); c.fillStyle = "#ff8a70"; c.beginPath(); c.arc(drvX + dl * Math.sin(dAng), top + dl * Math.cos(dAng), 16, 0, 6.3); c.fill(); T(c, "driver", drvX, top + dl + 36, "#ff8a70", "center", "600 12px");
+  const dl = P.bart * sc; c.lineWidth = 2; c.beginPath(); c.moveTo(drvX, top); c.lineTo(drvX + dl * Math.sin(dAng), top + dl * Math.cos(dAng)); c.stroke(); K.fx.stamp(c, K.fx.ball("#ff8a70", 16), drvX + dl * Math.sin(dAng), top + dl * Math.cos(dAng)); T(c, "driver", drvX, top + dl + 36, "#ff8a70", "center", "600 12px");
   B.len.forEach((p, i) => { const x = w * 0.3 + i * (w * 0.6) / 6, l = p.L * sc; c.strokeStyle = "#aab6cc"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, top); c.lineTo(x + l * Math.sin(p.x), top + l * Math.cos(p.x)); c.stroke(); c.fillStyle = Math.abs(p.L - P.bart) < 0.03 ? "#ffd166" : "#c9d3e6"; c.beginPath(); c.moveTo(x + l * Math.sin(p.x), top + l * Math.cos(p.x) - 8); c.lineTo(x + l * Math.sin(p.x) - 7, top + l * Math.cos(p.x) + 6); c.lineTo(x + l * Math.sin(p.x) + 7, top + l * Math.cos(p.x) + 6); c.fill(); T(c, p.L + " m", x, top + l + 26, "#7d8aa5", "center", "10.5px"); });
 }
 function drawChaos(c, w, h) {
   const cx = w / 2, cy = h * 0.35, Lp = Math.min(h * 0.3, 140), pos = s => { const x1 = cx + Lp * Math.sin(s[0]), y1 = cy + Lp * Math.cos(s[0]); return [x1, y1, x1 + Lp * Math.sin(s[1]), y1 + Lp * Math.cos(s[1])]; };
   for (const [tr, col] of [[dp.trA, "rgba(255,209,102,0.35)"], [dp.trB, "rgba(111,177,255,0.35)"]]) { c.strokeStyle = col; c.lineWidth = 1.2; c.beginPath(); tr.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); }
-  for (const [s, col] of [[dp.A, "#ffd166"], [dp.B, "#6fb1ff"]]) { const [x1, y1, x2, y2] = pos(s); c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.moveTo(cx, cy); c.lineTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.fillStyle = col; c.beginPath(); c.arc(x1, y1, 8, 0, 6.3); c.arc(x2, y2, 8, 0, 6.3); c.fill(); }
+  for (const [s, col] of [[dp.A, "#ffd166"], [dp.B, "#6fb1ff"]]) { const [x1, y1, x2, y2] = pos(s); c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.moveTo(cx, cy); c.lineTo(x1, y1); c.lineTo(x2, y2); c.stroke(); K.fx.stamp(c, K.fx.ball(col, 8), x1, y1); K.fx.stamp(c, K.fx.ball(col, 8), x2, y2); }
   T(c, `t = ${dp.t.toFixed(1)} s · starting difference ${P.d0.toExponential(0)} rad`, 20, 30, "#eef2f8", "left", "600 14px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ shm: drawOsc, res: drawOsc, bart: drawBart, chaos: drawChaos })[P.mode](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(labBg(w, h), 0, 0, w, h); ({ shm: drawOsc, res: drawOsc, bart: drawBart, chaos: drawChaos })[P.mode](c, w, h); K.fx.vignette(c, w, h); }
 K.pointer(cv.el, {
   down(p) { if ((P.mode === "shm" || P.mode === "res") && geo) dragging = true; },
   drag(p) { if (!dragging) return; if (P.sys === "pend") { const a = Math.atan2(p.x - geo.cx, p.y - geo.top); P.amp = Math.round(K.clamp(Math.abs(a) * 180 / Math.PI, 1, 85)); S = [a, 0, 0]; ctl.amp.set(P.amp); } else { const x = K.clamp((p.y - geo.eq) / geo.scale, -0.3, 0.3); P.xs = Math.abs(+x.toFixed(2)) || 0.01; S = [x, 0, 0]; ctl.xs.set(P.xs); } log = []; ups = []; },
