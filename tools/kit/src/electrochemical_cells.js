@@ -172,19 +172,54 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 const MCOL = { Mg: "#d8d8e0", Zn: "#a9b4c2", Fe: "#6e6e78", Cu: "#c8743a", Ag: "#e8e8f0", Al: "#c0c8d0", Pb: "#7a8090", C: "#333", Ni: "#9aa", Li: "#ccc", K: "#ddd" };
-function beaker(c, x, y, w, h, fill, label) { c.fillStyle = fill; c.fillRect(x, y + h * 0.25, w, h * 0.75); c.strokeStyle = "#cfd8ea"; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h); c.lineTo(x + w, y + h); c.lineTo(x + w, y); c.stroke(); c.lineWidth = 1; if (label) TX(c, label, x + w / 2, y + h + 18, "#cfd8ea", "center", "12px"); }
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
+   hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
+   needed. Light comes from the top left: balls are bright there and dark at the far edge, and things cast a
+   soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  // a sprite w × h CSS pixels, painted by paint(ctx, w, h) with (0, 0) at its centre (cached by key and size)
+  get(key, w, paint, h = w) { return K.fx.sprite(key + "|" + w.toFixed(1) + "x" + h.toFixed(1), w, h, (x) => { x.translate(w / 2, h / 2); paint(x, w, h); }); },
+  // stamp sprite s centred at (x, y), turned through angle a (its size is the size it was made at, times k)
+  put(c, s, x, y, a = 0, k = 1) { const w = s.cw * k, h = s.ch * k; if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom, an ion, a small molecule) drawn into another picture, centred on (0, 0)
+function paintBall(x, r, col) { const s = K.fx.ball(col, r, { shadow: 0 }); x.drawImage(s, -s.half, -s.halfY, s.cw, s.ch); }
+// a soft round shadow, to draw under a thing, a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.scale(1, h / w); x.fillStyle = g; x.fillRect(-w / 2, -w / 2, w, w); }
+// soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// a strip of metal seen edge-on: shaded across its width so it looks like a shiny bar (its colour still shows which metal)
+function metalRect(c, x, y, w, h, col) { const hx = /^#[0-9a-f]{6}$/i.test(col) ? col : col === "#333" ? "#333333" : col === "#9aa" ? "#99aaaa" : col === "#ccc" ? "#cccccc" : col === "#ddd" ? "#dddddd" : "#aaaaaa";
+  const g = c.createLinearGradient(x, 0, x + w, 0); g.addColorStop(0, mixCol(hx, "#000000", 0.45)); g.addColorStop(0.35, mixCol(hx, "#ffffff", 0.35)); g.addColorStop(0.5, hx); g.addColorStop(1, mixCol(hx, "#000000", 0.5)); c.fillStyle = g; c.fillRect(x, y, w, h); }
+// glass: a pale highlight down each side, as light reflects off the curved glass
+function glassShine(c, x, y, w, h) { const g = c.createLinearGradient(x, 0, x + w, 0); g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.05, "rgba(255,255,255,0.13)"); g.addColorStop(0.1, "rgba(255,255,255,0)"); g.addColorStop(0.93, "rgba(255,255,255,0)"); g.addColorStop(0.97, "rgba(255,255,255,0.06)"); g.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = g; c.fillRect(x, y, w, h); }
+// a round meter face: dark glass with a rim
+function meterFace(c, x, y, r) { const g = c.createRadialGradient(x - r * 0.3, y - r * 0.4, 2, x, y, r); g.addColorStop(0, "#2a3550"); g.addColorStop(1, "#0b1020"); c.fillStyle = "rgba(0,0,0,0.4)"; c.beginPath(); c.arc(x + 2, y + 3, r + 1, 0, 6.3); c.fill(); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); c.strokeStyle = "#cfd8ea"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1; }
+// a wire: dark insulation with a bright core
+function wire(c, pts, col) { c.lineJoin = "round"; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.strokeStyle = "rgba(0,0,0,0.55)"; c.lineWidth = 4.5; c.stroke(); c.strokeStyle = col; c.lineWidth = 2; c.stroke(); c.lineWidth = 1; }
+function beaker(c, x, y, w, h, fill, label) {
+  c.fillStyle = "rgba(0,0,0,0.35)"; c.beginPath(); c.ellipse(x + w / 2 + 6, y + h + 4, w * 0.6, 7, 0, 0, 6.3); c.fill();          // soft shadow on the bench
+  c.fillStyle = fill; c.fillRect(x, y + h * 0.25, w, h * 0.75);
+  const d = c.createLinearGradient(0, y + h * 0.25, 0, y + h); d.addColorStop(0, "rgba(255,255,255,0.12)"); d.addColorStop(0.25, "rgba(255,255,255,0)"); d.addColorStop(1, "rgba(0,0,0,0.25)"); c.fillStyle = d; c.fillRect(x, y + h * 0.25, w, h * 0.75);   // depth in the liquid
+  c.fillStyle = "rgba(255,255,255,0.35)"; c.fillRect(x + 1, y + h * 0.25, w - 2, 1.5);                                                  // the surface (meniscus)
+  glassShine(c, x, y, w, h);
+  c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h); c.lineTo(x + w, y + h); c.lineTo(x + w, y); c.strokeStyle = "rgba(150,170,200,0.35)"; c.lineWidth = 5; c.stroke(); c.strokeStyle = "#cfd8ea"; c.lineWidth = 1.5; c.stroke(); c.lineWidth = 1; if (label) TX(c, label, x + w / 2, y + h + 18, "#cfd8ea", "center", "12px"); }
 function drawDisp(c, w, h) {
   const d = D, cuLeft = d.Y === "Cu" ? 1 - d.x : 1, blue = d.Y === "Cu" ? `rgba(60,130,230,${0.15 + 0.55 * cuLeft})` : d.Y === "Fe" ? "rgba(140,200,150,.35)" : "rgba(180,200,230,.18)";
   const bx = 80, by = 80, bw = 220, bh = 260; beaker(c, bx, by, bw, bh, blue, `polystyrene cup: 25 cm³ of 0.50 mol dm⁻³ ${SALT[d.Y]}`);
   // metal at the bottom, coated as it reacts
-  for (let i = 0; i < (d.form === "powder" ? 60 : 1); i++) { const px = d.form === "powder" ? bx + 15 + (i * 37 % (bw - 30)) : bx + bw / 2 - 40, py = d.form === "powder" ? by + bh - 10 - (i * 13 % 18) : by + bh - 120, s = d.form === "powder" ? 5 : 0; c.fillStyle = MCOL[d.X]; if (d.form === "powder") { c.beginPath(); c.arc(px, py, s, 0, 6.3); c.fill(); if (d.x > 0.05) { c.fillStyle = MCOL[d.Y]; c.globalAlpha = Math.min(1, d.x * 1.5); c.beginPath(); c.arc(px, py, s, 0, 6.3); c.fill(); c.globalAlpha = 1; } } else { c.fillRect(px, py, 80, 110); if (d.x > 0.02) { c.fillStyle = MCOL[d.Y]; c.globalAlpha = Math.min(1, d.x * 2); c.fillRect(px - 3, py + 30, 86, 80); c.globalAlpha = 1; } } }
+  for (let i = 0; i < (d.form === "powder" ? 60 : 1); i++) { const px = d.form === "powder" ? bx + 15 + (i * 37 % (bw - 30)) : bx + bw / 2 - 40, py = d.form === "powder" ? by + bh - 10 - (i * 13 % 18) : by + bh - 120, s = d.form === "powder" ? 5 : 0; if (d.form === "powder") { K.fx.stamp(c, K.fx.ball(MCOL[d.X], s, { shadow: 0.3 }), px, py); if (d.x > 0.05) K.fx.stamp(c, K.fx.ball(MCOL[d.Y], s, { shadow: 0 }), px, py, Math.min(1, d.x * 1.5)); } else { metalRect(c, px, py, 80, 110, MCOL[d.X]); if (d.x > 0.02) { c.globalAlpha = Math.min(1, d.x * 2); metalRect(c, px - 3, py + 30, 86, 80, MCOL[d.Y]); c.globalAlpha = 1; } } }
   // thermometer
-  const tx = bx + bw - 30; c.fillStyle = "#eee"; c.fillRect(tx, by - 40, 8, bh); c.fillStyle = "#ff4d4d"; const th = Math.min(bh - 10, (d.T - 10) * 3); c.fillRect(tx + 1, by - 40 + bh - th, 6, th); TX(c, d.T.toFixed(1) + " °C", tx + 14, by - 40 + bh - th + 4, "#ff8a70", "left", "600 13px");
+  const tx = bx + bw - 30; c.fillStyle = "rgba(235,240,250,0.85)"; c.beginPath(); c.roundRect(tx, by - 40, 8, bh, 4); c.fill(); K.fx.stamp(c, K.fx.ball("#ff4d4d", 7, { shadow: 0 }), tx + 4, by - 40 + bh); /* a glass thermometer with a red bulb */ c.fillStyle = "#ff4d4d"; const th = Math.min(bh - 10, (d.T - 10) * 3); c.fillRect(tx + 1, by - 40 + bh - th, 6, th); TX(c, d.T.toFixed(1) + " °C", tx + 14, by - 40 + bh - th + 4, "#ff8a70", "left", "600 13px");
   // zoomed-in particles
-  const zx = w * 0.45, zy = 70, zw = w - zx - 30, zh = 260; c.strokeStyle = "#2a3550"; c.strokeRect(zx, zy, zw, zh); TX(c, "Zoomed in: the metal surface", zx, zy - 10, "#eef2f8", "left", "600 13px");
-  c.fillStyle = MCOL[d.X]; for (let i = 0; i < 10; i++) for (let j = 0; j < 3; j++) { c.beginPath(); c.arc(zx + 20 + i * (zw - 40) / 9, zy + zh - 20 - j * 22, 9, 0, 6.3); c.fill(); }
+  const zx = w * 0.45, zy = 70, zw = w - zx - 30, zh = 260; const zg = c.createLinearGradient(0, zy, 0, zy + zh); zg.addColorStop(0, "rgba(60,130,230,0.10)"); zg.addColorStop(1, "rgba(20,40,90,0.25)"); c.fillStyle = zg; c.fillRect(zx, zy, zw, zh); c.strokeStyle = "#2a3550"; c.strokeRect(zx, zy, zw, zh); TX(c, "Zoomed in: the metal surface", zx, zy - 10, "#eef2f8", "left", "600 13px");
+  const atom = K.fx.ball(MCOL[d.X], 9, { shadow: 0.3 }); for (let j = 2; j >= 0; j--) for (let i = 0; i < 10; i++) K.fx.stamp(c, atom, zx + 20 + i * (zw - 40) / 9, zy + zh - 20 - j * 22);     // metal atoms in a lattice, each a shaded sphere
   const t = tAnim, react = reacts(d.X, d.Y) && d.x < 0.98;
-  for (let i = 0; i < 8; i++) { const ph = (t * 0.6 + i / 8) % 1, ix = zx + 30 + i * (zw - 60) / 7, iy = zy + 30 + (react ? ph : 0.3 + 0.2 * Math.sin(t + i)) * (zh - 110); c.fillStyle = "#5ab0ff"; c.beginPath(); c.arc(ix, iy, 8, 0, 6.3); c.fill(); TX(c, d.Y === "Ag" ? "Ag⁺" : d.Y + "²⁺", ix, iy + 4, "#001", "center", "600 9px"); if (react && ph > 0.85) { c.fillStyle = "#ffd166"; c.beginPath(); c.arc(ix, iy + 14, 3, 0, 6.3); c.fill(); } }
+  for (let i = 0; i < 8; i++) { const ph = (t * 0.6 + i / 8) % 1, ix = zx + 30 + i * (zw - 60) / 7, iy = zy + 30 + (react ? ph : 0.3 + 0.2 * Math.sin(t + i)) * (zh - 110); K.fx.stamp(c, K.fx.ball("#7cc0ff", 8, { shadow: 0.3 }), ix, iy); TX(c, d.Y === "Ag" ? "Ag⁺" : d.Y + "²⁺", ix, iy + 4, "#001", "center", "600 9px"); if (react && ph > 0.85) K.fx.stamp(c, K.fx.glow("#ffd166", 2.6), ix, iy + 14); }     // electrons passing from metal atom to ion
   const eq = reacts(d.X, d.Y) ? `${d.X} + ${d.Y === "Ag" ? "2Ag⁺" : d.Y + "²⁺"} → ${d.X}²⁺ + ${d.Y === "Ag" ? "2Ag" : d.Y}` : `no reaction: ${d.X} is less reactive than ${d.Y}`;
   TX(c, eq, zx, zy + zh + 26, reacts(d.X, d.Y) ? "#7ee787" : "#ff8a70", "left", "600 14px");
   if (reacts(d.X, d.Y)) TX(c, `${d.X} atoms lose electrons (oxidised); ${d.Y} ions gain them (reduced)`, zx, zy + zh + 48, "#cfd8ea", "left", "12px");
@@ -192,12 +227,12 @@ function drawDisp(c, w, h) {
 function drawSimple(c, w, h) {
   const V = simpleV(), e = Math.abs(GAL[P.e1] - GAL[P.e2]), neg = GAL[P.e1] < GAL[P.e2] ? P.e1 : P.e2, pos = neg === P.e1 ? P.e2 : P.e1, n = P.ncell;
   const cw = Math.min(160, (w - 120) / n - 20), y0 = 160;
-  for (let k = 0; k < n; k++) { const x = 60 + k * (cw + 30); beaker(c, x, y0, cw, 170, "rgba(150,190,230,.2)", "salt water"); c.fillStyle = MCOL[neg]; c.fillRect(x + 20, y0 - 30, 18, 170); c.fillStyle = MCOL[pos]; c.fillRect(x + cw - 38, y0 - 30, 18, 170); TX(c, "−", x + 29, y0 - 36, "#ff8a70", "center", "600 16px"); TX(c, "+", x + cw - 29, y0 - 36, "#5ad1ff", "center", "600 16px"); if (k < n - 1) { c.strokeStyle = "#ffd166"; c.beginPath(); c.moveTo(x + cw - 29, y0 - 30); c.lineTo(x + cw + 59, y0 - 30); c.stroke(); } }
-  const xl = 89, xr = 60 + (n - 1) * (cw + 30) + cw - 29, wy = 70; c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.beginPath(); c.moveTo(xl, y0 - 30); c.lineTo(xl, wy); c.lineTo(xr, wy); c.lineTo(xr, y0 - 30); c.stroke(); c.lineWidth = 1;
-  const mx = (xl + xr) / 2; c.fillStyle = "#151c2e"; c.beginPath(); c.arc(mx, wy, 26, 0, 6.3); c.fill(); c.strokeStyle = "#cfd8ea"; c.stroke();
-  if (P.load === "meter") TX(c, V.toFixed(2) + " V", mx, wy + 5, "#7ee787", "center", "600 13px"); else if (P.load === "led") { c.fillStyle = V > 1.8 && e * n >= 1.8 ? "#ff3030" : "#401010"; c.beginPath(); c.arc(mx, wy, 14, 0, 6.3); c.fill(); TX(c, e * n >= 1.8 ? "LED on" : "LED off (needs 1.8 V)", mx, wy - 34, "#ff8a70", "center", "12px"); } else { const I = V / 10; c.fillStyle = `rgba(255,230,120,${Math.min(1, I * 300)})`; c.beginPath(); c.arc(mx, wy, 14, 0, 6.3); c.fill(); TX(c, I * 1000 < 20 ? "bulb too dim to see" : "bulb glows", mx, wy - 34, "#ffd166", "center", "12px"); }
+  for (let k = 0; k < n; k++) { const x = 60 + k * (cw + 30); beaker(c, x, y0, cw, 170, "rgba(150,190,230,.2)", "salt water"); metalRect(c, x + 20, y0 - 30, 18, 170, MCOL[neg]); metalRect(c, x + cw - 38, y0 - 30, 18, 170, MCOL[pos]); TX(c, "−", x + 29, y0 - 36, "#ff8a70", "center", "600 16px"); TX(c, "+", x + cw - 29, y0 - 36, "#5ad1ff", "center", "600 16px"); if (k < n - 1) wire(c, [[x + cw - 29, y0 - 30], [x + cw + 59, y0 - 30]], "#ffd166"); }
+  const xl = 89, xr = 60 + (n - 1) * (cw + 30) + cw - 29, wy = 70; wire(c, [[xl, y0 - 30], [xl, wy], [xr, wy], [xr, y0 - 30]], "#ffd166");
+  const mx = (xl + xr) / 2; meterFace(c, mx, wy, 26);
+  if (P.load === "meter") TX(c, V.toFixed(2) + " V", mx, wy + 5, "#7ee787", "center", "600 13px"); else if (P.load === "led") { const lit = V > 1.8 && e * n >= 1.8; if (lit) { c.globalCompositeOperation = "lighter"; K.fx.stamp(c, K.fx.glow("#ff3030", 12), mx, wy); c.globalCompositeOperation = "source-over"; } K.fx.stamp(c, K.fx.ball(lit ? "#ff3030" : "#401010", 14, { shadow: 0 }), mx, wy); TX(c, e * n >= 1.8 ? "LED on" : "LED off (needs 1.8 V)", mx, wy - 34, "#ff8a70", "center", "12px"); } else { const I = V / 10; c.globalCompositeOperation = "lighter"; K.fx.stamp(c, K.fx.glow("#ffe678", 12), mx, wy, Math.min(1, I * 300)); c.globalCompositeOperation = "source-over"; TX(c, I * 1000 < 20 ? "bulb too dim to see" : "bulb glows", mx, wy - 34, "#ffd166", "center", "12px"); }
   // electrons moving from − to + through the wire
-  const t = tAnim; for (let i = 0; i < 10; i++) { const u = (t * 0.25 + i / 10) % 1, L = (wy - (y0 - 30)) * -1, tot = 2 * Math.abs(L) + (xr - xl); let d = u * tot, ex, ey; if (d < Math.abs(L)) { ex = xl; ey = y0 - 30 - d; } else if (d < Math.abs(L) + xr - xl) { ex = xl + d - Math.abs(L); ey = wy; } else { ex = xr; ey = wy + d - Math.abs(L) - (xr - xl); } c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(ex, ey, 3.5, 0, 6.3); c.fill(); }
+  const t = tAnim; for (let i = 0; i < 10; i++) { const u = (t * 0.25 + i / 10) % 1, L = (wy - (y0 - 30)) * -1, tot = 2 * Math.abs(L) + (xr - xl); let d = u * tot, ex, ey; if (d < Math.abs(L)) { ex = xl; ey = y0 - 30 - d; } else if (d < Math.abs(L) + xr - xl) { ex = xl + d - Math.abs(L); ey = wy; } else { ex = xr; ey = wy + d - Math.abs(L) - (xr - xl); } K.fx.stamp(c, K.fx.glow("#5ad1ff", 3), ex, ey); }
   TX(c, `${GNAME[neg]} (negative, dissolves: oxidised) → electrons → ${GNAME[pos]} (positive)`, 60, h - 40, "#eef2f8", "left", "600 13px");
   TX(c, `each cell ${e.toFixed(2)} V; ${n} in series: ${(e * n).toFixed(2)} V`, 60, h - 18, "#cfd8ea", "left", "12px");
 }
@@ -205,13 +240,13 @@ function drawHalf(c, w, h) {
   const [nl, nE] = COUPLES[P.neg], [pl, pE] = COUPLES[P.pos], emf = emfNow(), lw = (w - 200) / 2, y0 = 140, bh = 200, xL = 60, xR = w - 60 - lw;
   const posIsRight = emf >= 0;
   for (const [x, k, lab, cc] of [[xL, P.neg, nl, P.cNeg], [xR, P.pos, pl, P.cPos]]) { const type = COUPLES[k][5]; beaker(c, x, y0, lw, bh, k === "Cu" ? "rgba(60,130,230,.45)" : k === "Mn" ? "rgba(160,60,200,.45)" : k === "Cr" ? "rgba(230,140,40,.4)" : k === "I" || k === "Br" ? "rgba(200,120,40,.35)" : k === "Fe3" ? "rgba(220,170,60,.3)" : "rgba(170,190,220,.18)", `${lab}, ${cc.toPrecision(2)} mol dm⁻³`);
-    c.fillStyle = type === "metal" ? MCOL[k] || "#aaa" : "#d8d8e0"; c.fillRect(x + lw / 2 - 9, y0 - 40, 18, bh - 20); if (type !== "metal") TX(c, "Pt", x + lw / 2, y0 - 46, "#cfd8ea", "center", "11px"); if (type === "gas") { c.strokeStyle = "#cfd8ea"; c.strokeRect(x + lw / 2 - 22, y0 - 10, 44, bh - 40); TX(c, "gas in at 100 kPa", x + lw / 2, y0 + bh - 40, "#cfd8ea", "center", "10.5px"); } }
+    metalRect(c, x + lw / 2 - 9, y0 - 40, 18, bh - 20, type === "metal" ? MCOL[k] || "#aaaaaa" : "#d8d8e0"); if (type !== "metal") TX(c, "Pt", x + lw / 2, y0 - 46, "#cfd8ea", "center", "11px"); if (type === "gas") { c.strokeStyle = "#cfd8ea"; c.strokeRect(x + lw / 2 - 22, y0 - 10, 44, bh - 40); TX(c, "gas in at 100 kPa", x + lw / 2, y0 + bh - 40, "#cfd8ea", "center", "10.5px"); } }
   // salt bridge
-  if (P.bridge) { c.strokeStyle = "#e8dccb"; c.lineWidth = 16; c.beginPath(); c.moveTo(xL + lw - 30, y0 + 70); c.lineTo(xL + lw - 30, y0 - 10); c.lineTo(xR + 30, y0 - 10); c.lineTo(xR + 30, y0 + 70); c.stroke(); c.lineWidth = 1; TX(c, "salt bridge (KNO₃): K⁺ and NO₃⁻ carry the charge", w / 2, y0 - 24, "#e8dccb", "center", "11px"); }
+  if (P.bridge) { c.beginPath(); c.moveTo(xL + lw - 30, y0 + 70); c.lineTo(xL + lw - 30, y0 - 10); c.lineTo(xR + 30, y0 - 10); c.lineTo(xR + 30, y0 + 70); c.lineJoin = "round"; c.strokeStyle = "#9a8f7e"; c.lineWidth = 18; c.stroke(); c.strokeStyle = "#e8dccb"; c.lineWidth = 14; c.stroke(); c.strokeStyle = "rgba(255,255,255,0.45)"; c.lineWidth = 3; c.save(); c.translate(-3, -3); c.stroke(); c.restore(); /* the salt bridge: a glass tube of salt solution */ c.lineWidth = 1; TX(c, "salt bridge (KNO₃): K⁺ and NO₃⁻ carry the charge", w / 2, y0 - 24, "#e8dccb", "center", "11px"); }
   // wire and meter
-  const wy = 60, xl = xL + lw / 2, xr = xR + lw / 2; c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.beginPath(); c.moveTo(xl, y0 - 40); c.lineTo(xl, wy); c.lineTo(xr, wy); c.lineTo(xr, y0 - 40); c.stroke(); c.lineWidth = 1;
-  const shown = P.bridge ? emf * (P.meter === "coil" ? 1 / 3 : 1) : 0; c.fillStyle = "#151c2e"; c.beginPath(); c.arc(w / 2, wy, 30, 0, 6.3); c.fill(); c.strokeStyle = "#cfd8ea"; c.stroke(); TX(c, (shown >= 0 ? "+" : "") + shown.toFixed(2) + " V", w / 2, wy + 5, "#7ee787", "center", "600 13px");
-  if (P.bridge && P.meter === "hi") { const t = tAnim; for (let i = 0; i < 8; i++) { const u = (t * 0.2 + i / 8) % 1, ex = posIsRight ? xl + (xr - xl) * u : xr - (xr - xl) * u; c.fillStyle = "#5ad1ff"; c.beginPath(); c.arc(ex, wy, 3.5, 0, 6.3); c.fill(); } }
+  const wy = 60, xl = xL + lw / 2, xr = xR + lw / 2; wire(c, [[xl, y0 - 40], [xl, wy], [xr, wy], [xr, y0 - 40]], "#ffd166");
+  const shown = P.bridge ? emf * (P.meter === "coil" ? 1 / 3 : 1) : 0; meterFace(c, w / 2, wy, 30); TX(c, (shown >= 0 ? "+" : "") + shown.toFixed(2) + " V", w / 2, wy + 5, "#7ee787", "center", "600 13px");
+  if (P.bridge && P.meter === "hi") { const t = tAnim; for (let i = 0; i < 8; i++) { const u = (t * 0.2 + i / 8) % 1, ex = posIsRight ? xl + (xr - xl) * u : xr - (xr - xl) * u; K.fx.stamp(c, K.fx.glow("#5ad1ff", 3), ex, wy); } }
   const negK = posIsRight ? P.neg : P.pos, posK = posIsRight ? P.pos : P.neg;
   TX(c, `cell diagram: ${cellDiagram(negK)} ‖ ${cellDiagram(posK, true)}`, 60, h - 58, "#eef2f8", "left", "600 13px");
   TX(c, `E°cell = E°(+) − E°(−) = ${COUPLES[posK][1].toFixed(2).replace("-", "−")} − (${COUPLES[negK][1].toFixed(2).replace("-", "−")}) = ${Math.abs(COUPLES[P.pos][1] - COUPLES[P.neg][1]).toFixed(2)} V · now ${Math.abs(emf).toFixed(3)} V`, 60, h - 36, "#cfd8ea", "left", "12.5px");
@@ -221,32 +256,34 @@ function cellDiagram(k, right) { const [, , , ox, red, type] = COUPLES[k]; const
 function drawFuel(c, w, h) {
   if (P.fuel === "li") {
     const V = liV(soc); TX(c, `Lithium-ion cell: ${(soc * 100).toFixed(0)}% charged, ${V.toFixed(2)} V, ${P.li === "dis" ? "discharging" : "charging"}`, 40, 40, "#eef2f8", "left", "600 14px");
-    const x0 = 80, x1 = w - 80, y0 = 90, y1 = h - 90; c.fillStyle = "#2a2a2a"; c.fillRect(x0, y0, 160, y1 - y0); c.fillStyle = "#3a5070"; c.fillRect(x1 - 160, y0, 160, y1 - y0); TX(c, "graphite (−)", x0 + 80, y1 + 20, "#cfd8ea", "center", "12px"); TX(c, "LiCoO₂ (+)", x1 - 80, y1 + 20, "#cfd8ea", "center", "12px");
-    const n = 40; for (let i = 0; i < n; i++) { const inG = i / n < soc, t = tAnim, mv = ((t * 0.3 + i * 0.07) % 1); const x = inG ? x0 + 20 + (i * 37 % 120) : x1 - 140 + (i * 37 % 120), y = y0 + 20 + (i * 53 % (y1 - y0 - 40)); c.fillStyle = "#ffd166"; c.beginPath(); c.arc(x, y, 5, 0, 6.3); c.fill(); }
+    const x0 = 80, x1 = w - 80, y0 = 90, y1 = h - 90; metalRect(c, x0, y0, 160, y1 - y0, "#2a2a2a"); metalRect(c, x1 - 160, y0, 160, y1 - y0, "#3a5070"); TX(c, "graphite (−)", x0 + 80, y1 + 20, "#cfd8ea", "center", "12px"); TX(c, "LiCoO₂ (+)", x1 - 80, y1 + 20, "#cfd8ea", "center", "12px");
+    const n = 40; for (let i = 0; i < n; i++) { const inG = i / n < soc, t = tAnim, mv = ((t * 0.3 + i * 0.07) % 1); const x = inG ? x0 + 20 + (i * 37 % 120) : x1 - 140 + (i * 37 % 120), y = y0 + 20 + (i * 53 % (y1 - y0 - 40)); K.fx.stamp(c, K.fx.ball("#ffd166", 5, { shadow: 0.3 }), x, y); }
     TX(c, P.li === "dis" ? "Li⁺ ions move to the positive electrode; electrons go round the circuit" : "charging pushes Li⁺ back into the graphite", w / 2, y0 - 12, "#ffd166", "center", "12px");
     return;
   }
   const j = P.j, V = fuelV(j), x0 = 80, x1 = w - 80, y0 = 90, y1 = h - 110, mid = (x0 + x1) / 2;
   TX(c, `Hydrogen–oxygen fuel cell (${P.fuel === "acid" ? "acid membrane: H⁺ crosses" : "alkaline: OH⁻ crosses"}): ${V.toFixed(3)} V at ${j.toFixed(2)} A cm⁻²`, 40, 40, "#eef2f8", "left", "600 14px");
-  c.fillStyle = "#24304a"; c.fillRect(x0, y0, mid - x0 - 30, y1 - y0); c.fillStyle = "#2a3a4a"; c.fillRect(mid + 30, y0, x1 - mid - 30, y1 - y0); c.fillStyle = "#e8dccb"; c.fillRect(mid - 30, y0, 60, y1 - y0);
+  metalRect(c, x0, y0, mid - x0 - 30, y1 - y0, "#24304a"); metalRect(c, mid + 30, y0, x1 - mid - 30, y1 - y0, "#2a3a4a"); metalRect(c, mid - 30, y0, 60, y1 - y0, "#e8dccb");
   TX(c, "H₂ in (anode, −)", (x0 + mid) / 2, y0 - 10, "#5ad1ff", "center", "12px"); TX(c, "O₂ in (cathode, +)", (mid + x1) / 2, y0 - 10, "#ff8a70", "center", "12px"); TX(c, P.fuel === "acid" ? "membrane: H⁺ →" : "electrolyte: ← OH⁻", mid, y1 + 18, "#e8dccb", "center", "12px");
-  const t = tAnim * (0.3 + j); for (let i = 0; i < 10; i++) { const u = (t + i / 10) % 1; c.fillStyle = "#ffd166"; c.beginPath(); c.arc(P.fuel === "acid" ? mid - 30 + 60 * u : mid + 30 - 60 * u, y0 + 20 + i * (y1 - y0 - 40) / 9, 4, 0, 6.3); c.fill(); }
+  const t = tAnim * (0.3 + j); for (let i = 0; i < 10; i++) { const u = (t + i / 10) % 1; K.fx.stamp(c, K.fx.ball("#ffd166", 4, { shadow: 0.3 }), P.fuel === "acid" ? mid - 30 + 60 * u : mid + 30 - 60 * u, y0 + 20 + i * (y1 - y0 - 40) / 9); }
   TX(c, P.fuel === "acid" ? "anode: H₂ → 2H⁺ + 2e⁻" : "anode: H₂ + 2OH⁻ → 2H₂O + 2e⁻", (x0 + mid) / 2, y1 + 40, "#cfd8ea", "center", "12px"); TX(c, P.fuel === "acid" ? "cathode: O₂ + 4H⁺ + 4e⁻ → 2H₂O" : "cathode: O₂ + 2H₂O + 4e⁻ → 4OH⁻", (mid + x1) / 2, y1 + 40, "#cfd8ea", "center", "12px");
   TX(c, "overall: 2H₂ + O₂ → 2H₂O (the only product is water)", mid, y1 + 64, "#7ee787", "center", "600 12.5px");
 }
 function drawTit(c, w, h) {
   if (!tit) newFlask(); const k = P.kind, past = tit.v - tit.end, x = w * 0.35;
   // burette
-  const bx = x - 12, by = 40, bh = h * 0.45; c.fillStyle = "#eef"; c.fillRect(bx, by, 24, bh); const lvl = (tit.start + tit.v) / 50; c.fillStyle = k === "mn" ? "#8a2be2" : "#ddeeff"; c.fillRect(bx + 2, by + bh * lvl, 20, bh * (1 - lvl)); for (let m = 0; m <= 50; m += 5) { c.fillStyle = "#333"; c.fillRect(bx, by + bh * m / 50, 8, 1); TX(c, String(m), bx - 4, by + bh * m / 50 + 4, "#8fa0bf", "right", "10px"); }
+  const bx = x - 12, by = 40, bh = h * 0.45; c.fillStyle = "rgba(225,232,250,0.25)"; c.fillRect(bx, by, 24, bh); const lvl = (tit.start + tit.v) / 50; c.fillStyle = k === "mn" ? "#8a2be2" : "#ddeeff"; c.fillRect(bx + 2, by + bh * lvl, 20, bh * (1 - lvl)); glassShine(c, bx, by, 24, bh); c.strokeStyle = "rgba(220,230,250,0.7)"; c.strokeRect(bx, by, 24, bh); for (let m = 0; m <= 50; m += 5) { c.fillStyle = "#cfd8ea"; c.fillRect(bx, by + bh * m / 50, 8, 1); TX(c, String(m), bx - 4, by + bh * m / 50 + 4, "#8fa0bf", "right", "10px"); }
   TX(c, `burette: ${TIT[k].titrant}`, bx + 34, by + 14, "#cfd8ea", "left", "12px"); TX(c, `reading ${(tit.start + tit.v).toFixed(2)} cm³ (started at ${tit.start.toFixed(2)})`, bx + 34, by + 34, "#ffd166", "left", "600 12.5px");
   // flask colour
   let col; if (k === "mn") col = past > 0 ? `rgba(200,60,180,${Math.min(0.8, 0.25 + past * 2)})` : "rgba(200,220,170,.35)"; else { const left = Math.max(0, -past) / tit.end; col = past > 0 ? "rgba(230,240,255,.15)" : left < 0.08 ? (tit.starch !== false ? `rgba(30,30,120,${0.3 + left * 6})` : "rgba(240,220,120,.4)") : `rgba(170,90,30,${0.2 + 0.6 * left})`; }
-  const fy = by + bh + 30; c.fillStyle = col; c.beginPath(); c.moveTo(x - 20, fy); c.lineTo(x - 80, fy + 120); c.lineTo(x + 80, fy + 120); c.lineTo(x + 20, fy); c.closePath(); c.fill(); c.strokeStyle = "#cfd8ea"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1;
+  const fy = by + bh + 30; c.fillStyle = col; c.beginPath(); c.moveTo(x - 20, fy); c.lineTo(x - 80, fy + 120); c.lineTo(x + 80, fy + 120); c.lineTo(x + 20, fy); c.closePath(); c.fill(); const fs = c.createLinearGradient(x - 80, 0, x + 80, 0); fs.addColorStop(0, "rgba(255,255,255,0)"); fs.addColorStop(0.2, "rgba(255,255,255,0.18)"); fs.addColorStop(0.35, "rgba(255,255,255,0)"); fs.addColorStop(1, "rgba(0,0,0,0.15)"); c.fillStyle = fs; c.fill(); c.strokeStyle = "#cfd8ea"; c.lineWidth = 2; c.stroke(); c.lineWidth = 1;
   TX(c, `conical flask: 25.0 cm³ of ${TIT[k].analyte} solution (unknown)`, x + 100, fy + 60, "#cfd8ea", "left", "12px");
   TX(c, k === "mn" ? (past > 0 ? "permanent pink: end point passed" : "pink colour disappears as it reacts") : (past > 0 ? "colourless: end point passed" : "add starch near the end: blue-black until all the I₂ has gone"), x + 100, fy + 84, past > 0 ? "#ff8a70" : "#7ee787", "left", "600 12.5px");
   TX(c, k === "mn" ? "MnO₄⁻ + 5Fe²⁺ + 8H⁺ → Mn²⁺ + 5Fe³⁺ + 4H₂O" : "I₂ + 2S₂O₃²⁻ → 2I⁻ + S₄O₆²⁻", x + 100, fy + 112, "#eef2f8", "left", "600 13px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ui.belowQuestion(c, w, h, ({ disp: drawDisp, simple: drawSimple, half: drawHalf, fuel: drawFuel, tit: drawTit })[P.view]); }   // shrunk below an investigation question, if one is showing
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h;
+  c.drawImage(K.fx.sprite("ecbg|" + w + "x" + h, w, h, (x) => { const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#0d1426"); g.addColorStop(1, "#070b15"); x.fillStyle = g; x.fillRect(0, 0, w, h); paintBokeh(x, 0, 0, w, h, 25, "150,180,255", 2); }), 0, 0, w, h);   // background with a little depth
+  ui.belowQuestion(c, w, h, ({ disp: drawDisp, simple: drawSimple, half: drawHalf, fuel: drawFuel, tit: drawTit })[P.view]); K.fx.vignette(c, w, h, 0.35); }   // shrunk below an investigation question, if one is showing
 
 // ---------------- Charts and readings ----------------
 function charts() {

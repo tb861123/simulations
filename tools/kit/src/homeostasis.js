@@ -171,12 +171,63 @@ function set(o) {
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
-function arrow(c, x1, y1, x2, y2, col, w = 2, lab) { c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); const a = Math.atan2(y2 - y1, x2 - x1); c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - 9 * Math.cos(a - 0.4), y2 - 9 * Math.sin(a - 0.4)); c.lineTo(x2 - 9 * Math.cos(a + 0.4), y2 - 9 * Math.sin(a + 0.4)); c.fill(); if (lab) TX(c, lab, (x1 + x2) / 2 + 6, (y1 + y2) / 2 - 6, col, "left", "11px"); }
-function organ(c, x, y, w, h, lab, col) { c.fillStyle = col; c.globalAlpha = 0.35; c.beginPath(); c.ellipse(x, y, w, h, 0, 0, 6.3); c.fill(); c.globalAlpha = 1; c.strokeStyle = col; c.lineWidth = 1.5; c.stroke(); TX(c, lab, x, y + 4, "#eef2f8", "center", "600 12px"); }
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
+   hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
+   needed. Light comes from the top left: balls are bright there and dark at the far edge, and things cast a
+   soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  // a sprite w × h CSS pixels, painted by paint(ctx, w, h) with (0, 0) at its centre (cached by key and size)
+  get(key, w, paint, h = w) { return K.fx.sprite(key + "|" + w.toFixed(1) + "x" + h.toFixed(1), w, h, (x) => { x.translate(w / 2, h / 2); paint(x, w, h); }); },
+  // stamp sprite s centred at (x, y), turned through angle a (its size is the size it was made at, times k)
+  put(c, s, x, y, a = 0, k = 1) { const w = s.cw * k, h = s.ch * k; if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom, an ion, a small molecule) drawn into another picture, centred on (0, 0)
+function paintBall(x, r, col) { const s = K.fx.ball(col, r, { shadow: 0 }); x.drawImage(s, -s.half, -s.halfY, s.cw, s.ch); }
+// a soft round shadow, to draw under a thing, a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.scale(1, h / w); x.fillStyle = g; x.fillRect(-w / 2, -w / 2, w, w); }
+// soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// ---- drawn organs: each painted once into a sprite (w, h are the half-width and half-height of the organ) ----
+function shadeFill(x, path, col, w, h) { const g = x.createRadialGradient(-w * 0.35, -h * 0.4, 2, 0, 0, Math.max(w, h) * 1.1); g.addColorStop(0, mixCol(col, "#ffffff", 0.4)); g.addColorStop(0.55, col); g.addColorStop(1, mixCol(col, "#000000", 0.45)); x.fillStyle = g; x.fill(path); x.strokeStyle = mixCol(col, "#000000", 0.5); x.lineWidth = 1.2; x.stroke(path); }
+const ORGAN_ART = {
+  // the small intestine: a long tube folded back and forth
+  gut(x, w, h) { const col = "#c9a27a", p = new Path2D(); p.ellipse(0, 0, w, h, 0, 0, 6.2832); shadeFill(x, p, "#a1825f", w, h); x.save(); x.clip(p); x.lineCap = "round";
+    const coil = new Path2D(); for (let k = 0; k < 5; k++) { const yy = -h * 0.7 + k * h * 0.35; coil.moveTo(-w * 0.85, yy); coil.bezierCurveTo(-w * 0.4, yy - h * 0.25, w * 0.4, yy + h * 0.25, w * 0.85, yy); }
+    x.strokeStyle = mixCol(col, "#000000", 0.45); x.lineWidth = h * 0.3; x.stroke(coil); x.strokeStyle = col; x.lineWidth = h * 0.22; x.stroke(coil); x.strokeStyle = "rgba(255,240,220,0.45)"; x.lineWidth = h * 0.06; x.save(); x.translate(-1, -h * 0.06); x.stroke(coil); x.restore(); x.restore(); },
+  // the liver: a large wedge, two lobes, smooth and dark red-brown
+  liver(x, w, h) { const p = new Path2D(); p.moveTo(-w, -h * 0.2); p.bezierCurveTo(-w * 0.8, -h * 1.05, w * 0.6, -h * 1.0, w, -h * 0.55); p.bezierCurveTo(w * 0.7, h * 0.2, w * 0.1, h * 0.9, -w * 0.3, h * 0.95); p.bezierCurveTo(-w * 0.8, h, -w * 1.02, h * 0.4, -w, -h * 0.2); shadeFill(x, p, "#a8524a", w, h);
+    x.strokeStyle = "rgba(60,15,15,0.5)"; x.lineWidth = 1.5; x.beginPath(); x.moveTo(-w * 0.05, -h * 0.95); x.quadraticCurveTo(-w * 0.15, -h * 0.2, -w * 0.3, h * 0.6); x.stroke(); },
+  // the pancreas: a long, knobbly, pale-yellow gland
+  pancreas(x, w, h) { const p = new Path2D(); for (let k = 0; k <= 40; k++) { const t = k / 40, a = t * 6.2832, r = 1 + 0.07 * Math.sin(a * 9); const px = Math.cos(a) * w * r, py = Math.sin(a) * h * r * (0.55 + 0.45 * (1 - Math.cos(a)) / 2); k ? p.lineTo(px, py) : p.moveTo(px, py); } p.closePath(); shadeFill(x, p, "#e8c060", w, h);
+    x.fillStyle = "rgba(120,80,10,0.25)"; const r = K.rng(5); for (let k = 0; k < 30; k++) { x.beginPath(); x.arc((r() - 0.5) * w * 1.6, (r() - 0.5) * h * 0.9, 1.5 + r() * 2, 0, 6.2832); x.fill(); } },
+  // a muscle: a bundle of red fibres with tendons at each end
+  muscle(x, w, h) { const p = new Path2D(); p.moveTo(-w, 0); p.bezierCurveTo(-w * 0.5, -h * 1.1, w * 0.5, -h * 1.1, w, 0); p.bezierCurveTo(w * 0.5, h * 1.1, -w * 0.5, h * 1.1, -w, 0); shadeFill(x, p, "#d65c4a", w, h);
+    x.save(); x.clip(p); x.strokeStyle = "rgba(255,200,190,0.35)"; x.lineWidth = 1; for (let k = -4; k <= 4; k++) { x.beginPath(); x.moveTo(-w, 0); x.quadraticCurveTo(0, k * h * 0.26, w, 0); x.stroke(); } x.restore();
+    x.fillStyle = "#e8e0d0"; for (const sd of [-1, 1]) { x.beginPath(); x.ellipse(sd * w * 0.98, 0, w * 0.12, h * 0.16, 0, 0, 6.2832); x.fill(); } },
+  // the brain: a rounded, folded organ, pinkish
+  brain(x, w, h) { const p = new Path2D(); p.ellipse(0, 0, w, h, 0, 0, 6.2832); shadeFill(x, p, "#c9a0ff", w, h); x.save(); x.clip(p); x.strokeStyle = "rgba(70,40,110,0.45)"; x.lineWidth = 1.2; x.lineCap = "round";
+    const r = K.rng(8); for (let k = 0; k < 16; k++) { let px = (r() - 0.5) * w * 1.8, py = (r() - 0.5) * h * 1.8; x.beginPath(); x.moveTo(px, py); for (let j = 0; j < 4; j++) { px += (r() - 0.5) * w * 0.5; py += (r() - 0.5) * h * 0.5; x.quadraticCurveTo(px + (r() - 0.5) * 8, py + (r() - 0.5) * 8, px, py); } x.stroke(); }
+    x.strokeStyle = "rgba(70,40,110,0.6)"; x.lineWidth = 1.8; x.beginPath(); x.moveTo(0, -h); x.lineTo(0, h); x.stroke(); x.restore(); }
+};
+// a red blood cell: a disc with a dimple in the middle
+function paintRBC(x) { const g = x.createRadialGradient(-2, -2, 0.5, 0, 0, 7); g.addColorStop(0, "#ff8a8a"); g.addColorStop(1, "#a0202c"); x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, 7, 5, 0, 0, 6.2832); x.fill(); x.fillStyle = "rgba(110,10,25,0.45)"; x.beginPath(); x.ellipse(0.4, 0.4, 3, 2, 0, 0, 6.2832); x.fill(); }
+function arrow(c, x1, y1, x2, y2, col, w = 2, lab) { c.strokeStyle = "rgba(0,0,0,0.45)"; c.lineWidth = w + 2.5; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); const a = Math.atan2(y2 - y1, x2 - x1); c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - 9 * Math.cos(a - 0.4), y2 - 9 * Math.sin(a - 0.4)); c.lineTo(x2 - 9 * Math.cos(a + 0.4), y2 - 9 * Math.sin(a + 0.4)); c.fill(); if (lab) TX(c, lab, (x1 + x2) / 2 + 6, (y1 + y2) / 2 - 6, col, "left", "11px"); }
+// an organ: its drawn picture (with a soft shadow) and its name on a dark tab so it stays readable
+function organ(c, x, y, w, h, lab, col) {
+  const spr = ART.get("organ" + lab, 2 * w + 8, (q) => ORGAN_ART[lab](q, w, h), 2 * h + 8), sh = ART.get("shadow", 2 * w + 20, paintShadow, 2 * h + 14);
+  c.drawImage(sh, x - w - 10 + 6, y - h - 7 + 8, 2 * w + 20, 2 * h + 14); c.drawImage(spr, x - w - 4, y - h - 4, 2 * w + 8, 2 * h + 8);
+  c.font = "600 12px Segoe UI,sans-serif"; const tw = c.measureText(lab).width + 12; c.fillStyle = "rgba(8,12,22,0.7)"; c.beginPath(); c.roundRect(x - tw / 2, y - 9, tw, 18, 9); c.fill(); TX(c, lab, x, y + 4, "#eef2f8", "center", "600 12px"); }
 function drawGlucose(c, w, h) {
   const s = GS, r = s.rates || {}, bx = w * 0.5, by = h * 0.5;
   organ(c, w * 0.18, h * 0.3, 60, 30, "gut", "#c9a27a"); organ(c, w * 0.18, h * 0.72, 70, 36, "liver", "#a8524a"); organ(c, w * 0.82, h * 0.3, 55, 28, "pancreas", "#ffd166"); organ(c, w * 0.82, h * 0.72, 60, 30, "muscle", "#ff8a70"); organ(c, w * 0.5, h * 0.14, 46, 26, "brain", "#c9a0ff");
-  c.fillStyle = "rgba(255,93,108,0.18)"; c.beginPath(); c.ellipse(bx, by, 90, 60, 0, 0, 6.3); c.fill(); TX(c, "blood", bx, by - 18, "#ff5d6c", "center", "600 13px"); TX(c, `${s.G.toFixed(1)} mmol/L`, bx, by + 6, "#eef2f8", "center", "700 18px");
+  // the blood: a pool of plasma with red cells drifting in it
+  c.drawImage(ART.get("bloodpool", 190, (q) => { const g = q.createRadialGradient(-25, -18, 5, 0, 0, 95); g.addColorStop(0, "rgba(255,120,130,0.35)"); g.addColorStop(1, "rgba(150,20,40,0.25)"); q.fillStyle = g; q.save(); q.scale(1, 60 / 90); q.beginPath(); q.arc(0, 0, 90, 0, 6.2832); q.fill(); q.strokeStyle = "rgba(255,120,130,0.5)"; q.lineWidth = 2; q.stroke(); q.restore(); }, 130), bx - 95, by - 65, 190, 130);
+  const rbc = ART.get("rbc", 16, paintRBC, 12), tt = performance.now() / 4000; c.globalAlpha = 0.55; for (let i = 0; i < 14; i++) { const a = i * 2.4 + tt * (i % 2 ? 1 : -1), rr = 25 + (i * 37) % 50; ART.put(c, rbc, bx + Math.cos(a) * rr, by + Math.sin(a) * rr * 0.6, a); } c.globalAlpha = 1;
+  TX(c, "blood", bx, by - 18, "#ff5d6c", "center", "600 13px"); TX(c, `${s.G.toFixed(1)} mmol/L`, bx, by + 6, "#eef2f8", "center", "700 18px");
   const W = v => 1 + Math.min(9, v * 40);
   arrow(c, w * 0.18 + 60, h * 0.3, bx - 80, by - 20, "#c9a27a", W(r.absorb || 0), "absorbed");
   arrow(c, w * 0.18 + 70, h * 0.72 - 10, bx - 85, by + 20, "#a8524a", W(r.release || 0), "released (glucagon)");
@@ -185,7 +236,7 @@ function drawGlucose(c, w, h) {
   arrow(c, bx, by - 60, bx, h * 0.14 + 26, "#c9a0ff", 2, "used by the brain");
   arrow(c, w * 0.82 - 55, h * 0.3 + 10, bx + 88, by - 25, "#ffd166", W((s.I || 0) / 10), "insulin");
   // gauge
-  const gx = 30, gy = h - 40, gw = w * 0.4; c.fillStyle = "#222b40"; c.fillRect(gx, gy, gw, 10); const X = v => gx + (v - 2) / 18 * gw;
+  const gx = 30, gy = h - 40, gw = w * 0.4; c.fillStyle = "#222b40"; c.beginPath(); c.roundRect(gx, gy, gw, 10, 5); c.fill(); const X = v => gx + (v - 2) / 18 * gw;
   c.fillStyle = "rgba(127,227,160,0.5)"; c.fillRect(X(4), gy, X(7.8) - X(4), 10); c.fillStyle = "#ffd166"; c.fillRect(X(s.G) - 2, gy - 4, 4, 18);
   TX(c, "hypo < 4", X(3), gy + 26, "#ff8a70", "center", "10.5px"); TX(c, "normal", X(5.9), gy + 26, "#7fe3a0", "center", "10.5px"); TX(c, "high > 11", X(14), gy + 26, "#ff5d6c", "center", "10.5px");
   TX(c, `${clock(s.t)} · ${({ none: "no diabetes", t2: "type 2 diabetes", t1: "type 1 diabetes" })[P.who]}${P.treat !== "none" ? " · " + P.treat : ""}`, 20, 24, "#eef2f8", "left", "600 13px");
@@ -193,8 +244,12 @@ function drawGlucose(c, w, h) {
 function drawTemp(c, w, h) {
   const s = TS, f = s.fx || {}, px = w * 0.3, py = h * 0.55, sk = Math.max(0, Math.min(1, (f.flow || 1) - 0.35) / 2.65);
   // a person: skin colour shows blood flow (vasodilation reddens the skin)
-  c.fillStyle = `rgb(${Math.round(200 + 50 * sk)},${Math.round(160 - 30 * sk)},${Math.round(140 - 40 * sk)})`; c.beginPath(); c.arc(px, py - 120, 26, 0, 6.3); c.fill(); c.fillRect(px - 32, py - 90, 64, 120); c.fillRect(px - 30, py + 30, 22, 90); c.fillRect(px + 8, py + 30, 22, 90);
-  if ((f.sweat || 0) > 20) { c.fillStyle = "#6fb1ff"; for (let i = 0; i < Math.min(12, f.sweat / 40); i++) { c.beginPath(); c.arc(px - 30 + ((i * 23) % 60), py - 80 + ((i * 37 + tg * 40) % 110), 3, 0, 6.3); c.fill(); } }
+  const body = new Path2D(); body.arc(px, py - 120, 26, 0, 6.3); body.roundRect(px - 32, py - 90, 64, 124, [18, 18, 6, 6]); body.roundRect(px - 30, py + 28, 22, 92, [4, 4, 8, 8]); body.roundRect(px + 8, py + 28, 22, 92, [4, 4, 8, 8]); body.roundRect(px - 46, py - 84, 14, 96, 7); body.roundRect(px + 32, py - 84, 14, 96, 7);
+  c.drawImage(ART.get("shadow", 140, paintShadow, 26), px - 64, py + 108, 140, 26);
+  c.fillStyle = `rgb(${Math.round(200 + 50 * sk)},${Math.round(160 - 30 * sk)},${Math.round(140 - 40 * sk)})`; c.fill(body);
+  const lit = c.createLinearGradient(px - 46, 0, px + 46, 0); lit.addColorStop(0, "rgba(255,255,255,0.22)"); lit.addColorStop(0.45, "rgba(255,255,255,0)"); lit.addColorStop(1, "rgba(0,0,0,0.3)"); c.fillStyle = lit; c.fill(body);    // light from the left makes the body look rounded
+  if ((f.sweat || 0) > 20) { c.fillStyle = "#6fb1ff"; const drop = ART.get("drop", 10, (q) => { const g = q.createRadialGradient(-1, 0, 0.5, 0, 1, 4); g.addColorStop(0, "#e6f2ff"); g.addColorStop(1, "#4f95e8"); q.fillStyle = g; q.beginPath(); q.moveTo(0, -4.5); q.bezierCurveTo(2, -1.5, 3.5, 0.5, 3.5, 2); q.arc(0, 2, 3.5, 0, Math.PI); q.bezierCurveTo(-3.5, 0.5, -2, -1.5, 0, -4.5); q.fill(); }, 12);
+    for (let i = 0; i < Math.min(12, f.sweat / 40); i++) c.drawImage(drop, px - 30 + ((i * 23) % 60) - 5, py - 80 + ((i * 37 + tg * 40) % 110) - 6, 10, 12); }      // beads of sweat
   if ((f.shiver || 0) > 10) TX(c, "shivering", px, py - 160, "#ffd166", "center", "600 12px");
   arrow(c, px + 40, py - 40, px + 140, py - 40, "#ff8a70", 1 + Math.min(10, (f.lost || 0) / 60), `heat lost ${(f.lost || 0).toFixed(0)} W`);
   TX(c, `heat made ${(f.made || 0).toFixed(0)} W`, px, py + 140, "#ffd166", "center", "12px");
@@ -203,30 +258,39 @@ function drawTemp(c, w, h) {
   L(`core ${s.T.toFixed(2)} °C`, Math.abs(s.T - 37) < 0.5 ? "#7fe3a0" : "#ff5d6c"); L(`skin ${s.Tskin.toFixed(1)} °C`);
   L(f.flow > 1.2 ? "vasodilation: skin arterioles wide" : f.flow < 0.8 ? "vasoconstriction: skin arterioles narrow" : "skin blood flow normal");
   if ((f.sweat || 0) > 5) L(`sweating: ${f.sweat.toFixed(0)} W removed`, "#6fb1ff"); if ((f.shiver || 0) > 5) L(`shivering: ${f.shiver.toFixed(0)} W extra`, "#ffd166");
-  if (P.ecto) { const lx = w * 0.62, ly = h * 0.78; c.fillStyle = liz.sun ? "#ffd166" : "#3a4560"; c.beginPath(); c.arc(lx - 40, ly - 50, 16, 0, 6.3); c.fill(); c.fillStyle = "#6fc06a"; c.beginPath(); c.ellipse(lx + (liz.sun ? 0 : 120), ly, 34, 10, 0, 0, 6.3); c.fill(); TX(c, `lizard ${liz.T.toFixed(1)} °C · ${liz.sun ? "basking in the sun" : "in the shade"}`, lx - 40, ly + 30, "#6fc06a", "left", "12px"); }
+  if (P.ecto) { const lx = w * 0.62, ly = h * 0.78; if (liz.sun) { c.globalCompositeOperation = "lighter"; K.fx.stamp(c, K.fx.glow("#ffd166", 16, { halo: 3 }), lx - 40, ly - 50, 0.8); c.globalCompositeOperation = "source-over"; } c.fillStyle = liz.sun ? "#ffd166" : "#3a4560"; c.beginPath(); c.arc(lx - 40, ly - 50, 16, 0, 6.3); c.fill();
+    // the lizard: body, head, tail and four legs, painted once
+    ART.put(c, ART.get("lizard", 110, (q) => { q.strokeStyle = "#3f8a3a"; q.lineWidth = 3; q.lineCap = "round"; for (const [a, b] of [[-14, 1], [14, 1]]) for (const sd of [-1, 1]) { q.beginPath(); q.moveTo(a, 0); q.lineTo(a + b * 6, sd * 13); q.lineTo(a + b * 10, sd * 14); q.stroke(); }
+      const body = new Path2D(); body.ellipse(0, 0, 24, 8, 0, 0, 6.2832); body.ellipse(28, 0, 9, 6, 0, 0, 6.2832); body.moveTo(-20, -4); body.quadraticCurveTo(-45, -2, -54, 4); body.quadraticCurveTo(-45, 2, -20, 4);
+      const g = q.createLinearGradient(0, -8, 0, 8); g.addColorStop(0, "#9be08e"); g.addColorStop(0.5, "#6fc06a"); g.addColorStop(1, "#3a7a35"); q.fillStyle = g; q.fill(body); q.fillStyle = "rgba(30,70,30,0.4)"; for (let k = -16; k < 20; k += 6) { q.beginPath(); q.arc(k, -2, 1.4, 0, 6.2832); q.fill(); } q.fillStyle = "#111"; q.beginPath(); q.arc(32, -2, 1.5, 0, 6.2832); q.fill(); }, 40), lx + (liz.sun ? 0 : 120), ly); TX(c, `lizard ${liz.T.toFixed(1)} °C · ${liz.sun ? "basking in the sun" : "in the shade"}`, lx - 40, ly + 30, "#6fc06a", "left", "12px"); }
 }
 function drawKidney(c, w, h) {
   const s = WS, nx = w * 0.12, ny = 70;
   // a nephron drawn simply: glomerulus, proximal tubule, loop of Henle, collecting duct
-  c.strokeStyle = "#c9a27a"; c.lineWidth = 8; c.beginPath(); c.arc(nx + 30, ny + 30, 22, 0, 6.3); c.stroke();
-  c.beginPath(); c.moveTo(nx + 52, ny + 30); c.lineTo(nx + 160, ny + 30); c.lineTo(nx + 160, h - 90); c.lineTo(nx + 200, h - 90); c.lineTo(nx + 200, ny + 60); c.lineTo(nx + 280, ny + 60); c.lineTo(nx + 280, h - 50); c.stroke();
+  // the nephron is a tube: drawn three times (dark edge, colour, a thin shine) so it looks round
+  const neph = new Path2D(); neph.moveTo(nx + 52, ny + 30); neph.lineTo(nx + 160, ny + 30); neph.lineTo(nx + 160, h - 90); neph.lineTo(nx + 200, h - 90); neph.lineTo(nx + 200, ny + 60); neph.lineTo(nx + 280, ny + 60); neph.lineTo(nx + 280, h - 50);
+  const caps = new Path2D(); caps.arc(nx + 30, ny + 30, 22, 0, 6.3); c.lineJoin = "round";
+  for (const pth of [caps, neph]) { c.strokeStyle = "#6e5236"; c.lineWidth = 11; c.stroke(pth); c.strokeStyle = "#c9a27a"; c.lineWidth = 8; c.stroke(pth); c.strokeStyle = "rgba(255,240,220,0.5)"; c.lineWidth = 2; c.save(); c.translate(-1.5, -1.5); c.stroke(pth); c.restore(); }
+  c.strokeStyle = "#c4453a"; c.lineWidth = 2; c.beginPath(); for (let k = 0; k < 7; k++) { const a = k * 0.9; c.moveTo(nx + 30 + Math.cos(a) * 4, ny + 30 + Math.sin(a) * 4); c.quadraticCurveTo(nx + 30 + Math.cos(a + 0.5) * 16, ny + 30 + Math.sin(a + 0.5) * 16, nx + 30 + Math.cos(a + 1) * 6, ny + 30 + Math.sin(a + 1) * 6); } c.stroke();     // the glomerulus: a knot of capillaries
   TX(c, "glomerulus: filtration", nx, ny - 4, "#c9a27a", "left", "11px"); TX(c, "glucose reabsorbed", nx + 70, ny + 18, "#7fe3a0", "left", "11px"); TX(c, "loop of Henle", nx + 165, h - 70, "#aab6cc", "left", "11px"); TX(c, "collecting duct", nx + 290, h / 2, "#aab6cc", "left", "11px");
   const adh = s.adh || 0; for (let i = 0; i < Math.round(adh * 1.5); i++) arrow(c, nx + 276, ny + 90 + i * 22, nx + 236, ny + 90 + i * 22, "#6fb1ff", 2);
   TX(c, adh > 3 ? "lots of water reabsorbed (ADH high)" : adh > 0.5 ? "some water reabsorbed" : "little water reabsorbed (ADH low)", nx + 290, h / 2 + 20, "#6fb1ff", "left", "11.5px");
   if (P.glu > 10) TX(c, "glucose left in the filtrate", nx + 70, ny + 50, "#ff5d6c", "left", "600 11px");
   // bladder
-  const bx = w * 0.78, by = h * 0.6, fill = Math.min(1, s.vol / 500); c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.beginPath(); c.ellipse(bx, by, 60, 70, 0, 0, 6.3); c.stroke();
-  const conc = Math.min(1, ((s.osm || 285) - 270) / 40 + (adh / 10)); c.fillStyle = `rgba(${Math.round(240 - 20 * conc)},${Math.round(230 - 90 * conc)},${Math.round(120 - 80 * conc)},0.8)`; c.fillRect(bx - 50, by + 60 - 120 * fill, 100, 120 * fill);
+  const bx = w * 0.78, by = h * 0.6, fill = Math.min(1, s.vol / 500); c.fillStyle = "rgba(255,200,180,0.08)"; c.beginPath(); c.ellipse(bx, by, 60, 70, 0, 0, 6.3); c.fill(); c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.stroke();
+  const conc = Math.min(1, ((s.osm || 285) - 270) / 40 + (adh / 10)); c.fillStyle = `rgba(${Math.round(240 - 20 * conc)},${Math.round(230 - 90 * conc)},${Math.round(120 - 80 * conc)},0.8)`; c.save(); c.beginPath(); c.ellipse(bx, by, 58, 68, 0, 0, 6.3); c.clip(); c.fillRect(bx - 60, by + 70 - 140 * fill, 120, 140 * fill); const bs = c.createRadialGradient(bx - 22, by - 25, 4, bx, by, 75); bs.addColorStop(0, "rgba(255,255,255,0.16)"); bs.addColorStop(0.6, "rgba(255,255,255,0)"); bs.addColorStop(1, "rgba(0,0,0,0.12)"); c.fillStyle = bs; c.fillRect(bx - 60, by - 70, 120, 140); c.restore();
   TX(c, `${s.vol.toFixed(0)} cm³ of urine`, bx, by + 95, "#eef2f8", "center", "12px"); TX(c, "bladder", bx, by - 80, "#aab6cc", "center", "11px");
   TX(c, `${clock(s.t)}`, 20, 24, "#eef2f8", "left", "600 13px");
 }
 function drawFB(c, w, h) {
   const steps = ["change detected", "receptors", "coordination centre", "effectors", "response"], cx = w * 0.5, cy = h * 0.5, R = Math.min(w, h) * 0.32;
-  steps.forEach((s, i) => { const a = -Math.PI / 2 + i / steps.length * 2 * Math.PI, x = cx + R * Math.cos(a), y = cy + R * Math.sin(a); c.fillStyle = "#1b2438"; c.strokeStyle = "#56607a"; c.beginPath(); c.arc(x, y, 46, 0, 6.3); c.fill(); c.stroke(); TX(c, s, x, y + 4, "#eef2f8", "center", "12px"); const a2 = -Math.PI / 2 + (i + 1) / steps.length * 2 * Math.PI; arrow(c, x + 46 * Math.cos(a + 0.9), y + 46 * Math.sin(a + 0.9), cx + R * Math.cos(a2) - 46 * Math.cos(a2 - 0.9), cy + R * Math.sin(a2) - 46 * Math.sin(a2 - 0.9), "#7d8aa5", 2); });
+  steps.forEach((s, i) => { const a = -Math.PI / 2 + i / steps.length * 2 * Math.PI, x = cx + R * Math.cos(a), y = cy + R * Math.sin(a); c.drawImage(ART.get("fbnode", 108, (q) => { const g = q.createRadialGradient(-14, -18, 4, 0, 0, 46); g.addColorStop(0, "#34456c"); g.addColorStop(1, "#141c30"); q.fillStyle = "rgba(0,0,0,0.35)"; q.beginPath(); q.arc(4, 6, 48, 0, 6.2832); q.fill(); q.fillStyle = g; q.beginPath(); q.arc(0, 0, 46, 0, 6.2832); q.fill(); }), x - 54, y - 54, 108, 108); /* a softly shaded disc */ c.strokeStyle = "#56607a"; c.beginPath(); c.arc(x, y, 46, 0, 6.3); c.stroke(); TX(c, s, x, y + 4, "#eef2f8", "center", "12px"); const a2 = -Math.PI / 2 + (i + 1) / steps.length * 2 * Math.PI; arrow(c, x + 46 * Math.cos(a + 0.9), y + 46 * Math.sin(a + 0.9), cx + R * Math.cos(a2) - 46 * Math.cos(a2 - 0.9), cy + R * Math.sin(a2) - 46 * Math.sin(a2 - 0.9), "#7d8aa5", 2); });
   TX(c, P.pos ? "POSITIVE feedback: the response makes the change bigger" : "NEGATIVE feedback: the response reverses the change", cx, cy - 6, P.pos ? "#ff5d6c" : "#7fe3a0", "center", "600 13px");
   TX(c, `value ${(37 + FB.x * 0.3).toFixed(2)} (normal 37.00)`, cx, cy + 18, "#ffd166", "center", "12.5px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ glucose: drawGlucose, temp: drawTemp, kidney: drawKidney, fb: drawFB })[P.view](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h;
+  c.drawImage(K.fx.sprite("hobg|" + w + "x" + h, w, h, (x) => { const g = x.createRadialGradient(w / 2, h / 2, 20, w / 2, h / 2, Math.hypot(w, h) * 0.6); g.addColorStop(0, "#131a2e"); g.addColorStop(1, "#070a14"); x.fillStyle = g; x.fillRect(0, 0, w, h); paintBokeh(x, 0, 0, w, h, 30, "220,150,170", 6); }), 0, 0, w, h);   // background with a little depth
+  ({ glucose: drawGlucose, temp: drawTemp, kidney: drawKidney, fb: drawFB })[P.view](c, w, h); K.fx.vignette(c, w, h, 0.35); }
 
 // ---------------- Charts ----------------
 let refDay = null, refKey = "";

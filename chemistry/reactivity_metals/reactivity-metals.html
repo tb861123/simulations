@@ -1158,22 +1158,56 @@ const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const bannerY = (y) => Math.max(y, (parseFloat(ui.stage.style.getPropertyValue("--k-banner-h")) || 0) + 22);   // start text below the investigation question, if one is showing
 const T = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
+   hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
+   needed. Light comes from the top left: balls are bright there and dark at the far edge, and things cast a
+   soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  // a sprite w × h CSS pixels, painted by paint(ctx, w, h) with (0, 0) at its centre (cached by key and size)
+  get(key, w, paint, h = w) { return K.fx.sprite(key + "|" + w.toFixed(1) + "x" + h.toFixed(1), w, h, (x) => { x.translate(w / 2, h / 2); paint(x, w, h); }); },
+  // stamp sprite s centred at (x, y), turned through angle a (its size is the size it was made at, times k)
+  put(c, s, x, y, a = 0, k = 1) { const w = s.cw * k, h = s.ch * k; if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); }
+};
+// mix two colours ("#rrggbb" or "rgb(r,g,b)"): t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : h.match(/[\d.]+/g).slice(0, 3).map(Number), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom, an ion, a small molecule) drawn into another picture, centred on (0, 0)
+function paintBall(x, r, col) { const s = K.fx.ball(col, r, { shadow: 0 }); x.drawImage(s, -s.half, -s.halfY, s.cw, s.ch); }
+// a soft round shadow, to draw under a thing, a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.scale(1, h / w); x.fillStyle = g; x.fillRect(-w / 2, -w / 2, w, w); }
+// soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// glass: a pale highlight down each side of a container, as light reflects off the curved glass
+function glassShine(c, x, y, w, h) { const g = c.createLinearGradient(x, 0, x + w, 0); g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.06, "rgba(255,255,255,0.16)"); g.addColorStop(0.12, "rgba(255,255,255,0)"); g.addColorStop(0.92, "rgba(255,255,255,0)"); g.addColorStop(0.96, "rgba(255,255,255,0.07)"); g.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = g; c.fillRect(x, y, w, h); }
+// a glass container: soft shadow under it, liquid with depth and a bright surface, a thick pale wall
+function vessel(c, x, y, w, h, liqTop, liqCol) {
+  c.fillStyle = "rgba(0,0,0,0.4)"; c.beginPath(); c.ellipse(x + w / 2 + 6, y + h + 3, w * 0.62, 7, 0, 0, 6.3); c.fill();
+  c.fillStyle = liqCol; c.fillRect(x, liqTop, w, y + h - liqTop); const d = c.createLinearGradient(0, liqTop, 0, y + h); d.addColorStop(0, "rgba(255,255,255,0.12)"); d.addColorStop(0.3, "rgba(255,255,255,0)"); d.addColorStop(1, "rgba(0,0,0,0.25)"); c.fillStyle = d; c.fillRect(x, liqTop, w, y + h - liqTop);
+  c.fillStyle = "rgba(255,255,255,0.35)"; c.fillRect(x + 1, liqTop, w - 2, 1.5); glassShine(c, x, y, w, h);
+  c.strokeStyle = "rgba(150,170,200,0.35)"; c.lineWidth = 5; c.strokeRect(x, y, w, h); c.strokeStyle = "#c9d3e6"; c.lineWidth = 1.5; c.strokeRect(x, y, w, h); c.lineWidth = 1; }
+// a bubble of gas: nearly clear with a bright rim and a glint
+function bubble(r) { r = Math.max(1.5, Math.round(r * 2) / 2); return ART.get("bub" + r, 2 * r + 2, (x) => { const g = x.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r); g.addColorStop(0, "rgba(255,255,255,0.06)"); g.addColorStop(0.75, "rgba(220,235,255,0.2)"); g.addColorStop(1, "rgba(240,248,255,0.9)"); x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.fill(); x.fillStyle = "rgba(255,255,255,0.9)"; x.beginPath(); x.arc(-r * 0.35, -r * 0.4, Math.max(0.6, r * 0.22), 0, 6.2832); x.fill(); }); }
+// a shiny metal bar or piece: shaded top to bottom
+function metalBar(c, x, y, w, h, col) { const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, mixCol(col, "#ffffff", 0.5)); g.addColorStop(0.45, col); g.addColorStop(1, mixCol(col, "#000000", 0.45)); c.fillStyle = g; c.fillRect(x, y, w, h); }
 function seriesStrip(c, w, hi) {   // the reactivity series across the top, coloured by extraction method
   const n = ORDER.length + 2, bw = (w - 300) / n, col = { electrolysis: "#6fb1ff", carbon: "#ff8a70", native: "#ffd166" }; let x = 20;
   const items = ["K", "Na", "Li", "Ca", "Mg", "Al", "(C)", "Zn", "Fe", "(H)", "Cu", "Ag", "Au"];
-  for (const k of items) { const m = MET[k]; c.fillStyle = m ? col[m.ext] : "#3a4560"; c.globalAlpha = k === hi ? 1 : 0.55; c.fillRect(x + 2, 10, bw - 4, 28); c.globalAlpha = 1; T(c, k, x + bw / 2, 29, m ? "#0b1020" : "#eef2f8", "center", "600 13px"); x += bw; }
+  for (const k of items) { const m = MET[k]; c.globalAlpha = k === hi ? 1 : 0.55; metalBar(c, x + 2, 10, bw - 4, 28, m ? col[m.ext] : "#3a4560"); if (k === hi) { c.strokeStyle = "#ffffff"; c.lineWidth = 1.5; c.strokeRect(x + 2.5, 10.5, bw - 5, 27); c.lineWidth = 1; } c.globalAlpha = 1;      /* each tile is gently shaded, like a button */ T(c, k, x + bw / 2, 29, m ? "#0b1020" : "#eef2f8", "center", "600 13px"); x += bw; }
   T(c, "most reactive ←", 20, 52, "#aab6cc", "left", "11px"); T(c, "→ least reactive", 20 + n * bw, 52, "#aab6cc", "right", "11px");
   let lx = 140; for (const [k2, lab] of [["electrolysis", "electrolysis"], ["carbon", "reduced by carbon"], ["native", "found as the metal"]]) { c.fillStyle = col[k2]; c.fillRect(lx, 44, 10, 10); T(c, lab, lx + 14, 53, "#aab6cc", "left", "11px"); lx += c.measureText(lab).width + 34; }
 }
 function drawAcid(c, w, h) {
   seriesStrip(c, w, P.metal); const M = MET[P.metal], V = gasVolume(P, t), vmax = P.mass / M.Ar * M.z / 2 * 24000, danger = dangerous(P);
   const bx = w * 0.25, by = h - 60, bw = 120, bh = 160;
-  c.fillStyle = P.reagent === "steam" ? "rgba(220,230,255,0.15)" : "rgba(120,180,255,0.25)"; c.fillRect(bx - bw / 2, by - bh * 0.7, bw, bh * 0.7); c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.strokeRect(bx - bw / 2, by - bh, bw, bh);
+  vessel(c, bx - bw / 2, by - bh, bw, bh, by - bh * 0.7, P.reagent === "steam" ? "rgba(220,230,255,0.15)" : "rgba(120,180,255,0.25)");
   if (danger) { T(c, "Not done: far too violent with acid", bx, by - bh - 20, "#ff5d6c", "center", "600 13px"); }
-  else { const left = 1 - V / Math.max(1e-9, vmax); c.fillStyle = M.col; if (left > 0.01) c.fillRect(bx - 20 * left - 5, by - 14, 40 * left + 10, 10); for (const b of bubbles) { c.strokeStyle = "rgba(255,255,255,0.8)"; c.beginPath(); c.arc(b.x, b.y, b.r, 0, 6.3); c.stroke(); } }
+  else { const left = 1 - V / Math.max(1e-9, vmax); if (left > 0.01) metalBar(c, bx - 20 * left - 5, by - 14, 40 * left + 10, 10, M.col); for (const b of bubbles) K.fx.stamp(c, bubble(b.r), b.x, b.y); }
   // gas syringe
-  const sx = w * 0.5, sy = 140, sw = Math.min(360, w * 0.42), frac = Math.min(1, V / 120); c.strokeStyle = "#c9d3e6"; c.strokeRect(sx, sy - 18, sw, 36); c.fillStyle = "rgba(255,255,255,0.08)"; c.fillRect(sx, sy - 18, sw * frac, 36); c.fillStyle = "#56607a"; c.fillRect(sx + sw * frac, sy - 22, 8, 44); c.fillRect(sx + sw * frac + 8, sy - 3, 60, 6);
-  for (let v = 0; v <= 120; v += 20) { c.fillStyle = "#7d8aa5"; c.fillRect(sx + sw * v / 120, sy + 18, 1, 6); T(c, v, sx + sw * v / 120, sy + 36, "#7d8aa5", "center", "10px"); } T(c, "gas syringe (cm³)", sx, sy - 28, "#aab6cc"); c.strokeStyle = "#7d8aa5"; c.beginPath(); c.moveTo(bx, by - bh); c.lineTo(bx, sy); c.lineTo(sx, sy); c.stroke();
+  const sx = w * 0.5, sy = 140, sw = Math.min(360, w * 0.42), frac = Math.min(1, V / 120); c.fillStyle = "rgba(200,215,240,0.06)"; c.fillRect(sx, sy - 18, sw, 36); c.fillStyle = "rgba(255,255,255,0.08)"; c.fillRect(sx, sy - 18, sw * frac, 36);
+  const bar = c.createLinearGradient(0, sy - 18, 0, sy + 18); bar.addColorStop(0, "rgba(255,255,255,0)"); bar.addColorStop(0.2, "rgba(255,255,255,0.22)"); bar.addColorStop(0.35, "rgba(255,255,255,0)"); bar.addColorStop(1, "rgba(0,0,0,0.2)"); c.fillStyle = bar; c.fillRect(sx, sy - 18, sw, 36); c.strokeStyle = "#c9d3e6"; c.strokeRect(sx, sy - 18, sw, 36);     // the glass barrel of the syringe
+  metalBar(c, sx + sw * frac, sy - 22, 8, 44, "#7d879e"); metalBar(c, sx + sw * frac + 8, sy - 3, 60, 6, "#7d879e"); metalBar(c, sx + sw * frac + 66, sy - 14, 6, 28, "#7d879e");
+  for (let v = 0; v <= 120; v += 20) { c.fillStyle = "#7d8aa5"; c.fillRect(sx + sw * v / 120, sy + 18, 1, 6); T(c, v, sx + sw * v / 120, sy + 36, "#7d8aa5", "center", "10px"); } T(c, "gas syringe (cm³)", sx, sy - 28, "#aab6cc"); c.beginPath(); c.moveTo(bx, by - bh); c.lineTo(bx, sy); c.lineTo(sx, sy); c.lineJoin = "round"; c.strokeStyle = "rgba(160,180,210,0.35)"; c.lineWidth = 6; c.stroke(); c.strokeStyle = "rgba(220,230,250,0.75)"; c.lineWidth = 1.2; c.stroke(); c.lineWidth = 1;
   T(c, `${M.name} + ${P.reagent === "acid" ? `${P.conc} mol/dm³ hydrochloric acid` : P.reagent === "water" ? "cold water" : "steam"}`, sx, sy + 70, "#eef2f8", "left", "600 14px");
   T(c, `${(t).toFixed(0)} s`, sx, sy + 92, "#aab6cc"); T(c, danger ? "" : V > 0.5 ? `${V.toFixed(1)} cm³ of hydrogen` : "no gas", sx, sy + 114, "#ffd166", "left", "600 13px");
   T(c, P.reagent === "acid" ? `${M.name} + hydrochloric acid → ${M.name} chloride + hydrogen` : P.reagent === "water" ? `${M.name} + water → ${M.name} hydroxide + hydrogen` : `${M.name} + steam → ${M.name} oxide + hydrogen`, sx, sy + 136, "#aab6cc", "left", "12px");
@@ -1181,9 +1215,9 @@ function drawAcid(c, w, h) {
 function drawDisp(c, w, h) {
   seriesStrip(c, w, P.dm); const go = MET[P.dm].E < MET[P.di].E && P.dm !== P.di, f = go ? 1 - Math.exp(-t / 40) : 0, bx = w * 0.25, by = h - 50;
   const ionCol = { Cu: [80, 150, 255], Fe: [150, 210, 160], Zn: [230, 230, 240], Mg: [230, 230, 240], Ag: [230, 230, 240] }[P.di], c1 = ionCol, c2 = [230, 230, 240], mix = c1.map((v, i) => Math.round(v + (c2[i] - v) * f));
-  c.fillStyle = `rgba(${mix.join(",")},0.45)`; c.fillRect(bx - 60, by - 140, 120, 140); c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.strokeRect(bx - 60, by - 160, 120, 160);
+  vessel(c, bx - 60, by - 160, 120, 160, by - 140, `rgba(${mix.join(",")},0.45)`);
   c.fillStyle = MET[P.dm].col; for (let k = 0; k < 30; k++) c.fillRect(bx - 50 + (k * 37) % 100, by - 8 - (k % 3) * 3, 3, 3); if (go) { c.fillStyle = MET[P.di].col; for (let k = 0; k < 40 * f; k++) c.fillRect(bx - 50 + (k * 53) % 100, by - 14 - (k % 4) * 3, 4, 4); }
-  c.fillStyle = "#c9d3e6"; c.fillRect(bx + 30, by - 200, 6, 190); T(c, (20 + dt0 * f).toFixed(1) + " °C", bx + 42, by - 180, "#ff8a70", "left", "600 14px");
+  c.fillStyle = "rgba(235,240,250,0.85)"; c.beginPath(); c.roundRect(bx + 30, by - 200, 6, 190, 3); c.fill(); K.fx.stamp(c, K.fx.ball("#ff4d4d", 5, { shadow: 0 }), bx + 33, by - 10); T(c, (20 + dt0 * f).toFixed(1) + " °C", bx + 42, by - 180, "#ff8a70", "left", "600 14px");
   const x = w * 0.5; let y = bannerY(120); const L = (s, col = "#eef2f8", fnt = "13px") => { T(c, s, x, y, col, "left", fnt); y += 24; };
   L(`${MET[P.dm].name} + ${SALT[P.di]}`, "#eef2f8", "600 15px");
   if (P.dm === P.di) L("Same metal: nothing to swap.", "#aab6cc");
@@ -1191,7 +1225,7 @@ function drawDisp(c, w, h) {
   else { L(`Reaction: ${MET[P.dm].name} displaces ${MET[P.di].name}.`, "#7fe3a0", "600 14px"); L(`${MET[P.dm].name} + ${SALT[P.di]} → ${SALT[P.dm] || MET[P.dm].name + " salt"} + ${MET[P.di].name}`, "#aab6cc");
     if (ui.level === "adv") { const z1 = MET[P.dm].z, z2 = P.di === "Ag" ? 1 : 2, sup = z => ({ 1: "⁺", 2: "²⁺", 3: "³⁺" })[z]; L(`oxidation: ${P.dm} → ${P.dm}${sup(z1)} + ${z1}e⁻`, "#ffd166"); L(`reduction: ${P.di}${sup(z2)} + ${z2}e⁻ → ${P.di}`, "#6fb1ff"); L(`${P.di}${sup(z2)} is the oxidising agent; ${P.dm} is the reducing agent`, "#aab6cc", "12px"); }
     // electrons moving from metal atoms to ions
-    const ph = performance.now() / 600; for (let k = 0; k < 5; k++) { const u = (ph + k / 5) % 1; c.fillStyle = "#ffd166"; c.beginPath(); c.arc(bx - 30 + 60 * u, by - 40 - 30 * Math.sin(Math.PI * u), 3, 0, 6.3); c.fill(); } T(c, "e⁻", bx, by - 80, "#ffd166", "center", "600 12px"); }
+    const ph = performance.now() / 600; for (let k = 0; k < 5; k++) { const u = (ph + k / 5) % 1; K.fx.stamp(c, K.fx.glow("#ffd166", 2.6), bx - 30 + 60 * u, by - 40 - 30 * Math.sin(Math.PI * u)); } T(c, "e⁻", bx, by - 80, "#ffd166", "center", "600 12px"); }
 }
 function drawExt(c, w, h) {
   seriesStrip(c, w, P.ext); const M = MET[P.ext], x0 = 30, y0 = 90;
@@ -1216,7 +1250,10 @@ function drawExt(c, w, h) {
     const x = w * 0.3; T(c, `${M.name}: very unreactive, so it is found as the metal itself`, x, y0 + 40, "#ffd166", "left", "600 14px"); T(c, "panned or mined as nuggets, then purified; used since ancient times", x, y0 + 66, "#aab6cc"); c.fillStyle = M.col; for (let k = 0; k < 9; k++) { c.beginPath(); c.arc(x + 40 + k * 40, y0 + 140 + 10 * Math.sin(k), 8 + 4 * Math.sin(k * 3), 0, 6.3); c.fill(); }
   }
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ acid: drawAcid, disp: drawDisp, ext: drawExt })[P.mode](c, w, h); if (P.mode === "ext") T(c, "The least reactive metals were discovered first: the most reactive needed electricity (from 1800)", 20, h - 10, "#aab6cc", "left", "12px"); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h;
+  c.drawImage(K.fx.sprite("rmbg|" + w + "x" + h, w, h, (x) => { const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#0d1426"); g.addColorStop(1, "#070b15"); x.fillStyle = g; x.fillRect(0, 0, w, h); paintBokeh(x, 0, 60, w, h - 60, 25, "150,180,255", 9);
+    const b = x.createLinearGradient(0, h - 50, 0, h); b.addColorStop(0, "#1a2233"); b.addColorStop(1, "#0d121d"); x.fillStyle = b; x.fillRect(0, h - 58, w, 58); x.fillStyle = "rgba(255,255,255,0.06)"; x.fillRect(0, h - 58, w, 1); }), 0, 0, w, h);   // a dark lab with a bench along the bottom
+  ({ acid: drawAcid, disp: drawDisp, ext: drawExt })[P.mode](c, w, h); K.fx.vignette(c, w, h, 0.3); if (P.mode === "ext") T(c, "The least reactive metals were discovered first: the most reactive needed electricity (from 1800)", 20, h - 10, "#aab6cc", "left", "12px"); }
 
 // ---------------- The loop ----------------
 let frame = 0;
