@@ -120,29 +120,44 @@ function set(o) { view = o.view || "cell"; nm = o.nm || 300; metal = o.metal || 
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 function geo() { const w = cv.w, h = cv.h; return view === "cell" ? { w, h, lx: w * 0.12, ly: h * 0.16, px: w * 0.3, py: h * 0.5, ph: h * 0.42, ax: w * 0.72 } : { w, h, lx: w * 0.14, ly: h * 0.14, px: w * 0.4, py: h * 0.36, ph: h * 0.2, ax: w * 0.9 }; }
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   The lamp housing, glass tube, meters and electroscope case are painted once (K.fx.sprite) and stamped each frame;
+   the lamp and the electrons use the kit's cached glow sprites instead of slow shadowBlur. */
+const roomArt = (w, h) => K.fx.sprite(`pe-bg${w}x${h}`, w, h, (g) => { const b = g.createRadialGradient(w * .4, h * .45, 0, w * .4, h * .45, w * .75); b.addColorStop(0, "#0e1528"); b.addColorStop(1, "#04060c"); g.fillStyle = b; g.fillRect(0, 0, w, h); });
+const lampArt = () => K.fx.sprite("pe-lamp", 64, 50, (g) => { const m = g.createLinearGradient(0, 2, 0, 48); m.addColorStop(0, "#56627c"); m.addColorStop(.35, "#343d52"); m.addColorStop(1, "#151a26"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 2, 60, 46, 8); g.fill(); g.strokeStyle = "rgba(170,185,210,.5)"; g.lineWidth = 1; g.stroke(); g.fillStyle = "rgba(0,0,0,.45)"; for (let y = 10; y < 40; y += 6) g.fillRect(8, y, 22, 2); g.fillStyle = "#0b0e16"; g.beginPath(); g.arc(54, 26, 13, 0, 6.3); g.fill(); });
+// the evacuated glass tube: thick, faintly tinted glass edge with a curved reflection along the top
+const tubeArt = (rx, ry) => K.fx.sprite(`pe-tube${rx}x${ry}`, 2 * rx + 12, 2 * ry + 12, (g) => { const cx = rx + 6, cy = ry + 6;
+  g.fillStyle = "rgba(150,180,230,.04)"; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, 6.3); g.fill();
+  g.strokeStyle = "rgba(170,200,255,.12)"; g.lineWidth = 9; g.stroke(); g.strokeStyle = "rgba(200,222,255,.55)"; g.lineWidth = 1.6; g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.35)"; g.lineWidth = 3; g.lineCap = "round"; g.beginPath(); g.ellipse(cx, cy, rx - 9, ry - 9, 0, -2.6, -1.9); g.stroke(); });
+const meterArt = () => K.fx.sprite("pe-meter", 56, 56, (g) => { const rim = g.createLinearGradient(0, 0, 0, 56); rim.addColorStop(0, "#dfe5f0"); rim.addColorStop(1, "#4b5368"); g.fillStyle = rim; g.beginPath(); g.arc(28, 28, 26, 0, 6.3); g.fill(); const f = g.createRadialGradient(24, 22, 2, 28, 28, 23); f.addColorStop(0, "#26324a"); f.addColorStop(1, "#111827"); g.fillStyle = f; g.beginPath(); g.arc(28, 28, 22, 0, 6.3); g.fill(); });
+const supplyArt = () => K.fx.sprite("pe-supply", 64, 36, (g) => { const m = g.createLinearGradient(0, 2, 0, 34); m.addColorStop(0, "#3c4760"); m.addColorStop(1, "#151b28"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 2, 60, 32, 4); g.fill(); g.strokeStyle = "rgba(170,185,210,.6)"; g.lineWidth = 1; g.stroke(); g.fillStyle = "#0a1a10"; g.fillRect(8, 9, 48, 17); });
+const caseArt = () => K.fx.sprite("pe-case", 192, 152, (g) => { const w = g.createLinearGradient(0, 0, 192, 0); w.addColorStop(0, "rgba(170,200,240,.10)"); w.addColorStop(.2, "rgba(255,255,255,.07)"); w.addColorStop(.25, "rgba(170,200,240,.03)"); w.addColorStop(1, "rgba(170,200,240,.08)"); g.fillStyle = w; g.beginPath(); g.roundRect(6, 6, 180, 140, 10); g.fill(); g.strokeStyle = "rgba(200,215,240,.55)"; g.lineWidth = 2; g.stroke(); const fr = g.createLinearGradient(0, 140, 0, 152); fr.addColorStop(0, "#6a5640"); fr.addColorStop(1, "#2a2018"); g.fillStyle = fr; g.fillRect(0, 140, 192, 12); });
 function draw(dt) {
   const c = cv.ctx, G = geo(), { w, h, lx, ly, px, py, ph, ax } = G, col = wlColour(nm), E = HC / nm, phi = METALS[metal].phi, kmax = E - phi;
-  c.fillStyle = "#060910"; c.fillRect(0, 0, w, h);
+  c.drawImage(roomArt(w, h), 0, 0, w, h);
   // the beam
   if (inten > 0) { const gr = c.createLinearGradient(lx, ly, px, py); gr.addColorStop(0, `rgba(${col.join()},${0.32 * Math.min(1, inten)})`); gr.addColorStop(1, `rgba(${col.join()},${0.1 * Math.min(1, inten)})`); c.fillStyle = gr; c.beginPath(); c.moveTo(lx + 16, ly - 10); c.lineTo(px, py - ph / 2); c.lineTo(px, py + ph / 2); c.lineTo(lx - 6, ly + 18); c.fill(); }
   // the lamp
-  c.fillStyle = "#2a3246"; c.beginPath(); c.roundRect(lx - 40, ly - 26, 60, 46, 8); c.fill(); c.fillStyle = inten > 0 ? `rgb(${col.join()})` : "#333"; c.shadowColor = c.fillStyle; c.shadowBlur = inten > 0 ? 24 : 0; c.beginPath(); c.arc(lx + 12, ly, 11, 0, 6.3); c.fill(); c.shadowBlur = 0;
+  c.drawImage(lampArt(), lx - 42, ly - 28);
+  if (inten > 0) K.fx.stamp(c, K.fx.glow(col, 11, { halo: 2.6 }), lx + 12, ly, Math.min(1, 0.5 + inten)); else K.fx.stamp(c, K.fx.ball("#333", 11, { shadow: 0 }), lx + 12, ly);   // the glowing lamp (a cached glow sprite, no shadowBlur)
   c.fillStyle = "#cfd8ea"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(nm + " nm · " + E.toFixed(2) + " eV per photon", lx + 6, ly - 34);
   if (view === "cell") {
     // the evacuated glass tube with cathode (metal) and anode
-    c.strokeStyle = "rgba(190,215,255,.45)"; c.lineWidth = 2; c.beginPath(); c.ellipse((px + ax) / 2, py, (ax - px) / 2 + 50, ph / 2 + 46, 0, 0, 6.3); c.stroke(); c.fillStyle = "rgba(150,180,230,.04)"; c.fill();
-    c.fillStyle = METALS[metal].col; c.beginPath(); c.moveTo(px - 10, py - ph / 2); c.quadraticCurveTo(px + 22, py, px - 10, py + ph / 2); c.lineTo(px - 18, py + ph / 2); c.quadraticCurveTo(px + 14, py, px - 18, py - ph / 2); c.fill();
-    c.fillStyle = "#9aa4b8"; c.fillRect(ax - 3, py - ph * 0.32, 6, ph * 0.64);
+    { const rx = (ax - px) / 2 + 50, ry = ph / 2 + 46; c.drawImage(tubeArt(Math.round(rx), Math.round(ry)), (px + ax) / 2 - rx - 6, py - ry - 6); }   // the glass vacuum tube
+    const mg = c.createLinearGradient(px - 18, 0, px + 6, 0); mg.addColorStop(0, "#5a6170"); mg.addColorStop(.45, METALS[metal].col); mg.addColorStop(1, "#ffffff"); c.fillStyle = mg; /* the curved metal cathode, lit on its front */ c.beginPath(); c.moveTo(px - 10, py - ph / 2); c.quadraticCurveTo(px + 22, py, px - 10, py + ph / 2); c.lineTo(px - 18, py + ph / 2); c.quadraticCurveTo(px + 14, py, px - 18, py - ph / 2); c.fill();
+    const an = c.createLinearGradient(ax - 3, 0, ax + 3, 0); an.addColorStop(0, "#5c6579"); an.addColorStop(.5, "#e3e8f0"); an.addColorStop(1, "#5c6579"); c.fillStyle = an; c.fillRect(ax - 3, py - ph * 0.32, 6, ph * 0.64);
     c.fillStyle = "#cfd8ea"; c.font = "11.5px Segoe UI,sans-serif"; c.fillText(METALS[metal].name + " (φ = " + phi + " eV)", px - 10, py + ph / 2 + 18); c.fillText("anode", ax, py + ph * 0.32 + 16); c.fillText("vacuum", (px + ax) / 2, py - ph / 2 - 26);
     // circuit: wires, battery, ammeter
     const by = py + ph / 2 + 70, I = current(nm, metal, V, inten); c.strokeStyle = "#7d889e"; c.lineWidth = 2.5; c.beginPath(); c.moveTo(px - 14, py + ph / 2); c.lineTo(px - 14, by); c.lineTo(ax, by); c.lineTo(ax, py + ph * 0.32); c.stroke();
-    const mx = (px + ax) / 2 - 70, bx2 = (px + ax) / 2 + 70; c.fillStyle = "#1b2433"; c.strokeStyle = "#9aa4b8"; c.beginPath(); c.arc(mx, by, 24, 0, 6.3); c.fill(); c.stroke(); c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.fillText("A", mx, by - 6); c.font = "600 12px Consolas,monospace"; c.fillStyle = "#7fe3a0"; c.fillText((I * 40).toFixed(2) + " nA", mx, by + 12);
-    c.fillStyle = "#1b2433"; c.fillRect(bx2 - 30, by - 16, 60, 32); c.strokeRect(bx2 - 30, by - 16, 60, 32); c.fillStyle = V >= 0 ? "#7fe3a0" : "#ff8a70"; c.fillText((V > 0 ? "+" : "") + V.toFixed(2) + " V", bx2, by + 5); c.fillStyle = "#aab6cc"; c.font = "10.5px Segoe UI,sans-serif"; c.fillText("anode voltage", bx2, by + 30);
+    const mx = (px + ax) / 2 - 70, bx2 = (px + ax) / 2 + 70; c.drawImage(meterArt(), mx - 28, by - 28); c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.fillText("A", mx, by - 6); c.font = "600 12px Consolas,monospace"; c.fillStyle = "#7fe3a0"; c.fillText((I * 40).toFixed(2) + " nA", mx, by + 12);
+    c.drawImage(supplyArt(), bx2 - 32, by - 18); c.fillStyle = V >= 0 ? "#7fe3a0" : "#ff8a70"; c.fillText((V > 0 ? "+" : "") + V.toFixed(2) + " V", bx2, by + 5); c.fillStyle = "#aab6cc"; c.font = "10.5px Segoe UI,sans-serif"; c.fillText("anode voltage", bx2, by + 30);
   } else {
     // electroscope: zinc plate on a rod, gold leaf whose angle shows the charge
     const leaf = Math.abs(charge) * 0.9, cx = px, rodTop = py + ph / 2 + 6, boxY = rodTop + 70;
-    c.fillStyle = METALS[metal].col; c.fillRect(cx - 80, py - 4, 160, 10); c.fillStyle = "#b8a060"; c.fillRect(cx - 3, py + 6, 6, 140);
-    c.strokeStyle = "rgba(200,215,240,.5)"; c.lineWidth = 2; c.beginPath(); c.roundRect(cx - 90, boxY, 180, 140, 10); c.stroke(); c.fillStyle = "rgba(150,180,230,.05)"; c.fill();
+    const pg = c.createLinearGradient(0, py - 4, 0, py + 6); pg.addColorStop(0, "#ffffff"); pg.addColorStop(.4, METALS[metal].col); pg.addColorStop(1, "#2a2f3a"); c.fillStyle = pg; c.fillRect(cx - 80, py - 4, 160, 10);
+    const rg = c.createLinearGradient(cx - 3, 0, cx + 3, 0); rg.addColorStop(0, "#7a6430"); rg.addColorStop(.5, "#f0dc98"); rg.addColorStop(1, "#7a6430"); c.fillStyle = rg; c.fillRect(cx - 3, py + 6, 6, 140);
+    c.drawImage(caseArt(), cx - 96, boxY - 6);   // the electroscope's glass-fronted case
     c.fillStyle = "#ffd36a"; c.save(); c.translate(cx + 3, py + 120); c.rotate(-leaf); c.fillRect(0, 0, 4, 64); c.restore();
     c.fillStyle = "#cfd8ea"; c.font = "600 12px Segoe UI,sans-serif"; c.fillText(METALS[metal].name + " plate", cx, py - 14); c.fillText("gold leaf", cx + 64, py + 200);
     const sign = chargeSign < 0 ? "−" : "+"; c.fillStyle = chargeSign < 0 ? "#8ac6ff" : "#ff8a8a"; c.font = "600 14px Segoe UI,sans-serif"; for (let k = 0; k < Math.round(Math.abs(charge) * 8); k++) c.fillText(sign, cx - 70 + k * 20, py + 22);
@@ -152,7 +167,7 @@ function draw(dt) {
   c.lineWidth = 1.6; c.strokeStyle = `rgb(${col.join()})`;
   for (const q of photons) { const x = lx + (q.tx - lx) * q.f, y = ly + (q.ty - ly) * q.f, dx = q.tx - lx, dy = q.ty - ly, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L; c.beginPath(); for (let s = -14; s <= 14; s += 1.5) { const a = Math.sin(s * 2 * Math.PI / (6 + nm / 60)) * 4 * Math.exp(-(s * s) / 70); const X = x + ux * s - uy * a, Y = y + uy * s + ux * a; s === -14 ? c.moveTo(X, Y) : c.lineTo(X, Y); } c.stroke(); }
   // electrons
-  c.fillStyle = "#8ac6ff"; for (const e of elec) { c.beginPath(); c.arc(e.x, e.y, 3, 0, 6.3); c.fill(); }
+  const eS = K.fx.glow("#8ac6ff", 2.6); for (const e of elec) K.fx.stamp(c, eS, e.x, e.y);   // electrons: small glowing dots
   c.globalCompositeOperation = "lighter"; for (let k = flashes.length - 1; k >= 0; k--) { const f = flashes[k]; c.fillStyle = `rgba(${f.c},${f.l})`; c.beginPath(); c.arc(f.x, f.y, 4 + (1 - f.l) * 10, 0, 6.3); c.fill(); f.l -= dt * 3; if (f.l <= 0) flashes.splice(k, 1); } c.globalCompositeOperation = "source-over";
   // energy bar: photon energy against the work function
   const bx = w - 190, by0 = 30, bh = 150, sc = bh / 7; c.fillStyle = "rgba(8,14,26,.82)"; c.beginPath(); c.roundRect(bx - 14, by0 - 18, 190, bh + 62, 9); c.fill();

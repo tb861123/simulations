@@ -1248,11 +1248,42 @@ function tick(dt) {
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   Backgrounds, the balance, glass tanks and snow are painted once (K.fx.sprite) and stamped each frame. */
+// lighten (f > 0) or darken (f < 0) a #rrggbb colour
+function shade(hex, f) { const n = parseInt(hex.slice(1), 16), m = v => Math.round(f > 0 ? v + (255 - v) * f : v * (1 + f)); return `rgb(${m(n >> 16)},${m(n >> 8 & 255)},${m(n & 255)})`; }
+const bgArt = (w, h) => K.fx.sprite(`dp-bg${w}x${h}`, w, h, (g) => { const b = g.createLinearGradient(0, 0, 0, h); b.addColorStop(0, "#111a2e"); b.addColorStop(1, "#080c18"); g.fillStyle = b; g.fillRect(0, 0, w, h); });
+// a block drawn as a cube: front face, a lit top and a shaded side, so it looks solid
+function cube(c, x, y, s, col) { const d = s * 0.28;
+  c.fillStyle = shade(col, .3); c.beginPath(); c.moveTo(x, y); c.lineTo(x + d, y - d); c.lineTo(x + s + d, y - d); c.lineTo(x + s, y); c.fill();
+  c.fillStyle = shade(col, -.35); c.beginPath(); c.moveTo(x + s, y); c.lineTo(x + s + d, y - d); c.lineTo(x + s + d, y + s - d); c.lineTo(x + s, y + s); c.fill();
+  const f = c.createLinearGradient(x, y, x + s, y + s); f.addColorStop(0, shade(col, .12)); f.addColorStop(1, shade(col, -.15)); c.fillStyle = f; c.fillRect(x, y, s, s);
+  c.strokeStyle = "rgba(0,0,0,.35)"; c.lineWidth = 1; c.strokeRect(x + .5, y + .5, s - 1, s - 1); }
+// a digital balance: grey body, a steel pan on top and a dark display window (the reading is drawn on top as before)
+const balanceArt = () => K.fx.sprite("dp-balance", 228, 64, (g) => {
+  const b = g.createLinearGradient(0, 4, 0, 60); b.addColorStop(0, "#56627c"); b.addColorStop(.3, "#3a4458"); b.addColorStop(1, "#1a2030"); g.fillStyle = b; g.beginPath(); g.roundRect(4, 8, 220, 54, 8); g.fill();
+  const p = g.createLinearGradient(0, 2, 0, 10); p.addColorStop(0, "#f2f5fa"); p.addColorStop(1, "#7d8699"); g.fillStyle = p; g.beginPath(); g.roundRect(30, 2, 168, 8, 3); g.fill();
+  g.fillStyle = "#0a1a10"; g.beginPath(); g.roundRect(64, 18, 100, 26, 4); g.fill(); g.strokeStyle = "rgba(170,185,210,.4)"; g.lineWidth = 1; g.stroke();
+});
+// a glass tank seen from the front: thick translucent side walls and base, a bright rim
+const tankArt = (W, H) => K.fx.sprite(`dp-tank${W}x${H}`, W + 12, H + 22, (g) => {
+  const wall = (x) => { const gl = g.createLinearGradient(x, 0, x + 6, 0); gl.addColorStop(0, "rgba(200,225,255,.15)"); gl.addColorStop(.5, "rgba(230,242,255,.6)"); gl.addColorStop(1, "rgba(200,225,255,.15)"); g.fillStyle = gl; g.fillRect(x, 6, 6, H + 10); };
+  wall(0); wall(W + 6); g.fillStyle = "rgba(220,235,255,.45)"; g.fillRect(0, H + 16, W + 12, 6);
+  g.fillStyle = "rgba(255,255,255,.75)"; g.fillRect(0, 5, 6, 2); g.fillRect(W + 6, 5, 6, 2);
+  const r = g.createLinearGradient(6, 0, W + 6, 0); r.addColorStop(0, "rgba(255,255,255,0)"); r.addColorStop(.1, "rgba(255,255,255,.08)"); r.addColorStop(.16, "rgba(255,255,255,0)"); g.fillStyle = r; g.fillRect(6, 16, W, H);
+});
+// soft snow: bright on top, bluish in shadow lower down, with a few sparkles
+const snowArt = (w, h, gy) => K.fx.sprite(`dp-snow${w}x${h}x${gy}`, w, h, (g) => {
+  const sk = g.createLinearGradient(0, 0, 0, gy); sk.addColorStop(0, "#0e1a36"); sk.addColorStop(1, "#4a6a98"); g.fillStyle = sk; g.fillRect(0, 0, w, gy);
+  const sn = g.createLinearGradient(0, gy, 0, h); sn.addColorStop(0, "#ffffff"); sn.addColorStop(.25, "#e3ebf7"); sn.addColorStop(1, "#a9bdd8"); g.fillStyle = sn; g.fillRect(0, gy, w, h - gy);
+  const r = K.rng(13); for (let i = 0; i < 160; i++) { g.fillStyle = `rgba(255,255,255,${.5 + r() * .5})`; g.fillRect(r() * w, gy + 4 + r() * (h - gy - 4), 1.5, 1.5); }
+  for (let i = 0; i < 70; i++) { g.fillStyle = "rgba(255,255,255,.7)"; g.fillRect(r() * w, r() * gy * .8, 1.3, 1.3); }   // stars
+});
 function drawDensity(c, w, h) {
   const x0 = 40, y0 = 90, bh = h - 160;
   // the apparatus
-  c.fillStyle = "#2a3448"; c.fillRect(x0, y0 + bh, 220, 16); TX(c, rows[0] ? rows[0].m.toFixed(2) + " g" : "0.00 g", x0 + 110, y0 + bh + 34, "#7ee787", "center", "600 16px"); TX(c, "balance", x0 + 110, y0 + bh + 52, "#8fa0bf", "center", "11px");
-  if (P.kind === "block") { const sp = 18 * P.side; c.fillStyle = MATCOL[P.mat]; c.fillRect(x0 + 110 - sp / 2, y0 + bh - sp, sp, sp); c.strokeStyle = "#0b1020"; c.strokeRect(x0 + 110 - sp / 2, y0 + bh - sp, sp, sp); TX(c, `${P.side} cm ${P.mat}`, x0 + 110, y0 + bh - sp - 10, "#eef2f8", "center", "12px"); }
+  c.drawImage(balanceArt(), x0 - 4, y0 + bh - 4); TX(c, rows[0] ? rows[0].m.toFixed(2) + " g" : "0.00 g", x0 + 110, y0 + bh + 34, "#7ee787", "center", "600 16px"); TX(c, "balance", x0 + 110, y0 + bh + 52, "#8fa0bf", "center", "11px");
+  if (P.kind === "block") { const sp = 18 * P.side; cube(c, x0 + 110 - sp / 2, y0 + bh - sp, sp, MATCOL[P.mat]); TX(c, `${P.side} cm ${P.mat}`, x0 + 110, y0 + bh - sp - 10, "#eef2f8", "center", "12px"); }
   else { const cx = x0 + 110, top = y0 + 40, H = bh - 40, lev = P.kind === "liquid" ? P.lvol : P.method === "cylinder" ? 50 + IRR[P.obj].V : 50; c.strokeStyle = "#cfd8ea"; c.strokeRect(cx - 26, top, 52, H); c.fillStyle = P.kind === "liquid" ? LIQ[P.liq].col : "#3a7ad0"; const lh = H * lev / 110; c.globalAlpha = 0.7; c.fillRect(cx - 25, top + H - lh, 50, lh); c.globalAlpha = 1; for (let k = 0; k <= 100; k += 10) { const y = top + H - H * k / 110; c.fillStyle = "#cfd8ea"; c.fillRect(cx + 16, y, 10, 1); if (k % 20 === 0) TX(c, String(k), cx + 30, y + 4, "#8fa0bf", "left", "10px"); } if (P.kind === "irregular") { const o = IRR[P.obj]; c.fillStyle = o.col; c.beginPath(); c.ellipse(cx, top + H - 12, 14, 10, 0, 0, 6.3); c.fill(); if (P.method === "eureka") { c.strokeStyle = "#cfd8ea"; c.strokeRect(cx + 70, top + 40, 70, 90); c.beginPath(); c.moveTo(cx + 70, top + 60); c.lineTo(cx + 40, top + 50); c.stroke(); TX(c, "eureka can", cx + 105, top + 30, "#8fa0bf", "center", "11px"); TX(c, "some water stays in the spout", cx + 105, top + 148, "#ffb347", "center", "11px"); } } TX(c, "cm³", cx, top - 8, "#8fa0bf", "center", "11px"); }
   // results table
   const tx = w * 0.42, adv = ui.level === "adv";
@@ -1265,10 +1296,10 @@ function drawDensity(c, w, h) {
 }
 function drawPressure(c, w, h) {
   const F = P.pm * g, p = F / P.pA, sink = p > SNOW ? Math.min(90, 25 * Math.log10(p / SNOW) + 10) : 2 * p / SNOW, gy = h * 0.62;
-  c.fillStyle = "#e8eef8"; c.fillRect(0, gy, w, h - gy); c.fillStyle = "#c8d4e6"; c.fillRect(0, gy, w, 6);
+  c.drawImage(snowArt(w, h, Math.round(gy)), 0, 0, w, h);
   const fw = Math.max(6, Math.min(w * 0.6, Math.sqrt(P.pA) * 900)), cx = w / 2;
   c.fillStyle = "#b0bccc"; c.fillRect(cx - fw / 2 - 6, gy - 2, fw + 12, sink + 4);
-  c.fillStyle = "#6b4a2a"; c.fillRect(cx - fw / 2, gy - 18 + sink, fw, 18);
+  { const og = c.createLinearGradient(0, gy - 18 + sink, 0, gy + sink); og.addColorStop(0, "#9a7046"); og.addColorStop(1, "#4a3018"); c.fillStyle = og; c.fillRect(cx - fw / 2, gy - 18 + sink, fw, 18); c.fillStyle = "rgba(255,255,255,.2)"; c.fillRect(cx - fw / 2, gy - 18 + sink, fw, 2); }
   // force arrow
   const al = Math.min(220, 30 + 40 * Math.log10(1 + F)); c.strokeStyle = "#ff8a70"; c.lineWidth = 4; c.beginPath(); c.moveTo(cx, gy - 30 - al); c.lineTo(cx, gy - 30); c.stroke(); c.fillStyle = "#ff8a70"; c.beginPath(); c.moveTo(cx - 9, gy - 40); c.lineTo(cx + 9, gy - 40); c.lineTo(cx, gy - 26); c.fill(); c.lineWidth = 1;
   TX(c, `force ${F < 100 ? F.toFixed(1) : F.toFixed(0)} N`, cx + 14, gy - 40 - al / 2, "#ff8a70", "left", "600 14px");
@@ -1278,14 +1309,16 @@ function drawPressure(c, w, h) {
 }
 function drawLiquid(c, w, h) {
   const L = LIQ[P.tliq], maxD = P.sea ? 200 : 1, x0 = 80, y0 = 80, H = h - 140, W = P.sea ? w - 160 : 260, Y = d => y0 + H * d / maxD;
-  c.fillStyle = L.col; c.globalAlpha = 0.75; c.fillRect(x0, y0, W, H); c.globalAlpha = 1; c.strokeStyle = "#cfd8ea"; c.lineWidth = 3; c.strokeRect(x0, y0 - 10, W, H + 10); c.lineWidth = 1;
+  // the liquid gets darker with depth, a reminder that the pressure grows the deeper you go
+  { const lg = c.createLinearGradient(0, y0, 0, y0 + H); lg.addColorStop(0, L.col); lg.addColorStop(1, shade(L.col, -.55)); c.globalAlpha = 0.8; c.fillStyle = lg; c.fillRect(x0, y0, W, H); c.globalAlpha = 1; c.fillStyle = "rgba(255,255,255,.45)"; c.fillRect(x0, y0, W, 2); }
+  c.drawImage(tankArt(Math.round(W), Math.round(H)), x0 - 6, y0 - 16);
   for (let k = 0; k <= 5; k++) { const d = maxD * k / 5; TX(c, (P.sea ? d.toFixed(0) : d.toFixed(1)) + " m", x0 - 8, Y(d) + 4, "#8fa0bf", "right", "11px"); }
   if (!P.sea) { // three jets: faster from deeper holes (Torricelli v = √(2gh))
     [0.25, 0.5, 0.75].forEach(d => { const v = Math.sqrt(2 * g * d), y = Y(d); c.strokeStyle = L.col; c.lineWidth = 3; c.beginPath(); for (let t = 0; t < 0.5; t += 0.01) { const xx = x0 + W + v * t * 160, yy = y + 0.5 * g * t * t * 160; if (yy > h - 20) break; t ? c.lineTo(xx, yy) : c.moveTo(xx, yy); } c.stroke(); c.lineWidth = 1; });
     TX(c, "deeper hole → faster jet", x0 + W + 30, y0 + 10, "#cfd8ea", "left", "12px");
   } else { [["diver (40 m)", 40], ["submarine (150 m)", 150]].forEach(([n, d]) => { c.fillStyle = "#ffd166"; c.fillRect(x0 + W - 160, Y(d) - 4, 40, 8); TX(c, n, x0 + W - 112, Y(d) + 4, "#eef2f8", "left", "11.5px"); }); }
   // the pressure sensor: same reading whichever way it faces
-  const sy = Y(P.depth), sx = x0 + W * 0.35, fa = (P.face || 0) * Math.PI / 180; c.fillStyle = "#222"; c.beginPath(); c.arc(sx, sy, 10, 0, 6.3); c.fill(); c.strokeStyle = "#ffd166"; c.lineWidth = 3; c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + Math.cos(fa) * 18, sy + Math.sin(fa) * 18); c.stroke(); c.lineWidth = 1; c.strokeStyle = "#555"; c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx, y0 - 20); c.stroke();
+  const sy = Y(P.depth), sx = x0 + W * 0.35, fa = (P.face || 0) * Math.PI / 180; c.strokeStyle = "#555"; c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx, y0 - 20); c.stroke(); K.fx.stamp(c, K.fx.ball("#3a3f4c", 10), sx, sy); c.strokeStyle = "#ffd166"; c.lineWidth = 3; c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + Math.cos(fa) * 18, sy + Math.sin(fa) * 18); c.stroke(); c.lineWidth = 1; c.strokeStyle = "#555"; c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx, y0 - 20); c.stroke();
   for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, l = 8 + 30 * P.depth / maxD; c.strokeStyle = "rgba(255,255,255,.6)"; c.beginPath(); c.moveTo(sx + Math.cos(a) * (14 + l), sy + Math.sin(a) * (14 + l)); c.lineTo(sx + Math.cos(a) * 14, sy + Math.sin(a) * 14); c.stroke(); }
   const p = P.depth * L.rho * g / 1000;
   TX(c, `${L.name} · sensor ${P.sea ? P.depth.toFixed(0) : P.depth.toFixed(2)} m down`, 14, 26, "#eef2f8", "left", "600 15px");
@@ -1294,10 +1327,11 @@ function drawLiquid(c, w, h) {
 function drawFloat(c, w, h) {
   const L = LIQ[P.fliq], sc = 1400, sy = h * 0.45, cx = w * 0.4, s = CUBE * sc;
   const y = P.hang ? CUBE + 0.03 : fl.y;
-  c.fillStyle = L.col; c.globalAlpha = 0.7; c.fillRect(60, sy, w - 120, h - sy - 20); c.globalAlpha = 1;
+  { const lg = c.createLinearGradient(0, sy, 0, h - 20); lg.addColorStop(0, L.col); lg.addColorStop(1, shade(L.col, -.5)); c.globalAlpha = 0.75; c.fillStyle = lg; c.fillRect(60, sy, w - 120, h - sy - 20); c.globalAlpha = 1; }
   const top = sy + (y - CUBE) * sc, under = Math.max(0, Math.min(CUBE, y)), U = L.rho * g * CUBE * CUBE * under, Wt = P.frho * g * CUBE ** 3;
   if (P.hang) { c.strokeStyle = "#cfd8ea"; c.beginPath(); c.moveTo(cx, 20); c.lineTo(cx, top); c.stroke(); c.fillStyle = "#2a3448"; c.fillRect(cx - 30, 20, 60, 34); TX(c, (Wt - U).toFixed(2) + " N", cx, 43, "#7ee787", "center", "600 13px"); }
-  c.fillStyle = "#c8a070"; c.fillRect(cx - s / 2, top, s, s); c.strokeStyle = "#0b1020"; c.strokeRect(cx - s / 2, top, s, s);
+  cube(c, cx - s / 2, top, s, "#c8a070");
+  { const L2 = LIQ[P.fliq]; c.fillStyle = L2.col; c.globalAlpha = 0.35; if (top + s > sy) c.fillRect(cx - s / 2, Math.max(top, sy), s, top + s - Math.max(top, sy)); c.globalAlpha = 1; c.fillStyle = "rgba(220,240,255,.7)"; c.fillRect(60, sy, w - 120, 2); }   /* the part under water is seen through the liquid; then the bright surface line */
   const ar = (x, y1, len, col, lab) => { c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 4; c.beginPath(); c.moveTo(x, y1); c.lineTo(x, y1 + len); c.stroke(); c.beginPath(); const d = Math.sign(len); c.moveTo(x - 8, y1 + len - d * 10); c.lineTo(x + 8, y1 + len - d * 10); c.lineTo(x, y1 + len); c.fill(); c.lineWidth = 1; TX(c, lab, x + 12, y1 + len / 2, col, "left", "600 12px"); };
   const k = 9;   // pixels per newton
   ar(cx + s / 2 + 30, top + s / 2, Wt * k > 200 ? 200 : Wt * k, "#ff8a70", `weight ${Wt.toFixed(2)} N`);
@@ -1307,9 +1341,9 @@ function drawFloat(c, w, h) {
 }
 function drawSphere(c, w, h) {
   const L = LIQ[P.bliq], x0 = w * 0.18, tw = 80, y0 = 50, H = h - 80, Y = d => y0 + H * d;
-  c.fillStyle = L.col; c.globalAlpha = 0.6; c.fillRect(x0, y0, tw, H); c.globalAlpha = 1; c.strokeStyle = "#cfd8ea"; c.strokeRect(x0, y0 - 10, tw, H + 10);
+  c.fillStyle = L.col; c.globalAlpha = 0.6; c.fillRect(x0, y0, tw, H); c.globalAlpha = 1; c.drawImage(tankArt(tw, Math.round(H)), x0 - 6, y0 - 16);
   [0.4, 0.8].forEach(d => { c.strokeStyle = "#ff6b81"; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(x0 - 20, Y(d)); c.lineTo(x0 + tw + 20, Y(d)); c.stroke(); c.setLineDash([]); TX(c, `${d * 100} cm ${P.timer === "gates" ? "light gate" : "mark"}`, x0 + tw + 26, Y(d) + 4, "#ff6b81", "left", "11.5px"); });
-  const by = Y(fall.y), br = Math.max(3, P.br * 2.5); c.fillStyle = BALL[P.ball].rho > 5000 ? "#cfd4dc" : BALL[P.ball].rho > 2000 ? "#bfe8ff" : "#f0e8d0"; c.beginPath(); c.arc(x0 + tw / 2, by, br, 0, 6.3); c.fill();
+  const by = Y(fall.y), br = Math.max(3, P.br * 2.5); K.fx.stamp(c, K.fx.ball(BALL[P.ball].rho > 5000 ? "#cfd4dc" : BALL[P.ball].rho > 2000 ? "#bfe8ff" : "#f0e8d0", br, { shadow: 0 }), x0 + tw / 2, by);
   // forces to scale (relative to the weight)
   const r = P.br / 1000, Wt = BALL[P.ball].rho * 4 / 3 * Math.PI * r ** 3 * g, U = L.rho / BALL[P.ball].rho * Wt, D = dragF(fall.v, r, L), sc = 90 / Wt, ax = x0 + tw + 140;
   [["weight", Wt, "#ff8a70", 1], ["upthrust", U, "#5ad1ff", -1], ["drag", D, "#ffd166", -1]].forEach(([n, f, col, d], i) => { const x = ax + i * 90; c.strokeStyle = col; c.lineWidth = 5; c.beginPath(); c.moveTo(x, h / 2); c.lineTo(x, h / 2 + d * f * sc); c.stroke(); c.lineWidth = 1; TX(c, n, x, h / 2 + (d > 0 ? -10 : 18), col, "center", "600 12px"); });
@@ -1317,7 +1351,7 @@ function drawSphere(c, w, h) {
   TX(c, `${P.br} mm ${BALL[P.ball].name} ball in ${L.name} (η = ${L.eta} Pa s)`, 14, 26, "#eef2f8", "left", "600 15px");
   TX(c, `speed ${(fall.v * 100).toFixed(2)} cm/s · terminal ${(fall.vt * 100).toFixed(2)} cm/s${fall.vm ? ` · timed ${(fall.vm * 100).toFixed(2)} cm/s` : ""}`, 14, 48, "#ffd166", "left", "600 13px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ density: drawDensity, pressure: drawPressure, liquid: drawLiquid, float: drawFloat, sphere: drawSphere })[P.view](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(bgArt(w, h), 0, 0, w, h); ({ density: drawDensity, pressure: drawPressure, liquid: drawLiquid, float: drawFloat, sphere: drawSphere })[P.view](c, w, h); K.fx.vignette(c, w, h); }
 
 // ---------------- Charts and readings ----------------
 function charts() {

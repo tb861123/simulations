@@ -152,18 +152,38 @@ const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
 function arrow(c, x, y, dx, dy, col, lab) { const L = Math.hypot(dx, dy); if (L < 2) return; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x + dx, y + dy); c.stroke(); const a = Math.atan2(dy, dx); c.beginPath(); c.moveTo(x + dx, y + dy); c.lineTo(x + dx - 10 * Math.cos(a - 0.4), y + dy - 10 * Math.sin(a - 0.4)); c.lineTo(x + dx - 10 * Math.cos(a + 0.4), y + dy - 10 * Math.sin(a + 0.4)); c.fill(); if (lab) TX(c, lab, x + dx + 6 * Math.cos(a), y + dy + 6 * Math.sin(a) + 4, col, "left", "600 12px"); }
 const slow = () => Math.min(1, 2.5 / Math.max(P.w, 0.1));                    // slow very fast motion on screen
+/* ---- Artwork (look only: nothing here changes the physics) ----
+   Balls are shaded K.fx.ball sprites; the cars, the track and the support are painted once with K.fx.sprite and
+   stamped with drawImage each frame. */
+const bgArt = (w, h) => K.fx.sprite(`cm-bg${w}x${h}`, w, h, (g) => { const b = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w * .7); b.addColorStop(0, "#141d35"); b.addColorStop(1, "#080c18"); g.fillStyle = b; g.fillRect(0, 0, w, h); });
+// the car from behind: body, rear window, lights and two tyres
+const rearCarArt = () => K.fx.sprite("cm-rear", 68, 48, (g) => {
+  const b = g.createLinearGradient(0, 8, 0, 40); b.addColorStop(0, "#ffb39f"); b.addColorStop(.5, "#ff8a70"); b.addColorStop(1, "#9c4a37"); g.fillStyle = b; g.beginPath(); g.moveTo(6, 40); g.lineTo(6, 24); g.quadraticCurveTo(10, 8, 22, 6); g.lineTo(46, 6); g.quadraticCurveTo(58, 8, 62, 24); g.lineTo(62, 40); g.fill();
+  const gl = g.createLinearGradient(0, 9, 0, 22); gl.addColorStop(0, "#cfe8ff"); gl.addColorStop(1, "#4d7698"); g.fillStyle = gl; g.beginPath(); g.moveTo(14, 22); g.quadraticCurveTo(16, 10, 24, 9); g.lineTo(44, 9); g.quadraticCurveTo(52, 10, 54, 22); g.fill();
+  g.fillStyle = "#ff3b3b"; g.fillRect(8, 26, 10, 5); g.fillRect(50, 26, 10, 5); g.fillStyle = "#e8e2d6"; g.fillRect(27, 30, 14, 5);
+  g.fillStyle = "#15171c"; g.beginPath(); g.roundRect(9, 38, 12, 10, 2); g.roundRect(47, 38, 12, 10, 2); g.fill();
+});
+// the car from above, nose up
+const topCarArt = () => K.fx.sprite("cm-top", 16, 24, (g) => { const b = g.createLinearGradient(0, 0, 16, 0); b.addColorStop(0, "#9c4a37"); b.addColorStop(.4, "#ffb39f"); b.addColorStop(1, "#9c4a37"); g.fillStyle = b; g.beginPath(); g.roundRect(1, 1, 14, 22, 4); g.fill(); g.fillStyle = "rgba(30,40,60,.8)"; g.fillRect(3, 5, 10, 4); g.fillRect(3.5, 16, 9, 3); g.fillStyle = "#fff2b0"; g.fillRect(2, 0.5, 3, 1.5); g.fillRect(11, 0.5, 3, 1.5); });
+// a ring of road seen from above: tarmac with a kerb either side and a dashed centre line
+const trackArt = (R) => K.fx.sprite("cm-track" + Math.round(R), 2 * R + 28, 2 * R + 28, (g) => { const c0 = R + 14;
+  g.strokeStyle = "#2f7d3a"; g.lineWidth = 26; g.beginPath(); g.arc(c0, c0, R, 0, 6.3); g.stroke();
+  g.strokeStyle = "#353a46"; g.lineWidth = 20; g.beginPath(); g.arc(c0, c0, R, 0, 6.3); g.stroke();
+  g.lineWidth = 2; g.setLineDash([5, 5]); g.strokeStyle = "rgba(220,70,70,.8)"; for (const r of [R - 10, R + 10]) { g.beginPath(); g.arc(c0, c0, r, 0, 6.3); g.stroke(); } g.lineDashOffset = 5; g.strokeStyle = "rgba(240,240,240,.8)"; for (const r of [R - 10, R + 10]) { g.beginPath(); g.arc(c0, c0, r, 0, 6.3); g.stroke(); }
+  g.lineDashOffset = 0; g.setLineDash([6, 8]); g.lineWidth = 1; g.strokeStyle = "rgba(255,230,150,.6)"; g.beginPath(); g.arc(c0, c0, R, 0, 6.3); g.stroke(); });
+const supportArt = () => K.fx.sprite("cm-support", 84, 14, (g) => { const m = g.createLinearGradient(0, 2, 0, 12); m.addColorStop(0, "#c3cbdb"); m.addColorStop(.4, "#7c869c"); m.addColorStop(1, "#3c4458"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 2, 80, 10, 3); g.fill(); });
 function drawString(c, w, h) {
   const cx = w / 2, cy = h / 2, sc = Math.min(w, h) * 0.38 / Math.max(P.r, 1), R = P.r * sc, rot = P.frame === "rot" && !snapped, a = rot ? -Math.PI / 2 : ang;
   c.strokeStyle = "#3a4560"; c.setLineDash([5, 5]); c.beginPath(); c.arc(cx, cy, R, 0, 6.3); c.stroke(); c.setLineDash([]);
-  c.fillStyle = "#56607a"; c.beginPath(); c.arc(cx, cy, 6, 0, 6.3); c.fill();
-  if (!rot) { c.strokeStyle = "rgba(111,177,255,0.4)"; c.beginPath(); trail.forEach((p, i) => i ? c.lineTo(cx + p[0] * sc, cy - p[1] * sc) : c.moveTo(cx + p[0] * sc, cy - p[1] * sc)); c.stroke(); }
+  K.fx.stamp(c, K.fx.ball("#8a94aa", 6), cx, cy);                                                           // the peg at the centre
+  if (!rot) K.fx.fadePath(c, trail.map(p => [cx + p[0] * sc, cy - p[1] * sc]), "#6fb1ff", { width: 2.5, from: 0.02, to: 0.6 });   // a fading trail
   let bx, by;
   if (snapped) { bx = cx + snapped.x * sc; by = cy - snapped.y * sc; c.strokeStyle = "#ff5d6c"; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + (snapped.x0 ?? snapped.x) * sc * 0.4, cy - (snapped.y0 ?? snapped.y) * sc * 0.4); c.stroke(); c.setLineDash([]); TX(c, "string snapped: the ball carries on along the tangent", 20, 50, "#ff5d6c", "left", "600 13px"); arrow(c, bx, by, snapped.vx / (P.w * P.r) * 60, -snapped.vy / (P.w * P.r) * 60, "#6fb1ff", "v"); }
   else { bx = cx + R * Math.cos(a); by = cy - R * Math.sin(a); c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.beginPath(); c.moveTo(cx, cy); c.lineTo(bx, by); c.stroke();
     if (!rot) arrow(c, bx, by, -Math.sin(a) * 60, -Math.cos(a) * 60, "#6fb1ff", "v");
     arrow(c, bx, by, (cx - bx) / R * 55, (cy - by) / R * 55, "#ff8a70", "F, a");
     if (rot) arrow(c, bx, by, -(cx - bx) / R * 55, -(cy - by) / R * 55, "#c9a0ff", "centrifugal (not a real force)"); }
-  c.fillStyle = "#ffd166"; c.beginPath(); c.arc(bx, by, 8 + 4 * Math.cbrt(P.m), 0, 6.3); c.fill();
+  K.fx.stamp(c, K.fx.ball("#ffd166", 8 + 4 * Math.cbrt(P.m)), bx, by);
   c.fillStyle = "#eef2f8"; c.fillRect(20, h - 30, sc * 0.5, 3); TX(c, "0.5 m", 20, h - 36, "#eef2f8", "left", "11px");
   TX(c, "seen from above", 20, 26, "#eef2f8", "left", "600 13px"); if (slow() < 1) TX(c, `slowed × ${slow().toFixed(2)} on screen`, w - 20, 26, "#7d8aa5", "right", "11px");
   if (rot) TX(c, "rotating frame: the ball looks still, so an outward 'centrifugal force' seems to balance the tension", 20, 70, "#c9a0ff", "left", "12px");
@@ -172,8 +192,11 @@ function drawBank(c, w, h) {
   const L = bankLimits(P.br, P.bth, P.mu), f = bankForces(P.br, P.bth, P.bv), th = P.bth * D2R;
   // cross-section on the left
   const ox = w * 0.27, oy = h * 0.62, len = Math.min(w * 0.4, 300);
-  c.strokeStyle = "#7d8aa5"; c.lineWidth = 6; c.beginPath(); c.moveTo(ox - len / 2 * Math.cos(th), oy + len / 2 * Math.sin(th)); c.lineTo(ox + len / 2 * Math.cos(th), oy - len / 2 * Math.sin(th)); c.stroke();
-  c.save(); c.translate(ox, oy); c.rotate(-th); c.fillStyle = "#ff8a70"; c.fillRect(-30, -28, 60, 24); c.fillStyle = "#222"; c.beginPath(); c.arc(-18, -4, 6, 0, 6.3); c.arc(18, -4, 6, 0, 6.3); c.fill(); c.restore();
+  // the banked road in cross-section: an embankment of earth under a tarmac surface
+  { const xa = ox - len / 2 * Math.cos(th), ya = oy + len / 2 * Math.sin(th), xb = ox + len / 2 * Math.cos(th), yb = oy - len / 2 * Math.sin(th), base = Math.max(ya, yb) + 30;
+    const e = c.createLinearGradient(0, yb, 0, base); e.addColorStop(0, "#4a3c2e"); e.addColorStop(1, "#231b14"); c.fillStyle = e; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, yb); c.lineTo(xb, base); c.lineTo(xa, base); c.fill();
+    c.strokeStyle = "#3a3f4c"; c.lineWidth = 7; c.beginPath(); c.moveTo(xa, ya); c.lineTo(xb, yb); c.stroke(); c.strokeStyle = "rgba(255,255,255,.25)"; c.lineWidth = 1; c.beginPath(); c.moveTo(xa, ya - 3.5); c.lineTo(xb, yb - 3.5); c.stroke(); }
+  c.save(); c.translate(ox, oy); c.rotate(-th); c.drawImage(rearCarArt(), -24, -33, 48, 34); c.restore();   // the car seen from behind
   const sc = 7, cxp = ox - 16 * Math.sin(th), cyp = oy - 16 * Math.cos(th);
   arrow(c, cxp, cyp, 0, G * sc, "#aab6cc", "W");
   arrow(c, cxp, cyp, -Math.sin(th) * f.N * sc, -Math.cos(th) * f.N * sc, "#6fb1ff", "N");
@@ -183,10 +206,10 @@ function drawBank(c, w, h) {
   TX(c, "← centre of the bend", ox - len / 2, oy + 60, "#7d8aa5", "left", "11px"); TX(c, `${P.bth}° bank`, ox + len / 2 - 40, oy + 30, "#aab6cc", "left", "12px");
   // top view on the right: the car goes round; it drifts out (too fast) or slides in (too slow)
   const tx = w * 0.72, ty = h * 0.45, R0 = Math.min(w * 0.18, h * 0.32);
-  c.strokeStyle = "#3a4560"; c.lineWidth = 18; c.beginPath(); c.arc(tx, ty, R0, 0, 6.3); c.stroke(); c.lineWidth = 1;
+  c.drawImage(trackArt(R0), tx - R0 - 14, ty - R0 - 14);
   if (!car) car = { a: 0, R: R0, out: 0 };
   const status = P.bv > L.vmax ? "skidding outwards: not enough grip" : P.bv < L.vmin ? "sliding down the bank: too slow" : "safe: friction can supply the difference";
-  const cx = tx + car.R * Math.cos(car.a), cy = ty - car.R * Math.sin(car.a); c.fillStyle = "#ff8a70"; c.beginPath(); c.arc(cx, cy, 8, 0, 6.3); c.fill();
+  const cx = tx + car.R * Math.cos(car.a), cy = ty - car.R * Math.sin(car.a); c.save(); c.translate(cx, cy); c.rotate(-car.a); c.drawImage(topCarArt(), -8, -12, 16, 24); c.restore();   // a car seen from above, pointing along the road
   TX(c, "top view", tx - R0 - 30, ty - R0 + 10, "#eef2f8", "center", "600 12px"); TX(c, status, tx, ty + R0 + 40, P.bv > L.vmax || P.bv < L.vmin ? "#ff5d6c" : "#7fe3a0", "center", "600 13px");
   TX(c, "cross-section (forces per kg, to scale)", 20, 26, "#eef2f8", "left", "600 13px");
 }
@@ -198,7 +221,7 @@ function drawLoop(c, w, h) {
   if (!loop) loop = { th: 0, w: vb / r, slack: false, x: 0, y: -r, vx: vb, vy: 0, done: false, max: 0 };
   const bx = cx + loop.x * sc, by = cy - loop.y * sc;
   c.strokeStyle = loop.slack ? "#ff5d6c" : "#c9d3e6"; c.setLineDash(loop.slack ? [4, 4] : []); c.lineWidth = 2; c.beginPath(); c.moveTo(cx, cy); c.lineTo(bx, by); c.stroke(); c.setLineDash([]);
-  c.fillStyle = "#ffd166"; c.beginPath(); c.arc(bx, by, 10, 0, 6.3); c.fill();
+  K.fx.stamp(c, K.fx.ball("#ffd166", 10), bx, by);
   if (!loop.slack) { const v = loop.w * r, T = P.lm * v * v / r + P.lm * G * Math.cos(loop.th); arrow(c, bx, by, (cx - bx) / (r * sc) * Math.max(0, T) * 40 / (P.lm * G), (cy - by) / (r * sc) * Math.max(0, T) * 40 / (P.lm * G), "#ff8a70", "T"); }
   arrow(c, bx, by, 0, 40, "#aab6cc", "mg");
   TX(c, "green: string taut · red: string would be slack · grey: never reached", 20, 26, "#aab6cc", "left", "12px");
@@ -208,9 +231,9 @@ function drawCone(c, w, h) {
   const L = P.cL, th = P.cth * D2R, sc = Math.min(w * 0.35, h * 0.6) / L, px = w * 0.4, py = 60, r = L * Math.sin(th), hh = L * Math.cos(th);
   const ex = r * sc, ey = r * sc * 0.28, bx = px + ex * Math.cos(cone), by = py + hh * sc + ey * Math.sin(cone);
   c.strokeStyle = "#3a4560"; c.setLineDash([5, 5]); c.beginPath(); c.ellipse(px, py + hh * sc, ex, ey, 0, 0, 6.3); c.stroke(); c.beginPath(); c.moveTo(px, py); c.lineTo(px, py + hh * sc); c.stroke(); c.setLineDash([]);
-  c.fillStyle = "#56607a"; c.fillRect(px - 40, py - 10, 80, 10);
+  c.drawImage(supportArt(), px - 42, py - 12, 84, 14);
   c.strokeStyle = "#c9d3e6"; c.lineWidth = 2; c.beginPath(); c.moveTo(px, py); c.lineTo(bx, by); c.stroke();
-  c.fillStyle = "#ffd166"; c.beginPath(); c.arc(bx, by, 8 + 6 * Math.cbrt(P.cm), 0, 6.3); c.fill();
+  K.fx.stamp(c, K.fx.ball("#ffd166", 8 + 6 * Math.cbrt(P.cm)), bx, by);
   const Tn = P.cm * G / Math.cos(th), s = 55 / (P.cm * G);
   arrow(c, bx, by, (px - bx) / (L * sc) * Tn * s, (py - by) / (L * sc) * Tn * s, "#6fb1ff", "tension");
   arrow(c, bx, by, 0, P.cm * G * s, "#aab6cc", "mg");
@@ -218,7 +241,7 @@ function drawCone(c, w, h) {
   TX(c, `h = L cos θ = ${hh.toFixed(2)} m`, px + 8, py + hh * sc / 2, "#7d8aa5", "left", "11px"); TX(c, `r = ${r.toFixed(2)} m`, px + ex / 2, py + hh * sc + 16, "#7d8aa5", "center", "11px");
   TX(c, "side view (in perspective)", 20, 26, "#eef2f8", "left", "600 13px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ string: drawString, bank: drawBank, loop: drawLoop, cone: drawCone })[P.mode](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.drawImage(bgArt(w, h), 0, 0, w, h); ({ string: drawString, bank: drawBank, loop: drawLoop, cone: drawCone })[P.mode](c, w, h); K.fx.vignette(c, w, h); }
 
 // ---------------- Charts and readouts ----------------
 function charts() {
