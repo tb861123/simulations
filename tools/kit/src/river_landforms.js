@@ -202,48 +202,76 @@ function stepFall(dt) { const yrs = 20 * dt * P.speed; F.t += yrs; F.u += underc
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
 const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// ---------------- Artwork helpers (look only: none of this changes the model) ----------------
+// Scenery that does not move is painted ONCE with K.fx.sprite (cached by size) and copied each frame.
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+// grassy ground: lit green at the top, darker soil below
+function groundFill(c, y0, y1) { const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, "#3d6a3f"); g.addColorStop(0.25, "#2a4a2e"); g.addColorStop(1, "#1a2a1c"); return g; }
+function waterFill(c, y0, y1) { const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, "#5a9be8"); g.addColorStop(1, "#1f4f9a"); return g; }
+function sky(c, w, h) { c.drawImage(K.fx.sprite("rl-sky|" + w + "|" + h, w, h, g => { const s = g.createLinearGradient(0, 0, 0, h); s.addColorStop(0, "#0a1226"); s.addColorStop(1, "#15223c"); g.fillStyle = s; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 120; i++) { g.fillStyle = `rgba(220,230,255,${(0.15 + 0.5 * hash(i)).toFixed(2)})`; g.fillRect(hash(i * 3) * w, hash(i * 7) * h * 0.4, 1, 1); } }), 0, 0, w, h); }
+function tree(c, x, y, s) { c.fillStyle = "#3b2a1c"; c.fillRect(x - s * 0.08, y - s * 0.5, s * 0.16, s * 0.5); K.fx.stamp(c, K.fx.ball("#2f7d3c", s * 0.45, { shadow: 0 }), x, y - s * 0.75); }
 function drawProfile(c, w, h) {
   const Rv = R(), s = site(P.x, Rv, P.flow), x0 = 60, x1 = w - 30, y0 = 50, ph = h * 0.3;
+  sky(c, w, h);
   // long profile
-  c.fillStyle = "#26402c"; c.beginPath(); c.moveTo(x0, y0 + ph); for (let i = 0; i <= 200; i++) { const x = Rv.L * i / 200; c.lineTo(x0 + (x1 - x0) * x / Rv.L, y0 + ph - ph * zAt(x, Rv) / (Rv.z0 + 20)); } c.lineTo(x1, y0 + ph); c.fill();
-  c.strokeStyle = "#5ad1ff"; c.lineWidth = 2.5; c.beginPath(); for (let i = 0; i <= 200; i++) { const x = Rv.L * i / 200, X = x0 + (x1 - x0) * x / Rv.L, Y = y0 + ph - ph * zAt(x, Rv) / (Rv.z0 + 20); i ? c.lineTo(X, Y) : c.moveTo(X, Y); } c.stroke(); c.lineWidth = 1;
-  const hx = x0 + (x1 - x0) * Rv.hard / Rv.L; c.fillStyle = "#8a7a6a"; c.fillRect(hx - 3, y0 + ph - ph * zAt(Rv.hard - 0.3, Rv) / (Rv.z0 + 20) - 4, 6, 30); TX(c, P.river === "tees" ? "High Force (hard dolerite)" : "waterfall (hard rock band)", hx + 8, y0 + ph - ph * zAt(Rv.hard, Rv) / (Rv.z0 + 20) - 10, "#d9c8b0", "left", "11px");
+  c.fillStyle = groundFill(c, y0, y0 + ph); c.beginPath(); c.moveTo(x0, y0 + ph); for (let i = 0; i <= 200; i++) { const x = Rv.L * i / 200; c.lineTo(x0 + (x1 - x0) * x / Rv.L, y0 + ph - ph * zAt(x, Rv) / (Rv.z0 + 20)); } c.lineTo(x1, y0 + ph); c.fill();
+  c.strokeStyle = "rgba(90,209,255,0.25)"; c.lineWidth = 7; c.lineJoin = "round"; c.beginPath(); for (let i = 0; i <= 200; i++) { const x = Rv.L * i / 200, X = x0 + (x1 - x0) * x / Rv.L, Y = y0 + ph - ph * zAt(x, Rv) / (Rv.z0 + 20); i ? c.lineTo(X, Y) : c.moveTo(X, Y); } c.stroke();
+  c.strokeStyle = "#5ad1ff"; c.lineWidth = 2.5; c.stroke(); c.lineWidth = 1;
+  const hx = x0 + (x1 - x0) * Rv.hard / Rv.L; c.fillStyle = "#8a7a6a"; c.fillRect(hx - 3, y0 + ph - ph * zAt(Rv.hard - 0.3, Rv) / (Rv.z0 + 20) - 4, 6, 30); K.fx.stamp(c, K.fx.glow("#cfe8ff", 3), hx, y0 + ph - ph * zAt(Rv.hard, Rv) / (Rv.z0 + 20) + 6, 0.8); TX(c, P.river === "tees" ? "High Force (hard dolerite)" : "waterfall (hard rock band)", hx + 8, y0 + ph - ph * zAt(Rv.hard, Rv) / (Rv.z0 + 20) - 10, "#d9c8b0", "left", "11px");
   [[0.15, "upper course"], [0.5, "middle course"], [0.85, "lower course"]].forEach(([f, t]) => TX(c, t, x0 + (x1 - x0) * f, y0 + ph + 16, "#8fa0bf", "center", "11.5px"));
-  const mx = x0 + (x1 - x0) * P.x / Rv.L, my = y0 + ph - ph * s.z / (Rv.z0 + 20); c.fillStyle = "#ffd166"; c.beginPath(); c.arc(mx, my, 6, 0, 6.3); c.fill(); TX(c, `${P.x.toFixed(1)} km, ${s.z.toFixed(0)} m above sea level`, Math.min(mx + 10, x1 - 170), my - 10, "#ffd166", "left", "600 11.5px");
+  const mx = x0 + (x1 - x0) * P.x / Rv.L, my = y0 + ph - ph * s.z / (Rv.z0 + 20); K.fx.stamp(c, K.fx.glow("#ffd166", 5), mx, my); TX(c, `${P.x.toFixed(1)} km, ${s.z.toFixed(0)} m above sea level`, Math.min(mx + 10, x1 - 170), my - 10, "#ffd166", "left", "600 11.5px");
   TX(c, `Long profile of the ${Rv.name} (height against distance)`, x0, y0 - 14, "#eef2f8", "left", "600 13px");
   // valley cross-section: V-shaped upstream, flood plain downstream
   const cy = y0 + ph + 50, chh = h - cy - 20, vx0 = x0, vx1 = (x0 + x1) / 2 - 20, fr = Math.min(1, P.x / Rv.L * 1.5), floor = (vx1 - vx0) * (0.04 + 0.8 * fr), mid = (vx0 + vx1) / 2;
   TX(c, "Valley cross-section (not to scale)", vx0, cy, "#eef2f8", "left", "600 12.5px");
-  c.fillStyle = "#26402c"; c.beginPath(); c.moveTo(vx0, cy + 14); c.lineTo(mid - floor / 2, cy + chh - 20); c.lineTo(mid + floor / 2, cy + chh - 20); c.lineTo(vx1, cy + 14 + (1 - fr) * 6); c.lineTo(vx1, cy + chh); c.lineTo(vx0, cy + chh); c.fill();
-  const cw = Math.max(6, Math.min(floor * 0.3, 8 + s.w)); c.fillStyle = "#3a7bd5"; c.fillRect(mid - cw / 2, cy + chh - 24, cw, 6);
+  c.fillStyle = groundFill(c, cy + 14, cy + chh); c.beginPath(); c.moveTo(vx0, cy + 14); c.lineTo(mid - floor / 2, cy + chh - 20); c.lineTo(mid + floor / 2, cy + chh - 20); c.lineTo(vx1, cy + 14 + (1 - fr) * 6); c.lineTo(vx1, cy + chh); c.lineTo(vx0, cy + chh); c.fill();
+  // the lit edge of the valley sides, then rock layers showing through the slopes
+  c.strokeStyle = "#5e9a48"; c.lineWidth = 2.5; c.beginPath(); c.moveTo(vx0, cy + 14); c.lineTo(mid - floor / 2, cy + chh - 20); c.lineTo(mid + floor / 2, cy + chh - 20); c.lineTo(vx1, cy + 14 + (1 - fr) * 6); c.stroke(); c.lineWidth = 1;
+  c.save(); c.beginPath(); c.moveTo(vx0, cy + 14); c.lineTo(mid - floor / 2, cy + chh - 20); c.lineTo(mid + floor / 2, cy + chh - 20); c.lineTo(vx1, cy + 14 + (1 - fr) * 6); c.lineTo(vx1, cy + chh); c.lineTo(vx0, cy + chh); c.clip();
+  c.strokeStyle = "rgba(0,0,0,0.22)"; for (let k = 1; k < 6; k++) { const yy = cy + 14 + k * (chh - 34) / 6; c.beginPath(); c.moveTo(vx0, yy); c.lineTo(vx1, yy); c.stroke(); } c.restore();
+  const cw = Math.max(6, Math.min(floor * 0.3, 8 + s.w)); c.fillStyle = waterFill(c, cy + chh - 24, cy + chh - 18); c.fillRect(mid - cw / 2, cy + chh - 24, cw, 6);
   if (fr > 0.5) { c.fillStyle = "#3a5a3c"; c.fillRect(mid - cw / 2 - 10, cy + chh - 25, 10, 5); c.fillRect(mid + cw / 2, cy + chh - 25, 10, 5); TX(c, "levees", mid, cy + chh - 30, "#9bd39b", "center", "10.5px"); TX(c, "flood plain", mid - floor / 2 + 30, cy + chh - 6, "#9bd39b", "center", "10.5px"); } else TX(c, fr < 0.2 ? "steep V-shaped valley, interlocking spurs" : "valley widening", mid, cy + 30, "#9bd39b", "center", "10.5px");
   // channel cross-section to scale
   const ax0 = (x0 + x1) / 2 + 20, ax1 = x1, sc = Math.min((ax1 - ax0 - 60) / s.w, (chh - 90) / s.d), bx = (ax0 + ax1) / 2, by = cy + 30, bw = s.w * sc, bd = s.d * sc;
   TX(c, `Channel cross-section (to scale: 1 m = ${sc.toFixed(0)} px)`, ax0, cy, "#eef2f8", "left", "600 12.5px");
-  c.fillStyle = "#3a2e22"; c.fillRect(ax0, by, ax1 - ax0, bd + 30); c.fillStyle = "#0b1020"; c.fillRect(bx - bw / 2, by, bw, bd); c.fillStyle = "#3a7bd5"; c.fillRect(bx - bw / 2, by, bw, bd);
+  { const g = c.createLinearGradient(0, by, 0, by + bd + 30); g.addColorStop(0, "#5a4632"); g.addColorStop(1, "#2a2016"); c.fillStyle = g; } c.fillRect(ax0, by, ax1 - ax0, bd + 30);
+  c.fillStyle = "#5e9a48"; c.fillRect(ax0, by - 2, ax1 - ax0, 3); c.fillStyle = "#0b1020"; c.fillRect(bx - bw / 2, by, bw, bd); c.fillStyle = waterFill(c, by, by + bd); c.fillRect(bx - bw / 2, by, bw, bd);
+  c.fillStyle = "rgba(255,255,255,0.35)"; c.fillRect(bx - bw / 2, by, bw, 1.5);
   // bed load to scale (circles)
-  const pr = Math.max(1.2, s.D / 1000 * sc / 2); c.fillStyle = "#b8a68a"; for (let i = 0; i < Math.min(60, bw / (2 * pr)); i++) { c.beginPath(); c.arc(bx - bw / 2 + pr + i * 2 * pr, by + bd - pr, pr, 0, 6.3); c.fill(); }
+  const pr = Math.max(1.2, s.D / 1000 * sc / 2); const pb = K.fx.ball("#b8a68a", pr, { shadow: 0 }); for (let i = 0; i < Math.min(60, bw / (2 * pr)); i++) K.fx.stamp(c, pb, bx - bw / 2 + pr + i * 2 * pr, by + bd - pr);
   TX(c, `${s.w.toFixed(1)} m wide`, bx, by - 6, "#cfd8ea", "center", "11px"); TX(c, `${s.d.toFixed(2)} m deep`, bx, by + bd + 18, "#cfd8ea", "center", "11px");
   const moves = s.v * 100 > Ve(s.D); TX(c, `bed load ${s.D.toFixed(s.D < 10 ? 1 : 0)} mm: ${moves ? "this flow can move it" : "too big to move at this flow"}`, ax0, by + bd + 40, moves ? "#7ee787" : "#ff8a70", "left", "11.5px");
 }
 function drawFlume(c, w, h) {
   const v = flumeVel(), x0 = 40, x1 = w - 40, bed = h * 0.78, top = h * 0.12;
-  c.fillStyle = "#123056"; c.fillRect(x0, top, x1 - x0, bed - top); c.fillStyle = "#3a2e22"; c.fillRect(x0, bed, x1 - x0, h - bed - 10);
+  sky(c, w, h);
+  // the flume: water darkening with depth over a bed of sand and gravel (the bed texture is painted once)
+  { const g = c.createLinearGradient(0, top, 0, bed); g.addColorStop(0, "#1f4f86"); g.addColorStop(1, "#0d2a4c"); c.fillStyle = g; } c.fillRect(x0, top, x1 - x0, bed - top);
+  c.drawImage(K.fx.sprite("rl-bed|" + (x1 - x0) + "|" + Math.round(h - bed - 10), x1 - x0, h - bed - 10, (g, W, H) => { const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "#5a4632"); gr.addColorStop(1, "#2a2016"); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(${hash(i) > 0.5 ? "255,240,210" : "0,0,0"},${(0.08 + 0.12 * hash(i + 5)).toFixed(2)})`; g.beginPath(); g.arc(hash(i * 3) * W, hash(i * 7) * H, 0.8 + 2.2 * hash(i * 11), 0, 6.3); g.fill(); } }), x0, bed, x1 - x0, h - bed - 10);
+  c.fillStyle = "rgba(200,230,255,0.5)"; c.fillRect(x0, top, x1 - x0, 2); c.strokeStyle = "rgba(255,255,255,0.25)"; c.strokeRect(x0 + 0.5, top + 0.5, x1 - x0 - 1, h - top - 11);
   // flow arrows
   c.strokeStyle = "rgba(160,200,255,.35)"; for (let k = 0; k < 7; k++) { const yy = top + (bed - top) * (k + 0.5) / 7, off = (performance.now() / 1000 * v * 2) % 80; for (let x = x0 - 80 + off; x < x1; x += 80) { c.beginPath(); c.moveTo(x, yy); c.lineTo(x + 14 + v / 20, yy); c.stroke(); } }
   const col = { rest: "#8a7a6a", trac: "#ffd166", salt: "#ff8a70", susp: "#7ee787" };
-  for (const p of grains) { const r = Math.max(1.5, Math.min(26, 2 + 4.2 * Math.log10(p.D / 0.002))), X = x0 + (x1 - x0) * p.x, Y = bed - r - p.y * (bed - top - 2 * r); c.fillStyle = col[p.st]; c.beginPath(); c.arc(X, Y, r, 0, 6.3); c.fill(); }
+  for (const p of grains) { const r = Math.max(1.5, Math.min(26, 2 + 4.2 * Math.log10(p.D / 0.002))), X = x0 + (x1 - x0) * p.x, Y = bed - r - p.y * (bed - top - 2 * r); K.fx.stamp(c, K.fx.ball(col[p.st], r, { shadow: p.st === "rest" ? 0.35 : 0 }), X, Y); }
   TX(c, `water velocity ${v.toFixed(0)} cm/s${P.flood ? " (flood)" : ""} → flowing to the right`, x0, top - 12, "#eef2f8", "left", "600 13px");
   [["at rest", "rest"], ["traction (rolling)", "trac"], ["saltation (bouncing)", "salt"], ["suspension", "susp"]].forEach(([t, k], i) => { c.fillStyle = col[k]; c.beginPath(); c.arc(x0 + 10 + i * 170, h - 22, 6, 0, 6.3); c.fill(); TX(c, t + ": " + grains.filter(p => p.st === k).length, x0 + 22 + i * 170, h - 18, "#cfd8ea", "left", "11.5px"); });
   TX(c, "grain sizes drawn on a log scale: clay is really 200 000 times smaller than a boulder", x1, top - 12, "#8fa0bf", "right", "11px");
 }
 function drawMeander(c, w, h) {
   const sx = w / 1000, sy = (h - 40) / 600, wPx = P.width * 0.6;
-  c.fillStyle = "#26402c"; c.fillRect(0, 0, w, h);
+  // the flood plain: patchy fields, hedges and copses, painted once per size and copied each frame
+  c.drawImage(K.fx.sprite("rl-plain|" + w + "|" + h, w, h, g => { g.fillStyle = "#26402c"; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 140; i++) { const x = hash(i) * w, y = hash(i + 40) * h, fw = 40 + 60 * hash(i + 80), fh = 30 + 40 * hash(i + 120), a = (hash(i + 9) - 0.5) * 0.4; g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = `hsl(${95 + 25 * hash(i + 3)},${28 + 14 * hash(i + 4)}%,${16 + 9 * hash(i + 6)}%)`; g.fillRect(-fw / 2, -fh / 2, fw, fh); g.strokeStyle = "rgba(20,40,20,0.7)"; g.lineWidth = 2; g.strokeRect(-fw / 2, -fh / 2, fw, fh); g.restore(); }
+    for (let i = 0; i < 90; i++) K.fx.stamp(g, K.fx.ball(hash(i) > 0.5 ? "#2c6a32" : "#36763a", 3 + 3 * hash(i + 2)), hash(i * 5) * w, hash(i * 9) * h);
+  }), 0, 0, w, h);
   for (const o of M.oxbows) { c.strokeStyle = o.age < 600 ? `rgba(90,160,230,${1 - o.age / 900})` : `rgba(120,150,90,${1 - o.age / 1500})`; c.lineWidth = wPx * sx; c.lineCap = "round"; c.beginPath(); o.pts.forEach(([x, y], i) => i ? c.lineTo(x * sx, 20 + y * sy) : c.moveTo(x * sx, 20 + y * sy)); c.stroke(); }
   // point bars (sand) on the inside of bends: draw a wider pale band first, then the water
   c.strokeStyle = "#d9c79a"; c.lineWidth = wPx * sx * 1.7; c.beginPath(); M.pts.forEach(([x, y], i) => i ? c.lineTo(x * sx, 20 + y * sy) : c.moveTo(x * sx, 20 + y * sy)); c.stroke();
-  c.strokeStyle = "#3a7bd5"; c.lineWidth = wPx * sx; c.beginPath(); M.pts.forEach(([x, y], i) => i ? c.lineTo(x * sx, 20 + y * sy) : c.moveTo(x * sx, 20 + y * sy)); c.stroke(); c.lineWidth = 1; c.lineCap = "butt";
+  c.strokeStyle = "#2d66b8"; c.lineWidth = wPx * sx; c.lineJoin = "round"; c.beginPath(); M.pts.forEach(([x, y], i) => i ? c.lineTo(x * sx, 20 + y * sy) : c.moveTo(x * sx, 20 + y * sy)); c.stroke();
+  c.strokeStyle = "rgba(140,190,255,0.45)"; c.lineWidth = Math.max(1, wPx * sx * 0.35); c.stroke(); c.lineWidth = 1; c.lineCap = "butt";   // a lighter thread of faster water down the middle
+  K.fx.vignette(c, w, h, 0.35);
   TX(c, `${M.t.toFixed(0)} years · sinuosity ${sinuosity(M.pts).toFixed(2)} · ${M.cutoffs.length} cut-off${M.cutoffs.length === 1 ? "" : "s"} · river flows left to right`, 14, 16, "#eef2f8", "left", "600 13px");
   TX(c, "blue loops: oxbow lakes (fading green: filled-in meander scars) · pale edges: point bars and beaches", 14, h - 8, "#cfe8cf", "left", "11px");
 }
@@ -251,17 +279,25 @@ function drawFall(c, w, h) {
   // the lip of the waterfall stays at the same place on screen; the gorge it has left behind stretches downstream (right)
   const f = FALLS[P.fall], sc = Math.min(6, (h * 0.55) / (F.h + F.ct + 10)), base = h * 0.74, lx = w * 0.5;
   const topY = base - F.h * sc, capB = topY + F.ct * sc, uc = F.u * sc, sheet = 10 + Math.sqrt(P.Q) * 0.25;
-  c.fillStyle = "#6b5a48"; c.fillRect(0, capB, lx - uc, base - capB); c.fillRect(0, base, w, h - base);                 // soft rock, undercut
-  c.fillStyle = "#9a9aa8"; c.fillRect(0, topY, lx, F.ct * sc);                                                           // hard cap rock (overhang)
-  c.fillStyle = "#3a7bd5"; c.fillRect(0, topY - 6, lx, 6); c.globalAlpha = 0.8; c.fillRect(lx, topY - 4, sheet, base - topY + 4); c.globalAlpha = 1;
+  sky(c, w, h);
+  for (let k = 0; k < 6; k++) tree(c, 30 + k * (lx - 60) / 5, topY - 6, 26 + 10 * hash(k));                              // woodland above the fall
+  { const g = c.createLinearGradient(0, capB, 0, h); g.addColorStop(0, "#7a6752"); g.addColorStop(1, "#3e3226"); c.fillStyle = g; } c.fillRect(0, capB, lx - uc, base - capB); c.fillRect(0, base, w, h - base);   // soft rock, undercut
+  c.strokeStyle = "rgba(0,0,0,0.2)"; for (let y = capB + 8; y < base; y += 9) { c.beginPath(); c.moveTo(0, y); c.lineTo(lx - uc, y); c.stroke(); }   // thin bedding layers in the soft rock
+  { const g = c.createLinearGradient(0, topY, 0, capB); g.addColorStop(0, "#b4b4c2"); g.addColorStop(1, "#6e6e7c"); c.fillStyle = g; } c.fillRect(0, topY, lx, F.ct * sc);                // hard cap rock (overhang)
+  c.strokeStyle = "rgba(0,0,0,0.25)"; for (let x = 20; x < lx; x += 34) { c.beginPath(); c.moveTo(x, topY); c.lineTo(x + 4, capB); c.stroke(); }   // joints in the hard rock
+  c.fillStyle = "#3a7bd5"; c.fillRect(0, topY - 6, lx, 6);
+  { const g = c.createLinearGradient(lx, 0, lx + sheet, 0); g.addColorStop(0, "rgba(220,240,255,0.9)"); g.addColorStop(0.4, "rgba(90,150,230,0.85)"); g.addColorStop(1, "rgba(40,100,200,0.7)"); c.fillStyle = g; } c.fillRect(lx, topY - 4, sheet, base - topY + 4);
   c.fillStyle = "#2b5fa8"; c.beginPath(); c.ellipse(lx - uc / 2 + sheet / 2, base, 30 + uc, 16, 0, 0, Math.PI); c.fill();
+  // white spray where the water hits the plunge pool (glow sprites, flickering a little)
+  const tt = performance.now() / 1000; for (let k = 0; k < 7; k++) K.fx.stamp(c, K.fx.glow("#e8f4ff", 4 + 3 * hash(k)), lx + sheet / 2 + (k - 3) * 6, base - 4 - 6 * Math.abs(Math.sin(tt * 3 + k)), 0.5);
   // the gorge: valley sides drawn in the distance downstream, with the original position of the lip marked
-  c.fillStyle = "#4a3f33"; c.fillRect(lx + sheet, topY, w - lx - sheet, base - topY); c.fillStyle = "#2b5fa8"; c.fillRect(lx + sheet, base - 8, w - lx - sheet, 8);
+  { const g = c.createLinearGradient(lx + sheet, 0, w, 0); g.addColorStop(0, "#3a3128"); g.addColorStop(1, "#56493b"); c.fillStyle = g; } c.fillRect(lx + sheet, topY, w - lx - sheet, base - topY); c.fillStyle = "#2b5fa8"; c.fillRect(lx + sheet, base - 8, w - lx - sheet, 8);
   const ox = lx + sheet + F.pos * sc; c.strokeStyle = "#ffd166"; c.setLineDash([5, 4]); if (ox < w - 10) { c.beginPath(); c.moveTo(ox, topY - 30); c.lineTo(ox, base); c.stroke(); TX(c, "where the lip started", ox, topY - 36, "#ffd166", "center", "11px"); } else TX(c, `lip started ${F.pos.toFixed(0)} m downstream →`, w - 14, topY - 14, "#ffd166", "right", "11px"); c.setLineDash([]);
   TX(c, `gorge (seen beyond the fall): ${F.pos.toFixed(1)} m long`, lx + sheet + 12, (topY + base) / 2, "#e8dccb", "left", "600 12px");
   for (const [k, b] of F.blocks.slice(-4).entries()) { c.fillStyle = "#8a8a96"; const bs = Math.min(F.ct * sc * 0.7, 30); c.fillRect(lx + sheet + 14 + k * (bs + 8), base - bs * 0.6, bs, bs * 0.6); }
   TX(c, CAP[P.cap].name + ": hard cap rock", 14, topY + F.ct * sc / 2 + 4, "#111", "left", "600 11.5px"); TX(c, SOFT[P.soft].name + ": softer rock", 14, (capB + base) / 2, "#e8dccb", "left", "600 11.5px");
   TX(c, "plunge pool", lx, base + 32, "#9cc8ff", "center", "11px"); if (F.u > 0.05) TX(c, `overhang ${F.u.toFixed(2)} m`, lx - uc - 6, capB + 16, "#ffd166", "right", "11px");
+  K.fx.vignette(c, w, h, 0.3);
   TX(c, `${f.name}: ${F.h} m high · ${F.t.toFixed(0)} years · retreated ${F.pos.toFixed(1)} m upstream (to the left)`, 14, 24, "#eef2f8", "left", "600 13px");
 }
 function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ profile: drawProfile, flume: drawFlume, meander: drawMeander, fall: drawFall })[P.view](c, w, h); }
