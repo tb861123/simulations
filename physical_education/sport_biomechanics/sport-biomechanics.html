@@ -1042,7 +1042,8 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
 // ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
 // Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
 // a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
-// drawImage every frame, so the page stays fast on a tablet.
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
 const LOOK = (() => {
   const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
   const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
@@ -1069,12 +1070,9 @@ const LOOK = (() => {
     rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
     if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
   }
-  // a shaded sphere (a ball or a token), lit from the top left, with a soft contact shadow underneath if asked
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
   function ball(c, x, y, r, col, o = {}) {
-    const R = Math.max(1, Math.round(r * 2) / 2), k = `b${col},${R}`; let s = cache.get(k);
-    if (!s) { const pad = 2, [o2, g] = off(2 * R + 2 * pad, 2 * R + 2 * pad), cx = R + pad; const gr = g.createRadialGradient(cx - R * 0.38, cx - R * 0.42, R * 0.08, cx, cx, R); gr.addColorStop(0, shade(col, 0.6, 1)); gr.addColorStop(0.35, shade(col, 0.08, 1)); gr.addColorStop(0.85, shade(col, -0.3, 1)); gr.addColorStop(1, shade(col, -0.5, 1)); g.fillStyle = gr; g.beginPath(); g.arc(cx, cx, R, 0, 6.2832); g.fill(); s = { o: o2, pad }; cache.set(k, s); }
-    if (o.ground) blob(c, x + r * 0.15, y + r * 0.95, r * 0.9, r * 0.3, 0.35);
-    const a = rgbOf(col)[3]; if (a < 1) c.globalAlpha *= a; c.drawImage(s.o, x - R - s.pad, y - R - s.pad, 2 * (R + s.pad), 2 * (R + s.pad)); if (a < 1) c.globalAlpha /= a;
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
   }
   // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
   function blob(c, x, y, rx, ry, alpha = 0.35) {
@@ -1084,8 +1082,8 @@ const LOOK = (() => {
   // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
   function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
   function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
-  // a sprite drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key
-  function sprite(key, w, h, draw) { let s = cache.get("p" + key); if (!s) { const [o2, g] = off(w, h); draw(g, w, h); s = o2; cache.set("p" + key, s); } return s; }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
   return { rr, shade, shadow, card, ball, blob, svg, pic, sprite };
 })();
 const whole = f => v => Math.abs(v - Math.round(v)) < 0.01 ? f(v) : "";
