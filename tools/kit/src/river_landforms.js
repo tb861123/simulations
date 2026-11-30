@@ -201,7 +201,19 @@ function stepFall(dt) { const yrs = 20 * dt * P.speed; F.t += yrs; F.u += underc
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+// Sharp text labels (K.labels): words written on the stage canvas become real web text in a layer over it, so they stay
+// crisp when the page is zoomed or projected. TX() hands them to that layer at the same place (allowing for any
+// translate or scale the canvas has at that moment), with the same colour, font, alignment and baseline. Words painted
+// into hidden "baked" pictures (and any rotated words) are still painted with fillText. Each label is keyed by its words
+// with the numbers taken out, so a label keeps its place (and fades in and out properly) while its numbers change.
+// Headings along the top edge stay put under the heads-up box (as before); other labels fade out under it.
+const lab = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = lab.begin; lab.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => {
+  if (c === cv.ctx) { const m = c.getTransform(), d = cv.dpr; if (!m.b && !m.c) { const sy = (m.d * y + m.f) / d; lab.put((m.a * x + m.e) / d, sy, escH(s), { key: labKey(s), color: col, align: al, base: c.textBaseline, avoid: sy < 44 ? false : "fade", font: f + " Segoe UI,sans-serif" }); return; } }
+  c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y);
+};
 // ---------------- Artwork helpers (look only: none of this changes the model) ----------------
 // Scenery that does not move is painted ONCE with K.fx.sprite (cached by size) and copied each frame.
 const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -300,7 +312,7 @@ function drawFall(c, w, h) {
   K.fx.vignette(c, w, h, 0.3);
   TX(c, `${f.name}: ${F.h} m high · ${F.t.toFixed(0)} years · retreated ${F.pos.toFixed(1)} m upstream (to the left)`, 14, 24, "#eef2f8", "left", "600 13px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ profile: drawProfile, flume: drawFlume, meander: drawMeander, fall: drawFall })[P.view](c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; lab.begin(); c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); ({ profile: drawProfile, flume: drawFlume, meander: drawMeander, fall: drawFall })[P.view](c, w, h); lab.end(); }
 
 // ---------------- Charts and readings ----------------
 const GV = { w: ["width (m)", s => s.w], d: ["mean depth (m)", s => s.d], v: ["velocity (m/s)", s => s.v], Q: ["discharge (m³/s)", s => s.Q], D: ["pebble size (mm)", s => s.D], rnd: ["roundness (Powers)", s => s.rnd] };
