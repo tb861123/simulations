@@ -1617,6 +1617,17 @@ function checkGoal() {
 
 // ---------------------------------------------------------------- camera
 const cv = ui.canvas(() => { if (!cam.fitted) requestAnimationFrame(fitView); });
+/* Sharp text labels (K.labels): the words on the stage are real web text in a layer over the canvas, so they stay crisp
+   when the page is zoomed or projected. LT() is used where fillText was: it takes the canvas's current font, colour,
+   alignment and baseline. Each label is keyed by its words with the numbers taken out, so it keeps its place while its
+   numbers change. (The layer is called "words" because "lab" here already means the flyby lab.) */
+const words = K.labels(cv), escH = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+let labSeen = {}; { const b0 = words.begin; words.begin = () => { labSeen = {}; return b0(); }; }
+const labKey = t => { const k = String(t).replace(/[-−+]?[0-9][0-9.,]*/g, "#"); labSeen[k] = (labSeen[k] || 0) + 1; return k + "|" + labSeen[k]; };
+function LT(ctx, txt, x, y) {
+  const m = ctx.getTransform(), d = cv.dpr, sy = (m.d * y + m.f) / d;
+  words.put((m.a * x + m.e) / d, sy, escH(txt), { key: labKey(txt), font: ctx.font, color: ctx.fillStyle, align: ctx.textAlign, base: ctx.textBaseline, avoid: sy < 44 ? false : "fade" });
+}
 function fitView() {
   const W = cv.w, H = cv.h; if (W < 10) return; cam.fitted = true;
   if (isLab()) { cam.x = 0; cam.y = 0; cam.s = W / 2 / ((lab.frame === "sun" ? 240 : 75) * R_JUP); }
@@ -1802,11 +1813,11 @@ const PROBE = K.fx.sprite("gs-probe", 30, 22, g => { g.translate(15, 11);
   g.fillStyle = "#e8ecf2"; g.beginPath(); g.ellipse(6, 0, 3, 6, 0, 0, 6.3); g.fill(); g.fillStyle = "#9aa3b2"; g.beginPath(); g.ellipse(6.6, 0, 1.6, 4, 0, 0, 6.3); g.fill(); });
 function drawOverlay() {
   const c = cv.ctx, W = cv.w, H = cv.h, scr = screenBodies(), t = tNow(), o = origin(t);
-  c.clearRect(0, 0, W, H);
+  c.clearRect(0, 0, W, H); words.begin();
   if (glOn && gv.ok) glDraw(scr); else draw2DScene(c, scr);
   c.font = "11.5px Segoe UI,system-ui,sans-serif"; c.textAlign = "center";
   // labels
-  for (const s of scr) if (s.b.kind !== "sun" && s.x > -50 && s.x < W + 50) { c.fillStyle = s.hi === 2 ? "#7ee787" : "rgba(210,220,240,.8)"; c.fillText(s.b.name + (s.hi === 2 ? " ✓" : ""), s.x, s.y + s.r + 14); }
+  for (const s of scr) if (s.b.kind !== "sun" && s.x > -50 && s.x < W + 50) { c.fillStyle = s.hi === 2 ? "#7ee787" : "rgba(210,220,240,.8)"; LT(c, s.b.name + (s.hi === 2 ? " ✓" : ""), s.x, s.y + s.r + 14); }
   // predicted encounters: a ghost of each planet at the moment of closest approach
   if (pred && S.pred.value) pred.enc.forEach((e, i) => {
     const b = bodies[i]; if (b.kind === "sun" || !e.t || e.d > Math.max(3 * b.soi, isLab() ? 1 : 0.15)) return;
@@ -1814,9 +1825,9 @@ function drawOverlay() {
     const [bx, by] = bodyPos(b, e.t), oo = origin(e.t), gx = SX(bx - oo[0]), gy = SY(by - oo[1]), r = drawRadius(b), px = SX(e.x - oo[0]), py = SY(e.y - oo[1]);
     c.strokeStyle = css(b.col, 0.8); c.setLineDash([3, 3]); c.lineWidth = 1.3; c.beginPath(); c.arc(gx, gy, r + 2, 0, 6.3); c.stroke(); c.beginPath(); c.moveTo(gx, gy); c.lineTo(px, py); c.stroke(); c.setLineDash([]);
     c.fillStyle = "#fff"; c.beginPath(); c.arc(px, py, 2.5, 0, 6.3); c.fill();
-    if (!isLab()) { c.fillStyle = css(b.col, 0.95); c.textAlign = "left"; const lbl = `${b.name} in ${fmtT(e.t - t)}: closest ${e.d < 0.01 ? (e.d / b.R).toFixed(0) + " radii" : e.d.toFixed(e.d < 0.1 ? 3 : 2) + " AU"}${e.d < b.soi ? "" : " (misses the ring)"}`; c.fillText(lbl, gx + r + 8, gy - r - 4); c.textAlign = "center"; }
+    if (!isLab()) { c.fillStyle = css(b.col, 0.95); c.textAlign = "left"; const lbl = `${b.name} in ${fmtT(e.t - t)}: closest ${e.d < 0.01 ? (e.d / b.R).toFixed(0) + " radii" : e.d.toFixed(e.d < 0.1 ? 3 : 2) + " AU"}${e.d < b.soi ? "" : " (misses the ring)"}`; LT(c, lbl, gx + r + 8, gy - r - 4); c.textAlign = "center"; }
   });
-  if (pred && pred.crashed && S.pred.value) { const p = pred.pts[pred.pts.length - 1], oo = origin(p[3]); c.fillStyle = "#ff6b81"; c.fillText("💥 predicted crash into " + pred.crashed, SX(p[0] - oo[0]), SY(p[1] - oo[1]) - 10); }
+  if (pred && pred.crashed && S.pred.value) { const p = pred.pts[pred.pts.length - 1], oo = origin(p[3]); c.fillStyle = "#ff6b81"; LT(c, "💥 predicted crash into " + pred.crashed, SX(p[0] - oo[0]), SY(p[1] - oo[1]) - 10); }
   // the probe
   if (craft) {
     const x = SX(craft.x - o[0]), y = SY(craft.y - o[1]);
@@ -1825,12 +1836,12 @@ function drawOverlay() {
     c.fillStyle = gr; c.beginPath(); c.arc(x, y, 10, 0, 6.3); c.fill();
     // look only: a small generic space probe (body, high-gain dish, two solar panels), pointing along its motion
     if (!craft.crashed) { c.save(); c.translate(x, y); c.rotate(Math.atan2(-craft.vy, craft.vx)); c.drawImage(PROBE, -PROBE.cw / 2, -PROBE.ch / 2, PROBE.cw, PROBE.ch); c.restore(); }
-    if (craft.crashed) { c.fillStyle = "#ff6b81"; c.fillText("💥", x, y - 12); }
+    if (craft.crashed) { c.fillStyle = "#ff6b81"; LT(c, "💥", x, y - 12); }
     if (mode === "aim") {   // launch arrow: Earth's velocity (grey) plus the launch velocity (green)
       const [ux, uy] = bodyVel(bodies[from], t), u = Math.hypot(ux, uy), a = Math.atan2(uy, ux) + aim.ang * Math.PI / 180;
       arrow(c, x, y, x + ux / u * 30, y - uy / u * 30, "rgba(200,210,230,.5)", 1.5, 6);
       arrow(c, x, y, x + Math.cos(a) * aim.v * AIM_PX, y - Math.sin(a) * aim.v * AIM_PX, aim.v > sc.budget ? "#ff6b81" : "#7ee787", 2.5, 10);
-      c.fillStyle = aim.v > sc.budget ? "#ff6b81" : "#7ee787"; c.textAlign = "left"; c.fillText(`${aim.v.toFixed(2)} km/s at ${aim.ang.toFixed(2)}°`, x + Math.cos(a) * aim.v * AIM_PX + 8, y - Math.sin(a) * aim.v * AIM_PX); c.textAlign = "center";
+      c.fillStyle = aim.v > sc.budget ? "#ff6b81" : "#7ee787"; c.textAlign = "left"; LT(c, `${aim.v.toFixed(2)} km/s at ${aim.ang.toFixed(2)}°`, x + Math.cos(a) * aim.v * AIM_PX + 8, y - Math.sin(a) * aim.v * AIM_PX); c.textAlign = "center";
     } else if (!ui.playing && !craft.crashed) { const v = Math.hypot(craft.vx, craft.vy); arrow(c, x, y, x + craft.vx / v * 40, y - craft.vy / v * 40, "#ffd166", 2, 8); }
   }
   // vector diagram: probe velocity = planet velocity + velocity relative to the planet
@@ -1842,13 +1853,13 @@ function drawOverlay() {
   const unit = isLab() ? R_JUP : 1, nice = [1, 2, 5, 10, 20, 50, 100, 200, 500], want = 110 / (cam.s * unit); let L = nice[0]; for (const n of nice) if (n <= want) L = n;
   if (!isLab() && want < 1) { L = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5].filter(n => n <= want).pop() || 0.01; }
   c.strokeStyle = c.fillStyle = "rgba(200,210,230,.7)"; c.lineWidth = 1.5; const bx = 16, by = 26, bw = L * unit * cam.s;
-  c.beginPath(); c.moveTo(bx, by - 4); c.lineTo(bx, by); c.lineTo(bx + bw, by); c.lineTo(bx + bw, by - 4); c.stroke(); c.textAlign = "left"; c.fillText(isLab() ? `${L} planet radii` : `${L} AU`, bx + bw + 6, by + 1);
+  c.beginPath(); c.moveTo(bx, by - 4); c.lineTo(bx, by); c.lineTo(bx + bw, by); c.lineTo(bx + bw, by - 4); c.stroke(); c.textAlign = "left"; LT(c, isLab() ? `${L} planet radii` : `${L} AU`, bx + bw + 6, by + 1);
   hud();
 }
 function vectorInset(c, vi) {
   const W = cv.w, H = cv.h, bw = 250, bh = 200, x0 = W - bw - 12, y0 = H - bh - 12;
   c.fillStyle = "rgba(6,10,24,.82)"; c.strokeStyle = "rgba(140,160,210,.35)"; c.lineWidth = 1; c.beginPath(); c.roundRect(x0, y0, bw, bh, 8); c.fill(); c.stroke();
-  c.fillStyle = "#cfd8ea"; c.textAlign = "left"; c.font = "11.5px Segoe UI,system-ui,sans-serif"; c.fillText("Velocities (Sun's frame)", x0 + 10, y0 + 16);
+  c.fillStyle = "#cfd8ea"; c.textAlign = "left"; c.font = "11.5px Segoe UI,system-ui,sans-serif"; LT(c, "Velocities (Sun's frame)", x0 + 10, y0 + 16);
   const U = vi.U, r = Math.hypot(vi.rel[0], vi.rel[1]), pts = [[0, 0], U, [U[0] + r, U[1] + r], [U[0] - r, U[1] - r], [U[0] + vi.relIn[0], U[1] + vi.relIn[1]]];
   let xa = Math.min(...pts.map(p => p[0])), xb = Math.max(...pts.map(p => p[0])), ya = Math.min(...pts.map(p => p[1])), yb = Math.max(...pts.map(p => p[1]));
   const k = Math.min((bw - 30) / (xb - xa || 1), (bh - 76) / (yb - ya || 1)), ox = x0 + 15 + (bw - 30 - (xb - xa) * k) / 2 - xa * k, oy = y0 + 26 + (bh - 76 - (yb - ya) * k) / 2 + yb * k;
@@ -1860,9 +1871,9 @@ function vectorInset(c, vi) {
   arrow(c, X(U), Y(U), X(P1), Y(P1), "#5ad1ff", 2, 7);
   arrow(c, ox, oy, X(P1), Y(P1), "#ffb454", 2.6, 9);
   c.font = "10.5px Segoe UI,system-ui,sans-serif";
-  c.fillStyle = "#aab4c8"; c.fillText(`${vi.name}: ${kms(Math.hypot(U[0], U[1])).toFixed(1)} km/s`, x0 + 10, y0 + bh - 38);
-  c.fillStyle = "#5ad1ff"; c.fillText(`relative to ${vi.name}: ${kms(r).toFixed(1)} km/s`, x0 + 10, y0 + bh - 24);
-  c.fillStyle = "#ffb454"; c.fillText(`probe: ${kms(Math.hypot(P1[0], P1[1])).toFixed(1)} km/s (faint: before, ${kms(Math.hypot(P0[0], P0[1])).toFixed(1)})`, x0 + 10, y0 + bh - 10);
+  c.fillStyle = "#aab4c8"; LT(c, `${vi.name}: ${kms(Math.hypot(U[0], U[1])).toFixed(1)} km/s`, x0 + 10, y0 + bh - 38);
+  c.fillStyle = "#5ad1ff"; LT(c, `relative to ${vi.name}: ${kms(r).toFixed(1)} km/s`, x0 + 10, y0 + bh - 24);
+  c.fillStyle = "#ffb454"; LT(c, `probe: ${kms(Math.hypot(P1[0], P1[1])).toFixed(1)} km/s (faint: before, ${kms(Math.hypot(P0[0], P0[1])).toFixed(1)})`, x0 + 10, y0 + bh - 10);
 }
 function hud() {
   if (isLab()) {
@@ -1959,11 +1970,12 @@ function readouts() {
 }
 
 // ---------------------------------------------------------------- run
-ui.run(dt => step(dt), () => {
+ui.run(dt => step(dt), dt => {
   frame++;
-  if (follow && craft && !isLab()) { cam.x += (craft.x - cam.x) * 0.08; cam.y += (craft.y - cam.y) * 0.08; }
+  // the camera glides after the probe (K.ease.follow): the same pace on any screen (it used to move 8% of the way each frame)
+  if (follow && craft && !isLab()) { const fdt = dt > 0 ? Math.min(dt, 0.1) : 1 / 60; cam.x = K.ease.follow(cam.x, craft.x, fdt, 0.6); cam.y = K.ease.follow(cam.y, craft.y, fdt, 0.6); }
   if (predDirty && frame % 2 === 0) predict();
-  drawOverlay();
+  drawOverlay(); words.end();
   if (frame % 4 === 0) { charts(); readouts(); }
 });
 setScene("jupiter");
