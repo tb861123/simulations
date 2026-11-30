@@ -1373,7 +1373,7 @@ const BASE = { hOn: false, hx: 0.8, hy: 0.15, hT: 50, cOn: false, cx: 3.0, cy: 2
 const DEF = { view: "room", T0: 20, Tout: 20, win: false, wOpen: false, wSide: "R", wy: 1.3, hOn: true, hx: 0.8, hy: 0.15, hT: 50, cOn: false, cx: 3.0, cy: 2.35, cT: 8, air: true, smoke: true, dots: 700, crange: "30", tool: "heat", mat: "copper", Th: 100, Tc: 20, lagged: false, speed: 5 };
 const P = Object.assign({}, DEF);
 let rnd = K.rng(Date.now() % 9973 + 11);
-let room = null, acc = 0, hist = [], smoke = [], rod = null, rodT = 0, rodDrops = [], rodHistLive = [];
+let room = null, Tprev = null, acc = 0, hist = [], smoke = [], rod = null, rodT = 0, rodDrops = [], rodHistLive = [];
 const ui = K.app({
   title: "Conduction and Convection", subject: "Physics",
   blurb: "Heat a metal rod and watch the wax drop; then put a heater on the floor or an air conditioner on the ceiling of a room and watch convection currents form",
@@ -1477,7 +1477,7 @@ const read = K.readout(ui.group("Readings"), [["a", ""], ["b", ""], ["c", ""], [
 const relabel = names => names.forEach((n, i) => read.el.children[i].firstElementChild.textContent = n);
 function showGroups() { const room = P.view === "room"; for (const k in grp) grp[k].style.display = (k === "rod") === !room ? "" : "none"; }
 function restartRoom() {
-  room = makeRoom(64, 40, rnd, P.T0); acc = 0; hist = [[0, P.T0, P.T0, P.T0]];
+  room = makeRoom(64, 40, rnd, P.T0); Tprev = null; acc = 0; hist = [[0, P.T0, P.T0, P.T0]];
   smoke = []; setSmoke(P.dots);
 }
 // add or remove smoke dots to match the chosen number (new dots appear at random places in the room)
@@ -1504,7 +1504,9 @@ function tick(dt) {
   const s = dt * P.speed;
   if (P.view === "room") {
     acc += s; let n = 0;
-    while (acc >= DT && n < 25) { room.step(P, DT); acc -= DT; n++; }
+    // Smoother motion: keep a copy of the temperatures from before each step, so the picture can be drawn part of
+    // the way between the last two steps (see drawRoom). The model itself still takes exactly the same steps.
+    while (acc >= DT && n < 25) { if (!Tprev || Tprev.length !== room.T.length) Tprev = new Float64Array(room.T.length); Tprev.set(room.T); room.step(P, DT); acc -= DT; n++; }
     if (acc > 2) acc = 0;
     if (!hist.length || room.t - hist[hist.length - 1][0] >= 6) hist.push([room.t, room.meanBand(0, 0.2), room.meanBand(1.1, 1.4), room.meanBand(ROOM.H - 0.2, ROOM.H)]);
     if (hist.length > 400) hist.shift();
@@ -1544,9 +1546,50 @@ function tick(dt) {
 }
 
 // ---------------- Drawing ----------------
+// ---- Sharp text (K.labels) ----
+// Words written on the stage canvas (object names, callouts, value tags) go into a K.labels layer: real web text
+// over the picture, so they stay crisp when the page is zoomed or shown on a projector, and they fade out of the
+// way of the heads-up box and the question. sharp.text(c, s, x, y) is used just like c.fillText(s, x, y): it reads
+// the context's font, colour, alignment, baseline and position. Text on graphs (K.chart), on offscreen pictures,
+// rotated text and text with a gradient fill are still drawn with fillText. Labels are only a picture: the model never reads them.
+const sharp = (() => {
+  const sets = new Map();   // canvas element → its label layer
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const BASE = { top: "top", hanging: "top", middle: "middle", bottom: "bottom", ideographic: "bottom" };
+  const ALIGN = { start: "left", end: "right", center: "center", right: "right" };
+  // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
+  // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
+  // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
+  const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
+  return {
+    add(cv) {
+      const S = { cv, lab: K.labels(cv), ended: true, queued: false };
+      const tick = () => { finish(S); S.lab.begin(); S.ended = false; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); sets.set(cv.el, S); return S.lab;
+    },
+    text(c, s, x, y) {
+      const S = sets.get(c.canvas), m = S && c.getTransform();
+      if (!S || m.b || m.c || !(m.a > 0) || Math.abs(m.a - m.d) > 1e-6 || typeof c.fillStyle !== "string" || c.globalCompositeOperation !== "source-over") { c.fillText(s, x, y); return; }
+      if (S.ended) { S.lab.begin(); S.ended = false; }   // drawn outside the animation loop (after a click, say)
+      if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
+      const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
+      const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
+    }
+  };
+})();
 const cv = ui.canvas(() => { });
+sharp.add(cv);   // stage text becomes sharp web-text labels (see "Sharp text" above)
 const chA = K.chart(ui.dock, {}), chB = K.chart(ui.dock, {});
-const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; c.fillText(s, x, y); };
+const TX = (c, s, x, y, col = "#aab6cc", al = "left", f = "12px") => { c.fillStyle = col; c.font = f + " Segoe UI,sans-serif"; c.textAlign = al; sharp.text(c, s, x, y); };
 // colour for a temperature T compared with T0: dark neutral at T0, rising through yellow and orange to red
 // (and deep crimson) at T0 + hot, falling through blue to icy pale blue at T0 − cold
 const HOT_STOPS = [[0, 30, 38, 60], [0.08, 92, 74, 48], [0.2, 228, 192, 62], [0.38, 247, 146, 44], [0.6, 238, 86, 34], [0.8, 214, 40, 32], [1, 186, 18, 42]];
@@ -1576,7 +1619,9 @@ function drawRoom(c, w, h) {
   geo = { s, w: ROOM.W * s, h: ROOM.H * s, x: (w - ROOM.W * s) / 2, y: 62 + (h - 90 - ROOM.H * s) / 2 };
   const R = room, cr = roomRange(R); rimg.width = R.nx; rimg.height = R.ny;
   const ic = rimg.getContext("2d"), im = ic.createImageData(R.nx, R.ny);
-  for (let j = 0; j < R.ny; j++) for (let i = 0; i < R.nx; i++) { const k = i + j * R.nx, col = tCol(R.T[k], cr.mid, cr.hot, cr.cold), o = 4 * (i + (R.ny - 1 - j) * R.nx); im.data[o] = col[0]; im.data[o + 1] = col[1]; im.data[o + 2] = col[2]; im.data[o + 3] = 255; }
+  // blend the colours between the last two model steps (a = how far through the next step the clock is)
+  const a = Math.min(1, acc / DT), TT = Tprev && Tprev.length === R.T.length && P.speed > 0 ? Tprev.map((v, k) => v + (R.T[k] - v) * a) : R.T;
+  for (let j = 0; j < R.ny; j++) for (let i = 0; i < R.nx; i++) { const k = i + j * R.nx, col = tCol(TT[k], cr.mid, cr.hot, cr.cold), o = 4 * (i + (R.ny - 1 - j) * R.nx); im.data[o] = col[0]; im.data[o + 1] = col[1]; im.data[o + 2] = col[2]; im.data[o + 3] = 255; }
   ic.putImageData(im, 0, 0);
   c.imageSmoothingEnabled = true; c.drawImage(rimg, geo.x, geo.y, geo.w, geo.h);
   c.strokeStyle = "#cfd8ea"; c.lineWidth = 3; c.strokeRect(geo.x, geo.y, geo.w, geo.h); c.lineWidth = 1;

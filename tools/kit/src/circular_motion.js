@@ -161,6 +161,9 @@ const sharp = (() => {
   // One frame of labels: a tick at the start of every animation frame (it runs just before the simulation's own
   // drawing) begins the frame; the labels are placed straight after the drawing code finishes. Labels that were
   // not drawn this frame fade out.
+  // is a CSS colour dark? (its brightness, 0 to 1, below 0.4)
+  const probe = document.createElement("canvas").getContext("2d"), darkSeen = new Map();
+  const dark = col => { if (darkSeen.has(col)) return darkSeen.get(col); probe.fillStyle = "#000"; probe.fillStyle = col; const h = probe.fillStyle, v = h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : (h.match(/[\d.]+/g) || [255, 255, 255]).map(Number); const r = (0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]) / 255 < 0.4; darkSeen.set(col, r); return r; };
   const finish = S => { if (!S.ended) { S.ended = true; S.lab.end(); } };
   return {
     add(cv) {
@@ -175,8 +178,12 @@ const sharp = (() => {
       if (!S.queued) { S.queued = true; queueMicrotask(() => { S.queued = false; finish(S); }); }
       const d = S.cv.dpr || 1, k = m.a / d;   // k: any extra scaling the drawing code has applied
       const font = Math.abs(k - 1) < 1e-6 ? c.font : c.font.replace(/([\d.]+)px/, (_, p) => (+p * k).toFixed(1) + "px");
-      const a = c.globalAlpha, html = a < 0.995 ? `<span style="opacity:${a.toFixed(2)}">${esc(s)}</span>` : esc(s);
-      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic" });
+      // dark words (on a light box) get no dark outline; see-through text keeps its see-through look
+      const a = c.globalAlpha, st = (dark(c.fillStyle) ? "text-shadow:none;" : "") + (a < 0.995 ? `opacity:${a.toFixed(2)};` : "");
+      const html = st ? `<span style="${st}">${esc(s)}</span>` : esc(s);
+      // a short label fades out from under the heads-up box; a long line (a heading or status line) stays put, as it was drawn before
+      const avoid = c.measureText(s).width * k > 300 ? false : "fade";
+      S.lab.put((m.a * x + m.e) / d, (m.d * y + m.f) / d, html, { font, color: c.fillStyle, align: ALIGN[c.textAlign] || "left", base: BASE[c.textBaseline] || "alphabetic", avoid });
     }
   };
 })();
