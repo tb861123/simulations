@@ -15,6 +15,64 @@
      ADDITIVE PROCESS (Philip Glass): a cell grows one note at a time
        (1, 1 2, 1 2 3 …) and then shrinks again.
    ===================================================================== */
+// ---------------- LOOK: depth and artwork helpers (appearance only, no science) ----------------
+// Soft shadows, gentle gradients, shaded balls and drawn pictures. Anything costly (a blurred shadow,
+// a shaded sphere, an SVG picture) is drawn ONCE into a small offscreen canvas and then copied with
+// drawImage every frame, so the page stays fast on a tablet. Shaded balls and cached pictures come from
+// the kit's shared K.fx helpers; the rounded-box shadows and cards are added here.
+const LOOK = (() => {
+  const SS = 2, cache = new Map();                                  // sprites are drawn at 2× so they stay sharp
+  const off = (w, h) => { const o = document.createElement("canvas"); o.width = Math.ceil(w * SS); o.height = Math.ceil(h * SS); const g = o.getContext("2d"); g.scale(SS, SS); return [o, g]; };
+  const rr = (c, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+  // any CSS colour → [r, g, b, a], so we can make lighter and darker shades of it
+  const pc = document.createElement("canvas").getContext("2d"), rgbOf = col => { if (cache.has("c" + col)) return cache.get("c" + col); pc.clearRect(0, 0, 1, 1); pc.fillStyle = "#000"; pc.fillStyle = col; pc.fillRect(0, 0, 1, 1); const d = pc.getImageData(0, 0, 1, 1).data, v = [d[0], d[1], d[2], d[3] / 255]; cache.set("c" + col, v); return v; };
+  const shade = (col, t, a) => { const [r, g, b, a0] = rgbOf(col), m = t > 0 ? 255 : 0, k = Math.abs(t); return `rgba(${Math.round(r + (m - r) * k)},${Math.round(g + (m - g) * k)},${Math.round(b + (m - b) * k)},${a == null ? a0 : a})`; };
+  /* A soft drop shadow under a rounded box of any size. It is a "nine-slice" sprite: one blurred square is drawn
+     once per corner radius, then its corners are copied as they are and its edges stretched to fit the box. */
+  function shadow(c, x, y, w, h, r = 8, o = {}) {
+    const blur = o.blur || 9, dy = o.dy == null ? 3 : o.dy, al = o.alpha || 0.5, k = `s${r},${blur},${al}`; let s = cache.get(k);
+    const p = blur * 2, q = r + blur, n = 2 * (p + q) + 2;                  // p: how far the shadow spreads outside; q: depth of the curved corner zone
+    if (!s) { const [o2, g] = off(n, n); g.shadowColor = `rgba(0,0,0,${al})`; g.shadowBlur = blur * SS; g.shadowOffsetX = 1000 * SS; rr(g, p - 1000, p, n - 2 * p, n - 2 * p, r); g.fill(); s = o2; cache.set(k, s); }
+    const X = x - p, Y = y - p + dy, W = w + 2 * p, H = h + 2 * p, e = Math.min(p + q, W / 2, H / 2), E = e * SS, N = n * SS, M = N - 2 * E;
+    const pc2 = (sx, sy, sw, sh, dx, dy2, dw, dh) => { if (dw > 0.5 && dh > 0.5) c.drawImage(s, sx, sy, sw, sh, dx, dy2, dw, dh); };
+    pc2(0, 0, E, E, X, Y, e, e); pc2(N - E, 0, E, E, X + W - e, Y, e, e); pc2(0, N - E, E, E, X, Y + H - e, e, e); pc2(N - E, N - E, E, E, X + W - e, Y + H - e, e, e);
+    pc2(E, 0, M, E, X + e, Y, W - 2 * e, e); pc2(E, N - E, M, E, X + e, Y + H - e, W - 2 * e, e); pc2(0, E, E, M, X, Y + e, e, H - 2 * e); pc2(N - E, E, E, M, X + W - e, Y + e, e, H - 2 * e);
+    pc2(E, E, M, M, X + e, Y + e, W - 2 * e, H - 2 * e);
+  }
+  // a card: soft shadow, then a rounded box with a gentle top-to-bottom gradient and a faint top highlight
+  function card(c, x, y, w, h, o = {}) {
+    const r = o.r == null ? 8 : o.r, fill = o.fill || "#16203a"; if (o.shadow !== false) shadow(c, x, y, w, h, r, o);
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, shade(fill, o.lift == null ? 0.1 : o.lift)); g.addColorStop(1, shade(fill, -0.12));
+    rr(c, x, y, w, h, r); c.fillStyle = g; c.fill(); if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1; c.stroke(); c.lineWidth = 1; }
+    if (h > 10 && o.gloss !== false) { c.save(); rr(c, x, y, w, h, r); c.clip(); c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x, y, w, Math.min(h * 0.45, 14)); c.restore(); }
+  }
+  // a shaded sphere (a ball or a token), lit from the top left (the kit's K.fx.ball); ground: true adds a soft contact shadow
+  function ball(c, x, y, r, col, o = {}) {
+    const a = rgbOf(col)[3]; K.fx.stamp(c, K.fx.ball(col, r, { shadow: o.ground ? 0.35 : 0 }), x, y, a);
+  }
+  // a horizontal gauge: a sunken rounded track, filled to fraction f with a shaded colour bar
+  function bar(c, x, y, w, h, f, col, o = {}) {
+    card(c, x, y, w, h, { r: h / 2, fill: o.track || "#141b2e", gloss: false, blur: 4, dy: 1, alpha: 0.35 }); const fw = w * Math.max(0, Math.min(1, f));
+    if (fw > 0.5) card(c, x, y, Math.max(fw, Math.min(h, w)), h, { r: h / 2, fill: col, shadow: false, lift: 0.18 });
+  }
+  // a rounded node or token that carries a label: gently domed (lighter at the top) with a soft shadow, flatter than ball() so text on it stays easy to read
+  function disc(c, x, y, r, col, o = {}) {
+    if (o.shadow !== false) blob(c, x + r * 0.08, y + r * 0.35, r * 1.15, r * 1.05, 0.45);
+    const g = c.createLinearGradient(0, y - r, 0, y + r); g.addColorStop(0, shade(col, 0.2)); g.addColorStop(1, shade(col, -0.22)); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    if (o.stroke) { c.strokeStyle = o.stroke; c.lineWidth = o.lw || 1.5; c.stroke(); c.lineWidth = 1; }
+  }
+  // a soft elliptical shadow on the ground (one cached blurred disc, stretched)
+  function blob(c, x, y, rx, ry, alpha = 0.35) {
+    let s = cache.get("blob"); if (!s) { const [o2, g] = off(64, 64), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(0.6, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); s = o2; cache.set("blob", s); }
+    const a = c.globalAlpha; c.globalAlpha = a * alpha; c.drawImage(s, x - rx, y - ry, 2 * rx, 2 * ry); c.globalAlpha = a;
+  }
+  // a picture from inline SVG text: decoded once into an Image, then drawn with drawImage (nothing shows until it has loaded)
+  function svg(text) { const im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text); return im; }
+  function pic(c, im, x, y, w, h) { if (im.complete && im.naturalWidth) c.drawImage(im, x, y, w, h); }
+  // a picture drawn once by a function draw(g, w, h) on an offscreen canvas, cached under a key (the kit's K.fx.sprite)
+  const sprite = (key, w, h, draw) => K.fx.sprite("look|" + key, w, h, draw);
+  return { rr, shade, shadow, card, bar, ball, disc, blob, svg, pic, sprite };
+})();
 const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 const freq = m => 440 * Math.pow(2, (m - 69) / 12);
 async function soundOn() { if (!K.sound.on) await K.sound.enable(true); }
@@ -122,21 +180,21 @@ function draw() {
     TX(c, `${P.row === "random" ? "A random row" : ROWS[P.row][0]}: the 12 × 12 matrix`, 24, 32, "#eef2f8", "left", "600 15px");
     for (let i = 0; i < 12; i++) { TX(c, "P" + ((M[i][0] - row[0] + 12) % 12), x0 - 8, y0 + i * cs + cs * 0.65, "#8fa0bf", "right", "10.5px"); TX(c, "I" + ((M[0][i] - row[0] + 12) % 12), x0 + i * cs + cs / 2, y0 - 6, "#8fa0bf", "center", "10.5px");
       for (let j = 0; j < 12; j++) { const pc = M[i][j]; let on = false; if (P.which === "P" && i === P.n) on = true; if (P.which === "R" && i === P.n) on = true; if ((P.which === "I" || P.which === "RI") && j === P.n) on = true;
-        const k = P.which === "P" ? j : P.which === "R" ? 11 - j : P.which === "I" ? i : 11 - i, lit = on && k === idx; c.fillStyle = lit ? "#ffd166" : on ? "rgba(90,209,255,.3)" : "#16203a"; c.fillRect(x0 + j * cs + 1, y0 + i * cs + 1, cs - 2, cs - 2); TX(c, NAMES[pc], x0 + j * cs + cs / 2, y0 + i * cs + cs * 0.65, lit ? "#0b1020" : "#eef2f8", "center", `${Math.max(9, cs * 0.38)}px`); } }
+        const k = P.which === "P" ? j : P.which === "R" ? 11 - j : P.which === "I" ? i : 11 - i, lit = on && k === idx; LOOK.card(c, x0 + j * cs + 1, y0 + i * cs + 1, cs - 2, cs - 2, { r: 4, fill: lit ? "#ffd166" : on ? "#2a4a6a" : "#16203a", blur: lit ? 8 : 3, dy: lit ? 3 : 1, alpha: 0.4 }); TX(c, NAMES[pc], x0 + j * cs + cs / 2, y0 + i * cs + cs * 0.65, lit ? "#0b1020" : "#eef2f8", "center", `${Math.max(9, cs * 0.38)}px`); } }
     const tx = x0 + 12 * cs + 30; let ty = 80; TX(c, `${{ P: "Prime", R: "Retrograde", I: "Inversion", RI: "Retrograde inversion" }[P.which]} ${P.which}${P.n}:`, tx, ty, "#eef2f8", "left", "600 13px"); ty += 22; TX(c, cur.map(x => NAMES[x]).join(" "), tx, ty, "#ffd166", "left", "600 14px"); ty += 30;
     TX(c, "Intervals (semitones up):", tx, ty, "#aab6cc", "left", "12px"); ty += 18; TX(c, intervals(cur).join(" "), tx, ty, "#cfd8ea", "left", "13px"); ty += 30;
     TX(c, "Rows read →: prime (P)   ← : retrograde (R)", tx, ty, "#8fa0bf", "left", "11.5px"); ty += 16; TX(c, "Columns read ↓: inversion (I)   ↑ : retrograde inversion (RI)", tx, ty, "#8fa0bf", "left", "11.5px");
   } else if (P.view === "phase") { const off = drift(el, dt, P.d), whole = Math.floor(off) % 12, frac = off - Math.floor(off);
     TX(c, "Phasing: Reich's 'Piano Phase' pattern", 24, 32, "#eef2f8", "left", "600 15px");
     // two clocks: each dot is a note of the pattern; the hand shows where each player is
-    const draw12 = (cx, cy, R, pos, col, lab) => { for (let i = 0; i < 12; i++) { const a = -Math.PI / 2 + i * Math.PI / 6, x = cx + R * Math.cos(a), y = cy + R * Math.sin(a); c.fillStyle = Math.floor(pos) % 12 === i ? col : "#2a3550"; c.beginPath(); c.arc(x, y, 14, 0, 6.3); c.fill(); TX(c, NAMES[PIANO_PHASE[i] % 12], x, y + 4, Math.floor(pos) % 12 === i ? "#0b1020" : "#cfd8ea", "center", "11px"); } TX(c, lab, cx, cy + 4, col, "center", "600 13px"); };
+    const draw12 = (cx, cy, R, pos, col, lab) => { for (let i = 0; i < 12; i++) { const a = -Math.PI / 2 + i * Math.PI / 6, x = cx + R * Math.cos(a), y = cy + R * Math.sin(a); LOOK.disc(c, x, y, 14, Math.floor(pos) % 12 === i ? col : "#2a3550"); TX(c, NAMES[PIANO_PHASE[i] % 12], x, y + 4, Math.floor(pos) % 12 === i ? "#0b1020" : "#cfd8ea", "center", "11px"); } TX(c, lab, cx, cy + 4, col, "center", "600 13px"); };
     const pos1 = el / dt, pos2 = el / dt * (1 + P.d); draw12(w * 0.22, h * 0.5, Math.min(110, h * 0.3), pos1, "#5ad1ff", "player 1"); draw12(w * 0.52, h * 0.5, Math.min(110, h * 0.3), pos2, "#ffb454", "player 2");
     const tx = w * 0.7; let ty = 90; TX(c, `Player 2 is ${off.toFixed(2)} notes ahead`, tx, ty, "#ffd166", "left", "600 14px"); ty += 24; TX(c, `in the ${(whole + 1)}${["st", "nd", "rd"][whole] || "th"} phase position (${whole} notes ahead)`, tx, ty, "#cfd8ea", "left", "12.5px"); ty += 22;
     TX(c, `back in unison after ${Math.ceil(1 / Math.max(1e-9, P.d))} patterns`, tx, ty, "#aab6cc", "left", "12.5px"); ty += 22; TX(c, `same note together ${(100 * unison(whole)).toFixed(0)}% of the time at this offset`, tx, ty, "#aab6cc", "left", "12.5px");
     if (!playing) TX(c, "Press ▶ Play to hear it (40 seconds)", tx, ty + 30, "#8fa0bf", "left", "12px");
   } else { const seq = additive(GLASS), idx = playing ? Math.floor(el / (dt * 0.6)) : -1; TX(c, "Additive process (in the style of Philip Glass)", 24, 32, "#eef2f8", "left", "600 15px");
     let x = 24, y = 70, n = 0; const sz = 16; let grp = 1, cnt = 0; const groups = []; for (let len = 1; len <= GLASS.length; len++) groups.push(len, len); for (let len = GLASS.length - 1; len >= 1; len--) groups.push(len, len);
-    for (const L of groups) { if (x + L * sz > w - 30) { x = 24; y += sz + 10; } for (let k = 0; k < L; k++) { c.fillStyle = n === idx ? "#ffd166" : `hsl(${200 + k * 25},60%,${45 + k * 4}%)`; c.fillRect(x, y, sz - 2, sz - 2); x += sz; n++; } x += 10; }
+    for (const L of groups) { if (x + L * sz > w - 30) { x = 24; y += sz + 10; } for (let k = 0; k < L; k++) { LOOK.card(c, x, y, sz - 2, sz - 2, { r: 4, fill: n === idx ? "#ffd166" : `hsl(${200 + k * 25},60%,${45 + k * 4}%)`, blur: 5, dy: 2, alpha: 0.4 }); x += sz; n++; } x += 10; }
     TX(c, `the cell: ${GLASS.map(m => NAMES[m % 12]).join(" ")}. Each block is one note; colour shows its place in the cell.`, 24, h - 20, "#aab6cc", "left", "12px"); }
   ui.hud("");
 }
