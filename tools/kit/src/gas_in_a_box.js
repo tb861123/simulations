@@ -291,7 +291,10 @@ const wallCol = T => { const c = ramp(T / 1000); return `rgb(${c.join()})`; };
 let view = { s: 20, ox: 30, oy: 30 };
 const cv = ui.canvas(c => { view.s = Math.min((c.w - 225) / LMAX, (c.h - 56) / BH); view.ox = 22; view.oy = (c.h - BH * view.s) / 2; });
 const glowL = K.fx.layer(cv);   // offscreen layer for the glowing molecules
+// sharp text labels (K.labels): real web text over the canvas, so captions stay crisp at any zoom
+const lab = K.labels(cv);
 function draw() {
+  lab.begin();
   const c = cv.ctx, w = cv.w, h = cv.h, { s, ox, oy } = view, L = gas.L, X = x => ox + x * s, Y = y => oy + (BH - y) * s;
   const bgr = c.createLinearGradient(0, 0, 0, h); bgr.addColorStop(0, "#070b16"); bgr.addColorStop(1, "#0b1222"); c.fillStyle = bgr; c.fillRect(0, 0, w, h);
   c.fillStyle = "#03060d"; c.fillRect(X(0), Y(BH), L * s, BH * s);
@@ -327,10 +330,10 @@ function draw() {
   const px = X(L), pg = c.createLinearGradient(px, 0, px + 16, 0); pg.addColorStop(0, "#dfe5f2"); pg.addColorStop(.5, "#8f99ad"); pg.addColorStop(1, "#5d6678"); c.fillStyle = pg; c.fillRect(px, Y(BH), 16, BH * s);
   c.fillStyle = "#737d92"; c.fillRect(px + 16, Y(BH / 2) - 7, Math.max(30, X(LMAX) + 60 - px), 14);
   c.fillStyle = "#cfd6e6"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left"; c.textBaseline = "middle";
-  if (gas.free) { c.fillStyle = "#ffd28a"; for (const yy of [0.2, 0.8]) { const ay = Y(BH * yy), ax = px + 24; c.beginPath(); c.moveTo(ax + 40, ay - 3); c.lineTo(ax + 12, ay - 3); c.lineTo(ax + 12, ay - 9); c.lineTo(ax, ay); c.lineTo(ax + 12, ay + 9); c.lineTo(ax + 12, ay + 3); c.lineTo(ax + 40, ay + 3); c.fill(); } c.fillText("outside pressure", px + 24, Y(BH * 0.2) - 18); }
-  else if (px < w - 150) c.fillText("⇠ drag the piston ⇢", px + 24, Y(BH) + 14);
-  c.fillStyle = "rgba(200,210,230,.6)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(gas.conduct ? "walls at " + gas.Tw + " K" : "insulated walls: no heat in or out", X(0), Y(0) + 18);
-  c.textAlign = "right"; c.fillText("10 nm", X(10), Y(BH) - 14); c.strokeStyle = "rgba(200,210,230,.6)"; c.lineWidth = 1; c.beginPath(); c.moveTo(X(0), Y(BH) - 9); c.lineTo(X(10), Y(BH) - 9); c.stroke();
+  if (gas.free) { c.fillStyle = "#ffd28a"; for (const yy of [0.2, 0.8]) { const ay = Y(BH * yy), ax = px + 24; c.beginPath(); c.moveTo(ax + 40, ay - 3); c.lineTo(ax + 12, ay - 3); c.lineTo(ax + 12, ay - 9); c.lineTo(ax, ay); c.lineTo(ax + 12, ay + 9); c.lineTo(ax + 12, ay + 3); c.lineTo(ax + 40, ay + 3); c.fill(); } lab.put(px + 24, Y(BH * 0.2) - 18, "outside pressure", { base: "middle", color: "#ffd28a", size: 12, weight: 600, key: "out" }); }
+  else if (px < w - 150) lab.put(px + 24, Y(BH) + 14, "⇠ drag the piston ⇢", { base: "middle", color: "#cfd6e6", size: 12, weight: 600, key: "drag" });
+  lab.put(X(0), Y(0) + 18, gas.conduct ? "walls at " + gas.Tw + " K" : "insulated walls: no heat in or out", { base: "middle", color: "rgba(200,210,230,.75)", size: 11, key: "walls" });
+  lab.put(X(10), Y(BH) - 14, "10 nm", { align: "right", base: "middle", color: "rgba(200,210,230,.75)", size: 11, key: "scale" }); lab.end(); c.strokeStyle = "rgba(200,210,230,.6)"; c.lineWidth = 1; c.beginPath(); c.moveTo(X(0), Y(BH) - 9); c.lineTo(X(10), Y(BH) - 9); c.stroke();
 }
 let dragP = false;
 K.pointer(cv.el, { down(p) { if (!gas.free && Math.abs(p.x - (view.ox + gas.L * view.s) - 8) < 26) dragP = true; }, drag(p) { if (dragP) { const L = K.clamp((p.x - 8 - view.ox) / view.s, LMIN, LMAX); gas.target = L; ctl.L.set(Math.round(L * 2) / 2); if (gas.partition) gas.partition = 0; } }, up() { dragP = false; } });

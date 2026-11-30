@@ -140,6 +140,11 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padd
 .k-hspeed .k-seg .k-btn{flex:none;padding:3px 8px;font-size:12px}
 .k-group.k-emptied{display:none}
 @media (max-width:1400px){.k-blurb{display:none}.k-top{gap:10px}.k-top:has(.k-hspeed:not([style*="none"])) .k-chip{display:none}}
+/* sharp text labels over a stage canvas (K.labels): real web text, so it stays crisp at any zoom */
+.k-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
+.k-lab{position:absolute;left:0;top:0;white-space:nowrap;font-size:12px;line-height:1.25;color:#e9eef8;text-shadow:0 0 3px rgba(0,0,0,.9),0 1px 2px rgba(0,0,0,.8);opacity:0;transition:opacity .25s ease;font-variant-numeric:tabular-nums;user-select:none}
+.k-lab.on{opacity:1}.k-lab.k-lab-off{opacity:0}.k-lab.k-lab-now{transition:none}
+.k-lab-bg{padding:1px 6px;border-radius:6px;text-shadow:none}
 </style></head><body>
 <script>
 "use strict";
@@ -670,6 +675,7 @@ const K = (() => {
       const W = cvs[0].width, H = cvs[0].height, out = document.createElement("canvas"); out.width = W; out.height = H; const x = out.getContext("2d");
       x.fillStyle = getComputedStyle(cvs[0].parentNode || document.body).backgroundColor || "#000"; x.fillRect(0, 0, W, H);
       for (const c of cvs) x.drawImage(c, 0, 0, W, H);
+      if (cvs[0].clientWidth) labels.paintAll(x, cvs[0], W / cvs[0].clientWidth);   // sharp text labels (K.labels) are web text over the canvas: paint them in too
       const url = out.toDataURL("image/png");
       if (name !== false) { const a = $("a"); a.href = url; a.download = (name || "screenshot").replace(/\.png$/i, "") + ".png"; document.body.append(a); a.click(); a.remove(); }
       return url;
@@ -830,6 +836,152 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     }
     return { rgb, css, sprite, glow, ball, stamp, layer, bloom, fade, fadePath, colormap, ramp, field, snap, vignette, cacheSize: () => cache.size };
   })();
+
+  /* ---- Sharp text labels over a stage canvas: K.labels(cv) ----
+     Text drawn into a canvas is a picture of text: it goes soft when the page is zoomed or shown on a projector.
+     K.labels puts real web text in a layer over a K.canvas instead, so it stays crisp at any zoom. Positions are in
+     the canvas's own coordinates (the same numbers you would give fillText), and the labels are refreshed each frame:
+         const lab = K.labels(cv);                       // once, after ui.canvas(...)
+         lab.begin();                                    // at the start of draw()
+         lab.put(x, y, "Demand", { color: "#5ad1ff", align: "left", size: 12, weight: 600 });
+         lab.end();                                      // at the end of draw(): labels not put this frame fade out
+     put(x, y, html, o) options (all optional):
+         align  "left" (default, like fillText) | "center" | "right"
+         base   "alphabetic" (default, like fillText) | "middle" | "top" | "bottom"
+         color, size (px), weight, font (a whole CSS font), italic
+         bg     a background colour for a small pill behind the text (good over busy pictures)
+         key    a name for the label, so it keeps its element (and its fade) while the text changes; without one,
+                labels are matched by the order they are put in each frame
+         avoid  "fade" (default): a label that would sit under the heads-up box or the investigation question fades out;
+                "move": it drops just below the box instead (for labels not tied to one spot); false: ignore the boxes
+         fade   false: appear and vanish at once (no CSS fade)
+         cls    extra CSS classes; title: a tooltip (the layer ignores the pointer unless o.title is set)
+     lab.map = (x, y) => [sx, sy] turns world coordinates into canvas ones for every label (or pass o.map to one).
+     lab.paint(ctx, scale) draws the visible labels into a 2D context (K.gl.screenshot does this, so labels appear in
+     saved pictures); K.labels.paintAll(ctx, canvasEl, scale) paints every label layer that sits over that canvas.
+     Labels are only a picture: nothing the model calculates reads them. */
+  const labelSets = new Set();
+  function labels(cv, defaults = {}) {
+    const el = cv.el || cv, host = el.parentNode, layer = $("div", "k-labels"); host.append(layer);
+    const live = new Map(); let n = 0, frameNo = 0;
+    const BASE = { alphabetic: 0.8, middle: 0.5, top: 0, bottom: 1 }, ALIGN = { left: 0, start: 0, center: 0.5, right: 1, end: 1 };
+    const L = {
+      layer, map: null,
+      begin() { n = 0; frameNo++; return L; },
+      put(x, y, text, o = {}) {
+        o = Object.assign({}, defaults, o);
+        const key = o.key != null ? "k:" + o.key : "#" + n++; let e = live.get(key);
+        if (!e) { e = { el: $("div", "k-lab"), text: null, sig: null, fresh: true }; layer.append(e.el); live.set(key, e); }
+        text = String(text);
+        if (e.text !== text) { e.el.innerHTML = text; e.text = text; e.dirty = true; }
+        const sig = [o.color, o.size, o.weight, o.font, o.italic, o.bg, o.cls, o.fade, o.title].join("|");
+        if (e.sig !== sig) {
+          const s = e.el.style; s.color = o.color || ""; s.font = o.font || ""; if (!o.font) { s.fontSize = o.size ? o.size + "px" : ""; s.fontWeight = o.weight || ""; s.fontStyle = o.italic ? "italic" : ""; }
+          s.background = o.bg || ""; e.el.className = "k-lab" + (o.bg ? " k-lab-bg" : "") + (o.fade === false ? " k-lab-now" : "") + (o.cls ? " " + o.cls : "") + (e.el.classList.contains("on") ? " on" : "");
+          e.el.title = o.title || ""; e.el.style.pointerEvents = o.title ? "auto" : ""; e.sig = sig; e.dirty = true;
+        }
+        const m = o.map || L.map, p = m ? m(x, y) : [x, y];
+        e.x = p[0]; e.y = p[1]; e.ax = ALIGN[o.align || "left"] ?? 0; e.ay = BASE[o.base || "alphabetic"] ?? 0.8; e.avoid = o.avoid == null ? "fade" : o.avoid; e.seen = frameNo; e.t = performance.now();
+        return e.el;
+      },
+      end() {
+        if (!layer.isConnected) return;
+        // 1. read: the boxes to keep clear of, and the size of any label whose text or style changed (one layout for all)
+        const lr = layer.getBoundingClientRect(), boxes = [];
+        for (const b of host.querySelectorAll(":scope > .k-hud, :scope > .k-banner")) if (b.style.display !== "none" && b.innerHTML) { const r = b.getBoundingClientRect(); if (r.width) boxes.push({ l: r.left - lr.left - 4, t: r.top - lr.top - 4, r: r.right - lr.left + 4, b: r.bottom - lr.top + 4 }); }
+        for (const e of live.values()) if (e.dirty && e.seen === frameNo) { e.w = e.el.offsetWidth; e.h = e.el.offsetHeight; e.fs = parseFloat(getComputedStyle(e.el).fontSize) || 12; e.dirty = false; }
+        // 2. write: positions, and the class that fades each label in or out
+        const now = performance.now();
+        for (const [k, e] of live) {
+          if (e.seen !== frameNo) { e.el.classList.remove("on"); if (now - e.t > 450) { e.el.remove(); live.delete(k); } continue; }
+          // "alphabetic" (like fillText): y is the baseline, which sits about 0.8 of the font size below the top of the letters
+          let x = e.x - e.ax * e.w, y = e.ay === 0.8 ? e.y - (e.h - e.fs) / 2 - 0.8 * e.fs : e.y - e.ay * e.h, hide = false;
+          if (e.avoid) for (const b of boxes) if (x < b.r && x + e.w > b.l && y < b.b && y + e.h > b.t) { if (e.avoid === "move" && b.b + e.h < lr.height) y = b.b; else hide = true; }
+          const tf = `translate(${Math.round(x)}px,${Math.round(y)}px)`; if (e.tf !== tf) { e.el.style.transform = tf; e.tf = tf; }
+          e.px = Math.round(x); e.py = Math.round(y);
+          e.el.classList.toggle("k-lab-off", hide); if (!e.el.classList.contains("on")) e.el.classList.add("on");
+        }
+      },
+      clear() { L.begin(); L.end(); },
+      // draw the labels that are showing into a 2D context (for saved pictures); scale = canvas pixels per CSS pixel
+      paint(ctx, scale = 1, ox = 0, oy = 0) {
+        ctx.save(); ctx.scale(scale, scale); ctx.translate(ox, oy);
+        for (const e of live.values()) {
+          const cs = getComputedStyle(e.el), a = +cs.opacity; if (!(a > 0.05) || e.seen !== frameNo || cs.display === "none") continue;
+          ctx.globalAlpha = a; const pl = parseFloat(cs.paddingLeft) || 0, pt = parseFloat(cs.paddingTop) || 0;
+          if (e.el.classList.contains("k-lab-bg")) { ctx.fillStyle = cs.backgroundColor; ctx.beginPath(); ctx.roundRect(e.px, e.py, e.w, e.h, parseFloat(cs.borderTopLeftRadius) || 0); ctx.fill(); }
+          ctx.font = cs.font; ctx.fillStyle = cs.color; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+          const lines = e.el.innerText.split("\n"), lh = (e.h - 2 * pt) / lines.length;
+          if (cs.textShadow && cs.textShadow !== "none") { ctx.shadowColor = "rgba(0,0,0,.85)"; ctx.shadowBlur = 3 * scale; }
+          lines.forEach((t, i) => ctx.fillText(t, e.px + pl, e.py + pt + lh * (i + 0.5)));
+          ctx.shadowBlur = 0;
+        }
+        ctx.restore();
+      },
+      host, canvasEl: el
+    };
+    labelSets.add(L); return L;
+  }
+  labels.paintAll = (ctx, canvasEl, scale = 1) => { for (const L of labelSets) if (L.layer.isConnected && (L.canvasEl === canvasEl || L.host === canvasEl.parentNode)) L.paint(ctx, scale, L.layer.offsetLeft - canvasEl.offsetLeft, L.layer.offsetTop - canvasEl.offsetTop); };
+
+  /* ---- Smoother motion: a fixed physics step, drawn at screen rate ----
+     A model that moves in fixed steps (one hour of a storm, one generation, 1/120 s of a pendulum) looks jerky when the
+     screen draws faster than the model steps. K.fixed keeps the model on its fixed step (so its results never depend on
+     the frame rate) and tells the drawing how far it is between the last step and the next:
+         const clock = K.fixed(1, h => model.step(h), { save: () => storms.forEach(s => { s.px = s.x; s.py = s.y; }) });
+         ui.run(dt => clock.advance(rate * dt), () => { const x = clock.mix(s.px, s.x); ... });
+     advance(dt) adds dt to the clock and takes as many whole steps of size h as fit (save() runs just before each
+     step, to keep the positions it starts from); clock.alpha (0 to 1) is the fraction of the next step already
+     waited, and clock.mix(prev, now) blends between them, so the picture runs one step behind the model, smoothly.
+     o.maxSteps caps the steps per frame (the rest of the time is dropped, so a slow computer slows the model down
+     rather than freezing); without it every step is taken, exactly as a plain "while (acc >= h)" loop would.
+     clock.mixArr(prev, now, out) blends whole arrays; clock.reset() empties the clock (after a jump, so nothing blends
+     across it). The batch runs never use this: they call the model's own step directly. */
+  function fixed(h, step, o = {}) {
+    const max = o.maxSteps == null ? Infinity : o.maxSteps;
+    const c = {
+      h, acc: 0, alpha: 0, steps: 0,
+      advance(dt) {
+        c.acc += dt; let k = 0;
+        while (c.acc >= c.h && k < max) { if (o.save) o.save(); c.acc -= c.h; step(c.h); k++; c.steps++; }
+        if (c.acc >= c.h) c.acc = 0;   // hit maxSteps: drop the backlog instead of piling it up
+        c.alpha = c.h > 0 ? clamp(c.acc / c.h, 0, 1) : 1; return k;
+      },
+      mix: (a, b) => a + (b - a) * c.alpha,
+      mixArr(a, b, out = new Float64Array(b.length)) { const t = c.alpha; for (let i = 0; i < b.length; i++) out[i] = a[i] + (b[i] - a[i]) * t; return out; },
+      reset() { c.acc = 0; c.alpha = 1; if (o.save) o.save(); }
+    };
+    return c;
+  }
+
+  /* ---- Easing: for the camera, zoom and numbers shown on screen (never for the model itself) ----
+     K.ease.inOut(t), .out(t), .in(t), .smooth(t), .linear(t): shapes for t from 0 to 1.
+     K.ease.follow(now, target, dt, time = 0.25): glide towards a moving target (a camera following a planet, a zoom
+       fitting a new flight): about 95% of the way there after `time` seconds, the same at any frame rate.
+     K.tween(start, { time: 0.4, ease: K.ease.inOut }): a value that glides when you give it a new target.
+         const zoom = K.tween(1);  zoom.to(3);   ...  each frame: draw with zoom.value
+       .to(target) starts a glide from wherever it is now; .set(v) jumps; .value reads it; .done says it has arrived;
+       .target is where it is going. The value can be a number, an array of numbers, or an object of numbers
+       ({ x, y, scale }), so a whole camera can glide together. It runs on the wall clock, not the model's clock,
+       so pausing the model does not freeze the camera. */
+  const ease = {
+    linear: t => t, in: t => t * t * t, out: t => 1 - (1 - t) ** 3,
+    inOut: t => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2, smooth: t => t * t * (3 - 2 * t),
+    follow(now, target, dt, time = 0.25) { if (!(time > 0) || !(dt >= 0)) return target; const k = Math.exp(-3 * dt / time), v = target + (now - target) * k; return Math.abs(v - target) < 1e-9 * (1 + Math.abs(target)) ? target : v; }
+  };
+  function tween(start, o = {}) {
+    const blend = (a, b, t) => typeof b === "number" ? a + (b - a) * t : Array.isArray(b) ? b.map((v, i) => blend(a[i], v, t)) : Object.fromEntries(Object.keys(b).map(k => [k, blend(a[k], b[k], t)]));
+    const copy = v => typeof v === "number" ? v : JSON.parse(JSON.stringify(v));
+    let from = copy(start), target = copy(start), t0 = 0, dur = 0;
+    const tw = {
+      get value() { const t = dur > 0 ? clamp((performance.now() - t0) / dur, 0, 1) : 1; return t >= 1 ? target : blend(from, target, (o.ease || ease.inOut)(t)); },
+      get done() { return dur <= 0 || performance.now() - t0 >= dur; },
+      get target() { return target; },
+      to(v, time) { if (JSON.stringify(v) === JSON.stringify(target)) return tw; from = copy(tw.value); target = copy(v); t0 = performance.now(); dur = 1000 * (time != null ? time : o.time != null ? o.time : 0.4); return tw; },
+      set(v) { from = copy(v); target = copy(v); dur = 0; return tw; }
+    };
+    return tw;
+  }
 
   function app(o) {
     document.title = o.title + " · Science Simulations";
@@ -1017,7 +1169,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     K_last = ui;
     return ui;
   }
-  return { gl: glKit, sound, fx, $, cssVar, col, clamp, lerp, rng, mean, sd, se, linfit, download, sig, slider, seg, toggle, btn, row, readout, note, canvas, pointer, chart, histogram, app, worksheetDoc, batchSummary, get ui() { return K_last; } };
+  return { gl: glKit, sound, fx, $, cssVar, col, clamp, lerp, rng, mean, sd, se, linfit, download, sig, slider, seg, toggle, btn, row, readout, note, canvas, pointer, chart, histogram, labels, fixed, ease, tween, app, worksheetDoc, batchSummary, get ui() { return K_last; } };
 })();
 </script>
 <script>
@@ -1159,14 +1311,15 @@ function solve() { if (P.mode === "parallel") return parallel(P.E, P.r, P.R1, P.
 
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
+const lab = K.labels(cv);   // sharp text labels (K.labels): component names and meter readings as real web text, crisp at any zoom
 // a wire path as a list of points; dots travel along it at a speed set by its current
 function along(path, d) { let L = 0; for (let i = 1; i < path.length; i++) { const s = Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]); if (d <= L + s) { const f = (d - L) / s; return [path[i - 1][0] + (path[i][0] - path[i - 1][0]) * f, path[i - 1][1] + (path[i][1] - path[i - 1][1]) * f]; } L += s; } return path[path.length - 1]; }
 const plen = path => { let L = 0; for (let i = 1; i < path.length; i++) L += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]); return L; };
-function flow(c, key, path, I, dt) { const L = plen(path), n = Math.round(L / 28); const st = dots[key] || (dots[key] = { off: 0 }); st.off = (st.off + I * speed * 160 * dt) % 28; c.fillStyle = "#ffd166"; for (let k = 0; k < n; k++) { const p = along(path, (k * 28 + st.off) % L); c.beginPath(); c.arc(p[0], p[1], 3.2, 0, 6.3); c.fill(); } }
+function flow(c, key, path, I, dt) { const L = plen(path), n = Math.round(L / 28); const st = dots[key] || (dots[key] = { off: 0 }); st.I = K.ease.follow(st.I == null ? I : st.I, I, dt, 0.35); st.off = (st.off + st.I * speed * 160 * dt) % 28;   /* the dots speed up or slow down smoothly when the current changes (K.ease.follow: only the picture eases; every number shown is the exact one) */ c.fillStyle = "#ffd166"; for (let k = 0; k < n; k++) { const p = along(path, (k * 28 + st.off) % L); c.beginPath(); c.arc(p[0], p[1], 3.2, 0, 6.3); c.fill(); } }
 function wire(c, path) { c.strokeStyle = "#7d889e"; c.lineWidth = 3; c.beginPath(); path.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); }
-function cell(c, x, y, label) { c.fillStyle = "#080c15"; c.fillRect(x - 24, y - 22, 48, 44); c.strokeStyle = "#eef2f8"; c.lineWidth = 3; c.beginPath(); c.moveTo(x - 8, y - 20); c.lineTo(x - 8, y + 20); c.stroke(); c.lineWidth = 6; c.beginPath(); c.moveTo(x + 8, y - 11); c.lineTo(x + 8, y + 11); c.stroke(); c.fillStyle = "#ff8a8a"; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("+", x - 16, y - 24); c.fillStyle = "#6fb1ff"; c.fillText("−", x + 16, y - 24); c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.fillText(label, x, y + 40); }
+function cell(c, x, y, label) { c.fillStyle = "#080c15"; c.fillRect(x - 24, y - 22, 48, 44); c.strokeStyle = "#eef2f8"; c.lineWidth = 3; c.beginPath(); c.moveTo(x - 8, y - 20); c.lineTo(x - 8, y + 20); c.stroke(); c.lineWidth = 6; c.beginPath(); c.moveTo(x + 8, y - 11); c.lineTo(x + 8, y + 11); c.stroke(); lab.put(x - 16, y - 24, "+", { align: "center", color: "#ff8a8a", size: 14, weight: 600 }); lab.put(x + 16, y - 24, "−", { align: "center", color: "#6fb1ff", size: 14, weight: 600 }); lab.put(x, y + 40, label, { align: "center", color: "#eef2f8", size: 13, weight: 600 }); }
 let labR = 0;   // right-hand edge of the component labels drawn this frame, so the read-outs can start clear of them
-function component(c, kind, x, y, vert, I, V, label, lab = 44) {
+function component(c, kind, x, y, vert, I, V, label, off = 44) {   // off: how far right of a vertical component its labels start
   c.save(); c.translate(x, y); if (vert) c.rotate(Math.PI / 2); c.fillStyle = "#080c15"; c.fillRect(-36, -18, 72, 36);
   const P2 = Math.abs(I * V);
   if (kind === "lamp") { const glow = K.clamp(P2 / 3, 0, 1); if (glow > 0.02) { const gr = c.createRadialGradient(0, 0, 2, 0, 0, 60); gr.addColorStop(0, `rgba(255,236,150,${0.9 * glow})`); gr.addColorStop(1, "rgba(255,200,80,0)"); c.fillStyle = gr; c.beginPath(); c.arc(0, 0, 60, 0, 6.3); c.fill(); } c.strokeStyle = "#eef2f8"; c.lineWidth = 2.5; c.beginPath(); c.arc(0, 0, 16, 0, 6.3); c.stroke(); c.beginPath(); c.moveTo(-11, -11); c.lineTo(11, 11); c.moveTo(11, -11); c.lineTo(-11, 11); c.stroke(); }
@@ -1175,16 +1328,17 @@ function component(c, kind, x, y, vert, I, V, label, lab = 44) {
     if (kind === "ldr") { c.beginPath(); c.arc(0, 0, 22, 0, 6.3); c.stroke(); c.strokeStyle = "#ffd166"; c.lineWidth = 1.5; for (const o of [-8, 6]) { c.beginPath(); c.moveTo(o - 14, -32); c.lineTo(o - 4, -22); c.lineTo(o - 9, -23); c.moveTo(o - 4, -22); c.lineTo(o - 5, -27); c.stroke(); } }
     if (kind === "therm") { c.beginPath(); c.moveTo(-30, 16); c.lineTo(24, -16); c.lineTo(32, -16); c.stroke(); } }
   c.restore();
-  c.fillStyle = "#eef2f8"; c.font = "600 12.5px Segoe UI,sans-serif"; c.textAlign = "center"; const ly = vert ? y : y + 36, lx = vert ? x + 56 : x;
-  c.textAlign = vert ? "left" : "center"; c.fillText(label, vert ? x + lab : x, vert ? y - 20 : ly); if (vert) labR = Math.max(labR, x + lab + c.measureText(label).width);
-  c.font = "12px Segoe UI,sans-serif"; c.fillStyle = "#7fe3a0"; c.fillText(Math.abs(V).toFixed(2) + " V", vert ? x + lab : x, vert ? y - 2 : ly + 17); c.fillStyle = "#ffd166"; c.fillText(fmtI(I), vert ? x + lab : x, vert ? y + 15 : ly + 33);
+  // the name, voltage and current as sharp text labels (K.labels); measureText still finds where the read-outs on the right can start
+  c.font = "600 12.5px Segoe UI,sans-serif"; const ly = vert ? y : y + 36, tx = vert ? x + off : x, al = vert ? "left" : "center";
+  lab.put(tx, vert ? y - 20 : ly, label, { align: al, color: "#eef2f8", size: 12.5, weight: 600 }); if (vert) labR = Math.max(labR, x + off + c.measureText(label).width);
+  lab.put(tx, vert ? y - 2 : ly + 17, Math.abs(V).toFixed(2) + " V", { align: al, color: "#7fe3a0" }); lab.put(tx, vert ? y + 15 : ly + 33, fmtI(I), { align: al, color: "#ffd166" });
 }
 const fmtI = I => Math.abs(I) < 0.001 ? (I * 1e6).toFixed(0) + " µA" : Math.abs(I) < 1 ? (I * 1000).toFixed(1) + " mA" : I.toFixed(2) + " A";
-function meter(c, x, y, ch, val, col) { c.fillStyle = "#121a2b"; c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 20, 0, 6.3); c.fill(); c.stroke(); c.fillStyle = col; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(ch, x, y + 5); c.font = "600 12px Consolas,monospace"; c.fillText(val, x, y + 38); }
+function meter(c, x, y, ch, val, col) { c.fillStyle = "#121a2b"; c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 20, 0, 6.3); c.fill(); c.stroke(); lab.put(x, y + 5, ch, { align: "center", color: col, size: 14, weight: 600 }); lab.put(x, y + 38, val, { align: "center", color: col, font: "600 12px Consolas,monospace" }); }
 // a voltmeter connected across a vertical component at x (between rows T and B), drawn dx to one side: it is in parallel with the component
 function voltmeter(c, x, T, B, dx, V) { c.strokeStyle = "#7fe3a0"; c.setLineDash([4, 4]); c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, T + 30); c.lineTo(x + dx, T + 30); c.lineTo(x + dx, B - 30); c.lineTo(x, B - 30); c.stroke(); c.setLineDash([]); c.fillStyle = "#7fe3a0"; [T + 30, B - 30].forEach(y => { c.beginPath(); c.arc(x, y, 3, 0, 6.3); c.fill(); }); meter(c, x + dx, (T + B) / 2, "V", Math.abs(V).toFixed(2) + " V", "#7fe3a0"); }
 function draw(dt) {
-  const c = cv.ctx, w = cv.w, h = cv.h, s = solve(), m = P.mode; c.fillStyle = "#080c15"; c.fillRect(0, 0, w, h); labR = 0;
+  const c = cv.ctx, w = cv.w, h = cv.h, s = solve(), m = P.mode; c.fillStyle = "#080c15"; c.fillRect(0, 0, w, h); labR = 0; lab.begin();
   const L = w * 0.15, R = w * 0.47, T = h * 0.2, B = h * 0.78, cx = (L + R) / 2, name = COMP[P.x].name;
   if (m === "series") {
     const path = [[cx - 30, T], [L, T], [L, B], [R, B], [R, T], [cx + 30, T], [cx - 30, T]];
@@ -1199,7 +1353,7 @@ function draw(dt) {
     meter(c, (L + M) / 2, B, "A", fmtI(s.I), "#ffd166"); voltmeter(c, R, T, B, 64, s.Vx);
   } else if (m === "iv") {
     wire(c, [[cx - 30, T], [L, T], [L, B], [R, B], [R, T], [cx + 30, T]]); flow(c, "iv", [[cx - 24, T], [L, T], [L, B], [R, B], [R, T], [cx + 24, T]], s.I * (P.x === "diode" || P.x === "lamp" ? 3 : 1), dt);
-    c.fillStyle = "#080c15"; c.fillRect(cx - 34, T - 24, 68, 48); c.strokeStyle = "#eef2f8"; c.lineWidth = 2; c.beginPath(); c.arc(cx, T, 20, 0, 6.3); c.stroke(); c.font = "600 12px Segoe UI,sans-serif"; c.fillStyle = "#eef2f8"; c.textAlign = "center"; c.fillText("variable supply " + P.Vsup.toFixed(2) + " V", cx, T - 32); c.fillText("~", cx, T + 5);
+    c.fillStyle = "#080c15"; c.fillRect(cx - 34, T - 24, 68, 48); c.strokeStyle = "#eef2f8"; c.lineWidth = 2; c.beginPath(); c.arc(cx, T, 20, 0, 6.3); c.stroke(); lab.put(cx, T - 32, "variable supply " + P.Vsup.toFixed(2) + " V", { align: "center", color: "#eef2f8", weight: 600 }); lab.put(cx, T + 5, "~", { align: "center", color: "#eef2f8", size: 16, weight: 600 });
     component(c, P.x, R, (T + B) / 2, true, s.I, s.Vx, name, 108); meter(c, (L + R) / 2, B, "A", fmtI(s.I), "#ffd166"); voltmeter(c, R, T, B, 64, s.Vx);
   } else {
     // the cell: an ideal EMF and its internal resistance inside a dashed box
@@ -1208,13 +1362,14 @@ function draw(dt) {
     c.strokeStyle = "rgba(220,230,250,.5)"; c.setLineDash([6, 5]); c.lineWidth = 1.5; c.strokeRect(bx - 6, T - 40, bw + 12, 80); c.setLineDash([]); cell(c, bx + 40, T, "ε = " + P.eInt.toFixed(1) + " V"); component(c, "resistor", bx + 130, T, false, s.I, s.I * P.rInt, "r = " + P.rInt + " Ω");
     component(c, "resistor", R, (T + B) / 2, true, s.I, s.V1, "load R = " + P.load.toFixed(1) + " Ω"); meter(c, (L + R) / 2, B, "A", fmtI(s.I), "#ffd166");
     c.strokeStyle = "#7fe3a0"; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(bx - 6, T); c.lineTo(bx - 6, T + 100); c.lineTo(bx + bw + 6, T + 100); c.lineTo(bx + bw + 6, T); c.stroke(); c.setLineDash([]); meter(c, cx, T + 100, "V", s.Vt.toFixed(2) + " V", "#7fe3a0");
-    c.fillStyle = "#cfd8ea"; c.font = "12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("lost inside the cell: Ir = " + (s.I * P.rInt).toFixed(2) + " V", cx, T - 50);
+    lab.put(cx, T - 50, "lost inside the cell: Ir = " + (s.I * P.rInt).toFixed(2) + " V", { align: "center", color: "#cfd8ea" });
   }
   // energy story on the right
   const tx = Math.max(w * 0.7, labR + 28), rows = m === "emf" ? [["EMF ε", P.eInt.toFixed(2) + " V"], ["terminal p.d.", s.Vt.toFixed(2) + " V"], ["lost volts Ir", (s.I * P.rInt).toFixed(2) + " V"], ["power to the load", (s.I * s.V1).toFixed(2) + " W"], ["power wasted in the cell", (s.I * s.I * P.rInt).toFixed(2) + " W"]]
     : m === "iv" ? [["voltage", s.Vx.toFixed(2) + " V"], ["current", fmtI(s.I)], ["resistance V/I", Math.abs(s.I) > 1e-6 ? (s.Vx / s.I).toPrecision(3) + " Ω" : "very large"], ["power", (s.I * s.Vx).toFixed(3) + " W"]]
     : [["supply", P.E.toFixed(2) + " V"], [m === "series" ? "V₁ + V₂" : "V across each branch", m === "series" ? (s.V1 + s.Vx).toFixed(2) + " V" : s.Vx.toFixed(2) + " V"], [m === "series" ? "same current everywhere" : "I₁ + I₂", m === "series" ? fmtI(s.I) : fmtI(s.I1) + " + " + fmtI(s.Ix)], [COMP[P.x].name.split(" (")[0] + "'s resistance", (Math.abs(s.Ix) > 1e-9 ? s.Vx / s.Ix : Infinity).toPrecision(3) + " Ω"], ["total power", (s.I * (P.E - s.I * P.r)).toFixed(3) + " W"]];
-  c.textAlign = "left"; rows.forEach(([a, b], i) => { c.fillStyle = "#aab6cc"; c.font = "12.5px Segoe UI,sans-serif"; c.fillText(a, tx, T + i * 40); c.fillStyle = "#eef2f8"; c.font = "600 16px Segoe UI,sans-serif"; c.fillText(b, tx, T + i * 40 + 19); });
+  rows.forEach(([a, b], i) => { lab.put(tx, T + i * 40, a, { color: "#aab6cc", size: 12.5 }); lab.put(tx, T + i * 40 + 19, b, { color: "#eef2f8", size: 16, weight: 600 }); });
+  lab.end();
 }
 const ch1 = K.chart(ui.dock, { title: "", yMin: null });
 const ch2 = K.chart(ui.dock, { title: "" });

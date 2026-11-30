@@ -140,6 +140,11 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padd
 .k-hspeed .k-seg .k-btn{flex:none;padding:3px 8px;font-size:12px}
 .k-group.k-emptied{display:none}
 @media (max-width:1400px){.k-blurb{display:none}.k-top{gap:10px}.k-top:has(.k-hspeed:not([style*="none"])) .k-chip{display:none}}
+/* sharp text labels over a stage canvas (K.labels): real web text, so it stays crisp at any zoom */
+.k-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
+.k-lab{position:absolute;left:0;top:0;white-space:nowrap;font-size:12px;line-height:1.25;color:#e9eef8;text-shadow:0 0 3px rgba(0,0,0,.9),0 1px 2px rgba(0,0,0,.8);opacity:0;transition:opacity .25s ease;font-variant-numeric:tabular-nums;user-select:none}
+.k-lab.on{opacity:1}.k-lab.k-lab-off{opacity:0}.k-lab.k-lab-now{transition:none}
+.k-lab-bg{padding:1px 6px;border-radius:6px;text-shadow:none}
 </style></head><body>
 <script>
 "use strict";
@@ -670,6 +675,7 @@ const K = (() => {
       const W = cvs[0].width, H = cvs[0].height, out = document.createElement("canvas"); out.width = W; out.height = H; const x = out.getContext("2d");
       x.fillStyle = getComputedStyle(cvs[0].parentNode || document.body).backgroundColor || "#000"; x.fillRect(0, 0, W, H);
       for (const c of cvs) x.drawImage(c, 0, 0, W, H);
+      if (cvs[0].clientWidth) labels.paintAll(x, cvs[0], W / cvs[0].clientWidth);   // sharp text labels (K.labels) are web text over the canvas: paint them in too
       const url = out.toDataURL("image/png");
       if (name !== false) { const a = $("a"); a.href = url; a.download = (name || "screenshot").replace(/\.png$/i, "") + ".png"; document.body.append(a); a.click(); a.remove(); }
       return url;
@@ -830,6 +836,152 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     }
     return { rgb, css, sprite, glow, ball, stamp, layer, bloom, fade, fadePath, colormap, ramp, field, snap, vignette, cacheSize: () => cache.size };
   })();
+
+  /* ---- Sharp text labels over a stage canvas: K.labels(cv) ----
+     Text drawn into a canvas is a picture of text: it goes soft when the page is zoomed or shown on a projector.
+     K.labels puts real web text in a layer over a K.canvas instead, so it stays crisp at any zoom. Positions are in
+     the canvas's own coordinates (the same numbers you would give fillText), and the labels are refreshed each frame:
+         const lab = K.labels(cv);                       // once, after ui.canvas(...)
+         lab.begin();                                    // at the start of draw()
+         lab.put(x, y, "Demand", { color: "#5ad1ff", align: "left", size: 12, weight: 600 });
+         lab.end();                                      // at the end of draw(): labels not put this frame fade out
+     put(x, y, html, o) options (all optional):
+         align  "left" (default, like fillText) | "center" | "right"
+         base   "alphabetic" (default, like fillText) | "middle" | "top" | "bottom"
+         color, size (px), weight, font (a whole CSS font), italic
+         bg     a background colour for a small pill behind the text (good over busy pictures)
+         key    a name for the label, so it keeps its element (and its fade) while the text changes; without one,
+                labels are matched by the order they are put in each frame
+         avoid  "fade" (default): a label that would sit under the heads-up box or the investigation question fades out;
+                "move": it drops just below the box instead (for labels not tied to one spot); false: ignore the boxes
+         fade   false: appear and vanish at once (no CSS fade)
+         cls    extra CSS classes; title: a tooltip (the layer ignores the pointer unless o.title is set)
+     lab.map = (x, y) => [sx, sy] turns world coordinates into canvas ones for every label (or pass o.map to one).
+     lab.paint(ctx, scale) draws the visible labels into a 2D context (K.gl.screenshot does this, so labels appear in
+     saved pictures); K.labels.paintAll(ctx, canvasEl, scale) paints every label layer that sits over that canvas.
+     Labels are only a picture: nothing the model calculates reads them. */
+  const labelSets = new Set();
+  function labels(cv, defaults = {}) {
+    const el = cv.el || cv, host = el.parentNode, layer = $("div", "k-labels"); host.append(layer);
+    const live = new Map(); let n = 0, frameNo = 0;
+    const BASE = { alphabetic: 0.8, middle: 0.5, top: 0, bottom: 1 }, ALIGN = { left: 0, start: 0, center: 0.5, right: 1, end: 1 };
+    const L = {
+      layer, map: null,
+      begin() { n = 0; frameNo++; return L; },
+      put(x, y, text, o = {}) {
+        o = Object.assign({}, defaults, o);
+        const key = o.key != null ? "k:" + o.key : "#" + n++; let e = live.get(key);
+        if (!e) { e = { el: $("div", "k-lab"), text: null, sig: null, fresh: true }; layer.append(e.el); live.set(key, e); }
+        text = String(text);
+        if (e.text !== text) { e.el.innerHTML = text; e.text = text; e.dirty = true; }
+        const sig = [o.color, o.size, o.weight, o.font, o.italic, o.bg, o.cls, o.fade, o.title].join("|");
+        if (e.sig !== sig) {
+          const s = e.el.style; s.color = o.color || ""; s.font = o.font || ""; if (!o.font) { s.fontSize = o.size ? o.size + "px" : ""; s.fontWeight = o.weight || ""; s.fontStyle = o.italic ? "italic" : ""; }
+          s.background = o.bg || ""; e.el.className = "k-lab" + (o.bg ? " k-lab-bg" : "") + (o.fade === false ? " k-lab-now" : "") + (o.cls ? " " + o.cls : "") + (e.el.classList.contains("on") ? " on" : "");
+          e.el.title = o.title || ""; e.el.style.pointerEvents = o.title ? "auto" : ""; e.sig = sig; e.dirty = true;
+        }
+        const m = o.map || L.map, p = m ? m(x, y) : [x, y];
+        e.x = p[0]; e.y = p[1]; e.ax = ALIGN[o.align || "left"] ?? 0; e.ay = BASE[o.base || "alphabetic"] ?? 0.8; e.avoid = o.avoid == null ? "fade" : o.avoid; e.seen = frameNo; e.t = performance.now();
+        return e.el;
+      },
+      end() {
+        if (!layer.isConnected) return;
+        // 1. read: the boxes to keep clear of, and the size of any label whose text or style changed (one layout for all)
+        const lr = layer.getBoundingClientRect(), boxes = [];
+        for (const b of host.querySelectorAll(":scope > .k-hud, :scope > .k-banner")) if (b.style.display !== "none" && b.innerHTML) { const r = b.getBoundingClientRect(); if (r.width) boxes.push({ l: r.left - lr.left - 4, t: r.top - lr.top - 4, r: r.right - lr.left + 4, b: r.bottom - lr.top + 4 }); }
+        for (const e of live.values()) if (e.dirty && e.seen === frameNo) { e.w = e.el.offsetWidth; e.h = e.el.offsetHeight; e.fs = parseFloat(getComputedStyle(e.el).fontSize) || 12; e.dirty = false; }
+        // 2. write: positions, and the class that fades each label in or out
+        const now = performance.now();
+        for (const [k, e] of live) {
+          if (e.seen !== frameNo) { e.el.classList.remove("on"); if (now - e.t > 450) { e.el.remove(); live.delete(k); } continue; }
+          // "alphabetic" (like fillText): y is the baseline, which sits about 0.8 of the font size below the top of the letters
+          let x = e.x - e.ax * e.w, y = e.ay === 0.8 ? e.y - (e.h - e.fs) / 2 - 0.8 * e.fs : e.y - e.ay * e.h, hide = false;
+          if (e.avoid) for (const b of boxes) if (x < b.r && x + e.w > b.l && y < b.b && y + e.h > b.t) { if (e.avoid === "move" && b.b + e.h < lr.height) y = b.b; else hide = true; }
+          const tf = `translate(${Math.round(x)}px,${Math.round(y)}px)`; if (e.tf !== tf) { e.el.style.transform = tf; e.tf = tf; }
+          e.px = Math.round(x); e.py = Math.round(y);
+          e.el.classList.toggle("k-lab-off", hide); if (!e.el.classList.contains("on")) e.el.classList.add("on");
+        }
+      },
+      clear() { L.begin(); L.end(); },
+      // draw the labels that are showing into a 2D context (for saved pictures); scale = canvas pixels per CSS pixel
+      paint(ctx, scale = 1, ox = 0, oy = 0) {
+        ctx.save(); ctx.scale(scale, scale); ctx.translate(ox, oy);
+        for (const e of live.values()) {
+          const cs = getComputedStyle(e.el), a = +cs.opacity; if (!(a > 0.05) || e.seen !== frameNo || cs.display === "none") continue;
+          ctx.globalAlpha = a; const pl = parseFloat(cs.paddingLeft) || 0, pt = parseFloat(cs.paddingTop) || 0;
+          if (e.el.classList.contains("k-lab-bg")) { ctx.fillStyle = cs.backgroundColor; ctx.beginPath(); ctx.roundRect(e.px, e.py, e.w, e.h, parseFloat(cs.borderTopLeftRadius) || 0); ctx.fill(); }
+          ctx.font = cs.font; ctx.fillStyle = cs.color; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+          const lines = e.el.innerText.split("\n"), lh = (e.h - 2 * pt) / lines.length;
+          if (cs.textShadow && cs.textShadow !== "none") { ctx.shadowColor = "rgba(0,0,0,.85)"; ctx.shadowBlur = 3 * scale; }
+          lines.forEach((t, i) => ctx.fillText(t, e.px + pl, e.py + pt + lh * (i + 0.5)));
+          ctx.shadowBlur = 0;
+        }
+        ctx.restore();
+      },
+      host, canvasEl: el
+    };
+    labelSets.add(L); return L;
+  }
+  labels.paintAll = (ctx, canvasEl, scale = 1) => { for (const L of labelSets) if (L.layer.isConnected && (L.canvasEl === canvasEl || L.host === canvasEl.parentNode)) L.paint(ctx, scale, L.layer.offsetLeft - canvasEl.offsetLeft, L.layer.offsetTop - canvasEl.offsetTop); };
+
+  /* ---- Smoother motion: a fixed physics step, drawn at screen rate ----
+     A model that moves in fixed steps (one hour of a storm, one generation, 1/120 s of a pendulum) looks jerky when the
+     screen draws faster than the model steps. K.fixed keeps the model on its fixed step (so its results never depend on
+     the frame rate) and tells the drawing how far it is between the last step and the next:
+         const clock = K.fixed(1, h => model.step(h), { save: () => storms.forEach(s => { s.px = s.x; s.py = s.y; }) });
+         ui.run(dt => clock.advance(rate * dt), () => { const x = clock.mix(s.px, s.x); ... });
+     advance(dt) adds dt to the clock and takes as many whole steps of size h as fit (save() runs just before each
+     step, to keep the positions it starts from); clock.alpha (0 to 1) is the fraction of the next step already
+     waited, and clock.mix(prev, now) blends between them, so the picture runs one step behind the model, smoothly.
+     o.maxSteps caps the steps per frame (the rest of the time is dropped, so a slow computer slows the model down
+     rather than freezing); without it every step is taken, exactly as a plain "while (acc >= h)" loop would.
+     clock.mixArr(prev, now, out) blends whole arrays; clock.reset() empties the clock (after a jump, so nothing blends
+     across it). The batch runs never use this: they call the model's own step directly. */
+  function fixed(h, step, o = {}) {
+    const max = o.maxSteps == null ? Infinity : o.maxSteps;
+    const c = {
+      h, acc: 0, alpha: 0, steps: 0,
+      advance(dt) {
+        c.acc += dt; let k = 0;
+        while (c.acc >= c.h && k < max) { if (o.save) o.save(); c.acc -= c.h; step(c.h); k++; c.steps++; }
+        if (c.acc >= c.h) c.acc = 0;   // hit maxSteps: drop the backlog instead of piling it up
+        c.alpha = c.h > 0 ? clamp(c.acc / c.h, 0, 1) : 1; return k;
+      },
+      mix: (a, b) => a + (b - a) * c.alpha,
+      mixArr(a, b, out = new Float64Array(b.length)) { const t = c.alpha; for (let i = 0; i < b.length; i++) out[i] = a[i] + (b[i] - a[i]) * t; return out; },
+      reset() { c.acc = 0; c.alpha = 1; if (o.save) o.save(); }
+    };
+    return c;
+  }
+
+  /* ---- Easing: for the camera, zoom and numbers shown on screen (never for the model itself) ----
+     K.ease.inOut(t), .out(t), .in(t), .smooth(t), .linear(t): shapes for t from 0 to 1.
+     K.ease.follow(now, target, dt, time = 0.25): glide towards a moving target (a camera following a planet, a zoom
+       fitting a new flight): about 95% of the way there after `time` seconds, the same at any frame rate.
+     K.tween(start, { time: 0.4, ease: K.ease.inOut }): a value that glides when you give it a new target.
+         const zoom = K.tween(1);  zoom.to(3);   ...  each frame: draw with zoom.value
+       .to(target) starts a glide from wherever it is now; .set(v) jumps; .value reads it; .done says it has arrived;
+       .target is where it is going. The value can be a number, an array of numbers, or an object of numbers
+       ({ x, y, scale }), so a whole camera can glide together. It runs on the wall clock, not the model's clock,
+       so pausing the model does not freeze the camera. */
+  const ease = {
+    linear: t => t, in: t => t * t * t, out: t => 1 - (1 - t) ** 3,
+    inOut: t => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2, smooth: t => t * t * (3 - 2 * t),
+    follow(now, target, dt, time = 0.25) { if (!(time > 0) || !(dt >= 0)) return target; const k = Math.exp(-3 * dt / time), v = target + (now - target) * k; return Math.abs(v - target) < 1e-9 * (1 + Math.abs(target)) ? target : v; }
+  };
+  function tween(start, o = {}) {
+    const blend = (a, b, t) => typeof b === "number" ? a + (b - a) * t : Array.isArray(b) ? b.map((v, i) => blend(a[i], v, t)) : Object.fromEntries(Object.keys(b).map(k => [k, blend(a[k], b[k], t)]));
+    const copy = v => typeof v === "number" ? v : JSON.parse(JSON.stringify(v));
+    let from = copy(start), target = copy(start), t0 = 0, dur = 0;
+    const tw = {
+      get value() { const t = dur > 0 ? clamp((performance.now() - t0) / dur, 0, 1) : 1; return t >= 1 ? target : blend(from, target, (o.ease || ease.inOut)(t)); },
+      get done() { return dur <= 0 || performance.now() - t0 >= dur; },
+      get target() { return target; },
+      to(v, time) { if (JSON.stringify(v) === JSON.stringify(target)) return tw; from = copy(tw.value); target = copy(v); t0 = performance.now(); dur = 1000 * (time != null ? time : o.time != null ? o.time : 0.4); return tw; },
+      set(v) { from = copy(v); target = copy(v); dur = 0; return tw; }
+    };
+    return tw;
+  }
 
   function app(o) {
     document.title = o.title + " · Science Simulations";
@@ -1017,7 +1169,7 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
     K_last = ui;
     return ui;
   }
-  return { gl: glKit, sound, fx, $, cssVar, col, clamp, lerp, rng, mean, sd, se, linfit, download, sig, slider, seg, toggle, btn, row, readout, note, canvas, pointer, chart, histogram, app, worksheetDoc, batchSummary, get ui() { return K_last; } };
+  return { gl: glKit, sound, fx, $, cssVar, col, clamp, lerp, rng, mean, sd, se, linfit, download, sig, slider, seg, toggle, btn, row, readout, note, canvas, pointer, chart, histogram, labels, fixed, ease, tween, app, worksheetDoc, batchSummary, get ui() { return K_last; } };
 })();
 </script>
 <script>
@@ -1199,12 +1351,22 @@ function fitView() {
   if (F) { xm = Math.max(xm, F.R); ym = Math.max(ym, F.H); } for (const k of kept) { const L = k.path[k.path.length - 1]; xm = Math.max(xm, L[1]); for (const p of k.path) ym = Math.max(ym, p[2]); }
   const L = 70, R = 30, T = 30, B = 46, sc = Math.min((cv.w - L - R) / (xm * 1.08), (cv.h - T - B) / (ym * 1.12));
   view = { sc, X: x => L + x * sc, Y: y => cv.h - B - y * sc, x0: L, yg: cv.h - B, xm: (cv.w - L - R) / sc, ym: (cv.h - T - B) / sc };
+  zoom = zoom ? zoom.to(sc) : K.tween(sc, { time: 0.5 });
 }
+/* The camera glides to a new zoom (K.tween) instead of jumping when a new flight or target needs a different scale.
+   Only the picture uses the gliding view ("shown"); whether a shot hits the target is judged with the exact view. */
+let zoom = null, shown = null;
+function shownView() {
+  const sc = zoom.value, L = view.x0, B = cv.h - view.yg, k = view.sc / sc;
+  return { sc, X: x => L + x * sc, Y: y => cv.h - B - y * sc, x0: L, yg: view.yg, xm: view.xm * k, ym: view.ym * k };
+}
+// sharp text labels (K.labels): real web text over the canvas, so the numbers stay crisp at any zoom
+const lab = K.labels(cv);
 function niceStep(span) { const r = span / 8, p = Math.pow(10, Math.floor(Math.log10(r))), m = r / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; }
 function arrow(c, x, y, dx, dy, col, label) {
   const L = Math.hypot(dx, dy); if (L < 3) return; c.strokeStyle = c.fillStyle = col; c.lineWidth = 2.2; c.beginPath(); c.moveTo(x, y); c.lineTo(x + dx, y + dy); c.stroke();
   const a = Math.atan2(dy, dx); c.beginPath(); c.moveTo(x + dx, y + dy); c.lineTo(x + dx - 9 * Math.cos(a - 0.4), y + dy - 9 * Math.sin(a - 0.4)); c.lineTo(x + dx - 9 * Math.cos(a + 0.4), y + dy - 9 * Math.sin(a + 0.4)); c.fill();
-  if (label) { c.font = "600 12px Segoe UI,sans-serif"; c.fillText(label, x + dx + (dx >= 0 ? 6 : -30), y + dy + (dy > 0 ? 14 : -4)); }
+  if (label) lab.put(x + dx + (dx >= 0 ? 6 : -30), y + dy + (dy > 0 ? 14 : -4), label, { color: col, size: 12, weight: 600 });
 }
 /* ---- Artwork (look only: nothing here changes the physics) ----
    The scenery (sky, two layers of distant hills, the ground and the cliff) is painted once for each view and
@@ -1225,22 +1387,23 @@ const sceneArt = (w, h, moon, gy, x0, ch) => K.fx.sprite(`pm-scene${w}x${h}${moo
 const barrelArt = () => K.fx.sprite("pm-barrel", 44, 18, (g) => { const m = g.createLinearGradient(0, 1, 0, 17); m.addColorStop(0, "#8a93a8"); m.addColorStop(.35, "#e3e8f0"); m.addColorStop(1, "#2f3646"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 3, 38, 12, 5); g.fill(); g.fillRect(36, 1, 6, 16); g.fillStyle = "rgba(0,0,0,.3)"; g.fillRect(12, 3, 2, 12); });
 // a spoked wooden wheel under the cannon
 const wheelArt = () => K.fx.sprite("pm-wheel", 26, 26, (g) => { g.translate(13, 13); g.strokeStyle = "#7a5230"; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 11, 0, 6.3); g.stroke(); g.lineWidth = 2; for (let k = 0; k < 6; k++) { const a = k * 1.047; g.beginPath(); g.moveTo(0, 0); g.lineTo(10 * Math.cos(a), 10 * Math.sin(a)); g.stroke(); } g.fillStyle = "#c8ccd6"; g.beginPath(); g.arc(0, 0, 3, 0, 6.3); g.fill(); });
-function draw() {
-  if (!view) fitView(); const c = cv.ctx, w = cv.w, h = cv.h, { X, Y, sc } = view;
+function draw() { if (!view) fitView(); shown = shownView(); paint(shown); }   // draw with the gliding camera
+function paint(view) {
+  const c = cv.ctx, w = cv.w, h = cv.h, { X, Y, sc } = view; lab.begin();
   const moon = P.g < 2;
   // sky, distant hills, ground and cliff: painted once for this view (see sceneArt) and copied each frame
   c.drawImage(sceneArt(w, h, moon, Math.round(Y(0)), Math.round(X(0)), Math.round(Y(P.h))), 0, 0, w, h);
   // grid in metres
   const st = niceStep(Math.max(view.xm, view.ym)); c.strokeStyle = "rgba(255,255,255,0.06)"; c.lineWidth = 1; c.fillStyle = "#7d8aa5"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center";
-  for (let x = 0; x <= view.xm; x += st) { c.beginPath(); c.moveTo(X(x), Y(0)); c.lineTo(X(x), 20); c.stroke(); c.fillText(K.sig(x, 3) + (x === 0 ? "" : ""), X(x), Y(0) + 15); }
-  c.textAlign = "right"; for (let y = st; y <= view.ym; y += st) { c.beginPath(); c.moveTo(X(0), Y(y)); c.lineTo(w, Y(y)); c.stroke(); c.fillText(K.sig(y, 3), X(0) - 6, Y(y) + 4); }
-  c.textAlign = "center"; c.fillText("distance (m)", X(view.xm / 2), h - 8);
+  for (let x = 0; x <= view.xm; x += st) { c.beginPath(); c.moveTo(X(x), Y(0)); c.lineTo(X(x), 20); c.stroke(); lab.put(X(x), Y(0) + 15, K.sig(x, 3), { align: "center", size: 11, color: "#9aa7c0" }); }
+  c.textAlign = "right"; for (let y = st; y <= view.ym; y += st) { c.beginPath(); c.moveTo(X(0), Y(y)); c.lineTo(w, Y(y)); c.stroke(); lab.put(X(0) - 6, Y(y) + 4, K.sig(y, 3), { align: "right", size: 11, color: "#9aa7c0" }); }
+  lab.put(X(view.xm / 2), h - 8, "distance (m)", { align: "center", size: 11, color: "#9aa7c0", key: "xaxis" });
   // target flag
   const tw = Math.max(0.6, view.xm * 0.025); c.fillStyle = "rgba(255,93,108,0.35)"; c.fillRect(X(P.target - tw / 2), Y(0) - 3, tw * sc, 6); c.strokeStyle = "#ff5d6c"; c.lineWidth = 2; c.beginPath(); c.moveTo(X(P.target), Y(0)); c.lineTo(X(P.target), Y(0) - 34); c.stroke(); c.fillStyle = "#ff5d6c"; c.beginPath(); c.moveTo(X(P.target), Y(0) - 34); c.lineTo(X(P.target) + 18, Y(0) - 28); c.lineTo(X(P.target), Y(0) - 22); c.fill();
-  c.font = "11px Segoe UI,sans-serif"; c.fillText(P.target.toFixed(1) + " m", X(P.target), Y(0) + 28);
+  lab.put(X(P.target), Y(0) + 28, P.target.toFixed(1) + " m", { align: "center", size: 11, color: "#ff8f99", key: "target" });
   // kept paths and the aiming guide
   const line = (path, col, dash, upto) => { c.strokeStyle = col; c.setLineDash(dash || []); c.lineWidth = 2; c.beginPath(); let first = true; for (const p of path) { if (upto != null && p[0] > upto) break; first ? c.moveTo(X(p[1]), Y(p[2])) : c.lineTo(X(p[1]), Y(p[2])); first = false; } if (upto != null) { const q = at(path, upto); c.lineTo(X(q[1]), Y(q[2])); } c.stroke(); c.setLineDash([]); };
-  kept.forEach((k, i) => { const col = ["#7d8aa5", "#9a86c9", "#c98686", "#86b7c9"][i]; line(k.path, col, [6, 4]); const L = k.path[k.path.length - 1]; c.fillStyle = col; c.textAlign = "center"; c.fillText(k.label, X(L[1]), Y(0) - 8); });
+  kept.forEach((k, i) => { const col = ["#7d8aa5", "#9a86c9", "#c98686", "#86b7c9"][i]; line(k.path, col, [6, 4]); const L = k.path[k.path.length - 1]; lab.put(X(L[1]), Y(0) - 8, k.label, { align: "center", size: 11, color: col, key: "kept" + i }); });
   if (P.guide && !flying) line(fly(P).path, "rgba(255,209,102,0.55)", [3, 5]);
   // launcher: a short barrel pointing along the launch angle
   const lx = X(0), ly = Y(P.h); c.save(); c.translate(lx, ly); c.rotate(-rad(P.ang)); c.drawImage(barrelArt(), -10, -9, 44, 18); c.restore(); c.drawImage(wheelArt(), lx - 13, ly - 9, 26, 26);
@@ -1249,25 +1412,26 @@ function draw() {
     const now = at(F.path, t), mass = OBJ[F.o.obj].m;
     line(F.path, K.cssVar("--s0"), null, t);
     // time markers: the ball's position at equal time intervals
-    if (P.marks) { const dtm = F.T > 12 ? 2 : F.T > 5 ? 1 : F.T > 1.2 ? 0.5 : 0.1; c.fillStyle = "#ffd166"; for (let s = dtm; s < Math.min(t, F.T); s += dtm) { const q = at(F.path, s); c.beginPath(); c.arc(X(q[1]), Y(q[2]), 3.2, 0, 6.3); c.fill(); if (P.shadows) { c.globalAlpha = 0.35; c.fillRect(X(q[1]) - 1, Y(0) - 4, 2, 8); c.fillRect(X(0) - 14, Y(q[2]) - 1, 8, 2); c.globalAlpha = 1; } } c.textAlign = "left"; c.fillStyle = "#aab6cc"; c.font = "12px Segoe UI,sans-serif"; c.fillText(`yellow dots every ${dtm} s`, 12, h - 8); }
+    if (P.marks) { const dtm = F.T > 12 ? 2 : F.T > 5 ? 1 : F.T > 1.2 ? 0.5 : 0.1; c.fillStyle = "#ffd166"; for (let s = dtm; s < Math.min(t, F.T); s += dtm) { const q = at(F.path, s); c.beginPath(); c.arc(X(q[1]), Y(q[2]), 3.2, 0, 6.3); c.fill(); if (P.shadows) { c.globalAlpha = 0.35; c.fillRect(X(q[1]) - 1, Y(0) - 4, 2, 8); c.fillRect(X(0) - 14, Y(q[2]) - 1, 8, 2); c.globalAlpha = 1; } } lab.put(12, h - 8, `yellow dots every ${dtm} s`, { color: "#aab6cc", key: "marks" }); }
     // shadows: the horizontal motion on the ground and the vertical motion on the left wall
     if (P.shadows) { c.fillStyle = "rgba(111,177,255,0.85)"; c.beginPath(); c.ellipse(X(now[1]), Y(0), 7, 3, 0, 0, 6.3); c.fill(); c.fillStyle = "rgba(255,138,112,0.9)"; c.beginPath(); c.ellipse(X(0) - 10, Y(now[2]), 3, 7, 0, 0, 6.3); c.fill(); }
     // the second ball, dropped from the launch point at the same moment
     if (F.o.dropToo) { const drop = Math.max(0, F.o.h - 0.5 * F.o.g * t * t); K.fx.stamp(c, K.fx.ball("#c58cff", 6), X(0) + 10, Y(drop)); }
     // the ball
     const br = Math.max(5, OBJ[F.o.obj].d / 2 * sc); K.fx.stamp(c, K.fx.ball(OBJ[F.o.obj].col, br), X(now[1]), Y(now[2]));   // a shaded ball (sprite made once by the kit)
-    if (P.arrows) { const k = 40 / Math.max(10, F.o.v, 1); const bx = X(now[1]), by = Y(now[2]); c.font = "600 12px Segoe UI,sans-serif"; arrow(c, bx, by, now[3] * k * 1.5, 0, "#6fb1ff", "vₓ"); arrow(c, bx, by, 0, -now[4] * k * 1.5, "#ff8a70", "vᵧ"); arrow(c, bx, by, now[3] * k * 1.5, -now[4] * k * 1.5, "#ffffff", ""); }
+    if (P.arrows) { const k = 40 / Math.max(10, F.o.v, 1); const bx = X(now[1]), by = Y(now[2]); arrow(c, bx, by, now[3] * k * 1.5, 0, "#6fb1ff", "vₓ"); arrow(c, bx, by, 0, -now[4] * k * 1.5, "#ff8a70", "vᵧ"); arrow(c, bx, by, now[3] * k * 1.5, -now[4] * k * 1.5, "#ffffff", ""); }
     const sp = Math.hypot(now[3], now[4]); c.textAlign = "right"; c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif";
     ui.hud(`t = <b>${now[0].toFixed(2)} s</b><br>x = ${now[1].toFixed(2)} m, y = ${now[2].toFixed(2)} m<br><span style="color:#6fb1ff">vₓ = ${now[3].toFixed(2)} m/s</span><br><span style="color:#ff8a70">vᵧ = ${now[4].toFixed(2)} m/s</span><br>speed ${sp.toFixed(2)} m/s<br><span style="color:var(--muted)">KE ${(0.5 * mass * sp * sp).toFixed(1)} J · GPE ${(mass * F.o.g * now[2]).toFixed(1)} J</span>${shots ? `<br>🎯 ${hits} hit${hits === 1 ? "" : "s"} of ${shots}` : ""}${lastHit != null ? `<br><b style="color:${lastHit ? "#7fe3a0" : "#ff8a70"}">${lastHit ? "Hit!" : "Missed by " + Math.abs(F.R - P.target).toFixed(1) + " m"}</b>` : ""}`);
   } else ui.hud(`Press <b>Launch</b> or drag back from the launcher${shots ? `<br>🎯 ${hits} of ${shots}` : ""}`);
-  c.textAlign = "right"; c.fillStyle = "#aab6cc"; c.font = "12px Segoe UI,sans-serif"; c.fillText(`${GRAV[P.planet][0]}: g = ${P.g} N/kg${P.drag ? " · air resistance on" : " · no air"}`, w - 12, h - 8);
+  lab.put(w - 12, h - 8, `${GRAV[P.planet][0]}: g = ${P.g} N/kg${P.drag ? " · air resistance on" : " · no air"}`, { align: "right", color: "#aab6cc", key: "g" });
+  lab.end();
 }
 // drag back from the launcher to aim, like a catapult; drag the flag to move the target
 K.pointer(cv.el, {
-  down(p) { if (!view) return; const lx = view.X(0), ly = view.Y(P.h); if (Math.hypot(p.x - lx, p.y - ly) < 60) aim = p; else if (Math.abs(p.x - view.X(P.target)) < 20 && p.y > view.Y(0) - 45) dragT = true; },
+  down(p) { if (!view || !shown) return; const lx = shown.X(0), ly = shown.Y(P.h); if (Math.hypot(p.x - lx, p.y - ly) < 60) aim = p; else if (Math.abs(p.x - shown.X(P.target)) < 20 && p.y > shown.Y(0) - 45) dragT = true; },
   drag(p) {
-    if (aim) { aim = p; const dx = view.X(0) - p.x, dy = p.y - view.Y(P.h), L = Math.hypot(dx, dy); P.ang = Math.round(K.clamp(Math.atan2(dy, dx) * 180 / Math.PI, -30, 90)); P.v = Math.round(K.clamp(L / 4, 0, 80) * 2) / 2; ctl.ang.set(P.ang); ctl.v.set(P.v); }
-    if (dragT) { P.target = Math.round(K.clamp((p.x - view.x0) / view.sc, 1, view.xm) * 2) / 2; }
+    if (aim) { aim = p; const dx = shown.X(0) - p.x, dy = p.y - shown.Y(P.h), L = Math.hypot(dx, dy); P.ang = Math.round(K.clamp(Math.atan2(dy, dx) * 180 / Math.PI, -30, 90)); P.v = Math.round(K.clamp(L / 4, 0, 80) * 2) / 2; ctl.ang.set(P.ang); ctl.v.set(P.v); }
+    if (dragT) { P.target = Math.round(K.clamp((p.x - shown.x0) / shown.sc, 1, shown.xm) * 2) / 2; }
   },
   up() { if (aim) { aim = null; launch(); } if (dragT) { dragT = false; view = null; } }
 });

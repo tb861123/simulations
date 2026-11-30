@@ -176,12 +176,22 @@ function fitView() {
   if (F) { xm = Math.max(xm, F.R); ym = Math.max(ym, F.H); } for (const k of kept) { const L = k.path[k.path.length - 1]; xm = Math.max(xm, L[1]); for (const p of k.path) ym = Math.max(ym, p[2]); }
   const L = 70, R = 30, T = 30, B = 46, sc = Math.min((cv.w - L - R) / (xm * 1.08), (cv.h - T - B) / (ym * 1.12));
   view = { sc, X: x => L + x * sc, Y: y => cv.h - B - y * sc, x0: L, yg: cv.h - B, xm: (cv.w - L - R) / sc, ym: (cv.h - T - B) / sc };
+  zoom = zoom ? zoom.to(sc) : K.tween(sc, { time: 0.5 });
 }
+/* The camera glides to a new zoom (K.tween) instead of jumping when a new flight or target needs a different scale.
+   Only the picture uses the gliding view ("shown"); whether a shot hits the target is judged with the exact view. */
+let zoom = null, shown = null;
+function shownView() {
+  const sc = zoom.value, L = view.x0, B = cv.h - view.yg, k = view.sc / sc;
+  return { sc, X: x => L + x * sc, Y: y => cv.h - B - y * sc, x0: L, yg: view.yg, xm: view.xm * k, ym: view.ym * k };
+}
+// sharp text labels (K.labels): real web text over the canvas, so the numbers stay crisp at any zoom
+const lab = K.labels(cv);
 function niceStep(span) { const r = span / 8, p = Math.pow(10, Math.floor(Math.log10(r))), m = r / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; }
 function arrow(c, x, y, dx, dy, col, label) {
   const L = Math.hypot(dx, dy); if (L < 3) return; c.strokeStyle = c.fillStyle = col; c.lineWidth = 2.2; c.beginPath(); c.moveTo(x, y); c.lineTo(x + dx, y + dy); c.stroke();
   const a = Math.atan2(dy, dx); c.beginPath(); c.moveTo(x + dx, y + dy); c.lineTo(x + dx - 9 * Math.cos(a - 0.4), y + dy - 9 * Math.sin(a - 0.4)); c.lineTo(x + dx - 9 * Math.cos(a + 0.4), y + dy - 9 * Math.sin(a + 0.4)); c.fill();
-  if (label) { c.font = "600 12px Segoe UI,sans-serif"; c.fillText(label, x + dx + (dx >= 0 ? 6 : -30), y + dy + (dy > 0 ? 14 : -4)); }
+  if (label) lab.put(x + dx + (dx >= 0 ? 6 : -30), y + dy + (dy > 0 ? 14 : -4), label, { color: col, size: 12, weight: 600 });
 }
 /* ---- Artwork (look only: nothing here changes the physics) ----
    The scenery (sky, two layers of distant hills, the ground and the cliff) is painted once for each view and
@@ -202,22 +212,23 @@ const sceneArt = (w, h, moon, gy, x0, ch) => K.fx.sprite(`pm-scene${w}x${h}${moo
 const barrelArt = () => K.fx.sprite("pm-barrel", 44, 18, (g) => { const m = g.createLinearGradient(0, 1, 0, 17); m.addColorStop(0, "#8a93a8"); m.addColorStop(.35, "#e3e8f0"); m.addColorStop(1, "#2f3646"); g.fillStyle = m; g.beginPath(); g.roundRect(2, 3, 38, 12, 5); g.fill(); g.fillRect(36, 1, 6, 16); g.fillStyle = "rgba(0,0,0,.3)"; g.fillRect(12, 3, 2, 12); });
 // a spoked wooden wheel under the cannon
 const wheelArt = () => K.fx.sprite("pm-wheel", 26, 26, (g) => { g.translate(13, 13); g.strokeStyle = "#7a5230"; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 11, 0, 6.3); g.stroke(); g.lineWidth = 2; for (let k = 0; k < 6; k++) { const a = k * 1.047; g.beginPath(); g.moveTo(0, 0); g.lineTo(10 * Math.cos(a), 10 * Math.sin(a)); g.stroke(); } g.fillStyle = "#c8ccd6"; g.beginPath(); g.arc(0, 0, 3, 0, 6.3); g.fill(); });
-function draw() {
-  if (!view) fitView(); const c = cv.ctx, w = cv.w, h = cv.h, { X, Y, sc } = view;
+function draw() { if (!view) fitView(); shown = shownView(); paint(shown); }   // draw with the gliding camera
+function paint(view) {
+  const c = cv.ctx, w = cv.w, h = cv.h, { X, Y, sc } = view; lab.begin();
   const moon = P.g < 2;
   // sky, distant hills, ground and cliff: painted once for this view (see sceneArt) and copied each frame
   c.drawImage(sceneArt(w, h, moon, Math.round(Y(0)), Math.round(X(0)), Math.round(Y(P.h))), 0, 0, w, h);
   // grid in metres
   const st = niceStep(Math.max(view.xm, view.ym)); c.strokeStyle = "rgba(255,255,255,0.06)"; c.lineWidth = 1; c.fillStyle = "#7d8aa5"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "center";
-  for (let x = 0; x <= view.xm; x += st) { c.beginPath(); c.moveTo(X(x), Y(0)); c.lineTo(X(x), 20); c.stroke(); c.fillText(K.sig(x, 3) + (x === 0 ? "" : ""), X(x), Y(0) + 15); }
-  c.textAlign = "right"; for (let y = st; y <= view.ym; y += st) { c.beginPath(); c.moveTo(X(0), Y(y)); c.lineTo(w, Y(y)); c.stroke(); c.fillText(K.sig(y, 3), X(0) - 6, Y(y) + 4); }
-  c.textAlign = "center"; c.fillText("distance (m)", X(view.xm / 2), h - 8);
+  for (let x = 0; x <= view.xm; x += st) { c.beginPath(); c.moveTo(X(x), Y(0)); c.lineTo(X(x), 20); c.stroke(); lab.put(X(x), Y(0) + 15, K.sig(x, 3), { align: "center", size: 11, color: "#9aa7c0" }); }
+  c.textAlign = "right"; for (let y = st; y <= view.ym; y += st) { c.beginPath(); c.moveTo(X(0), Y(y)); c.lineTo(w, Y(y)); c.stroke(); lab.put(X(0) - 6, Y(y) + 4, K.sig(y, 3), { align: "right", size: 11, color: "#9aa7c0" }); }
+  lab.put(X(view.xm / 2), h - 8, "distance (m)", { align: "center", size: 11, color: "#9aa7c0", key: "xaxis" });
   // target flag
   const tw = Math.max(0.6, view.xm * 0.025); c.fillStyle = "rgba(255,93,108,0.35)"; c.fillRect(X(P.target - tw / 2), Y(0) - 3, tw * sc, 6); c.strokeStyle = "#ff5d6c"; c.lineWidth = 2; c.beginPath(); c.moveTo(X(P.target), Y(0)); c.lineTo(X(P.target), Y(0) - 34); c.stroke(); c.fillStyle = "#ff5d6c"; c.beginPath(); c.moveTo(X(P.target), Y(0) - 34); c.lineTo(X(P.target) + 18, Y(0) - 28); c.lineTo(X(P.target), Y(0) - 22); c.fill();
-  c.font = "11px Segoe UI,sans-serif"; c.fillText(P.target.toFixed(1) + " m", X(P.target), Y(0) + 28);
+  lab.put(X(P.target), Y(0) + 28, P.target.toFixed(1) + " m", { align: "center", size: 11, color: "#ff8f99", key: "target" });
   // kept paths and the aiming guide
   const line = (path, col, dash, upto) => { c.strokeStyle = col; c.setLineDash(dash || []); c.lineWidth = 2; c.beginPath(); let first = true; for (const p of path) { if (upto != null && p[0] > upto) break; first ? c.moveTo(X(p[1]), Y(p[2])) : c.lineTo(X(p[1]), Y(p[2])); first = false; } if (upto != null) { const q = at(path, upto); c.lineTo(X(q[1]), Y(q[2])); } c.stroke(); c.setLineDash([]); };
-  kept.forEach((k, i) => { const col = ["#7d8aa5", "#9a86c9", "#c98686", "#86b7c9"][i]; line(k.path, col, [6, 4]); const L = k.path[k.path.length - 1]; c.fillStyle = col; c.textAlign = "center"; c.fillText(k.label, X(L[1]), Y(0) - 8); });
+  kept.forEach((k, i) => { const col = ["#7d8aa5", "#9a86c9", "#c98686", "#86b7c9"][i]; line(k.path, col, [6, 4]); const L = k.path[k.path.length - 1]; lab.put(X(L[1]), Y(0) - 8, k.label, { align: "center", size: 11, color: col, key: "kept" + i }); });
   if (P.guide && !flying) line(fly(P).path, "rgba(255,209,102,0.55)", [3, 5]);
   // launcher: a short barrel pointing along the launch angle
   const lx = X(0), ly = Y(P.h); c.save(); c.translate(lx, ly); c.rotate(-rad(P.ang)); c.drawImage(barrelArt(), -10, -9, 44, 18); c.restore(); c.drawImage(wheelArt(), lx - 13, ly - 9, 26, 26);
@@ -226,25 +237,26 @@ function draw() {
     const now = at(F.path, t), mass = OBJ[F.o.obj].m;
     line(F.path, K.cssVar("--s0"), null, t);
     // time markers: the ball's position at equal time intervals
-    if (P.marks) { const dtm = F.T > 12 ? 2 : F.T > 5 ? 1 : F.T > 1.2 ? 0.5 : 0.1; c.fillStyle = "#ffd166"; for (let s = dtm; s < Math.min(t, F.T); s += dtm) { const q = at(F.path, s); c.beginPath(); c.arc(X(q[1]), Y(q[2]), 3.2, 0, 6.3); c.fill(); if (P.shadows) { c.globalAlpha = 0.35; c.fillRect(X(q[1]) - 1, Y(0) - 4, 2, 8); c.fillRect(X(0) - 14, Y(q[2]) - 1, 8, 2); c.globalAlpha = 1; } } c.textAlign = "left"; c.fillStyle = "#aab6cc"; c.font = "12px Segoe UI,sans-serif"; c.fillText(`yellow dots every ${dtm} s`, 12, h - 8); }
+    if (P.marks) { const dtm = F.T > 12 ? 2 : F.T > 5 ? 1 : F.T > 1.2 ? 0.5 : 0.1; c.fillStyle = "#ffd166"; for (let s = dtm; s < Math.min(t, F.T); s += dtm) { const q = at(F.path, s); c.beginPath(); c.arc(X(q[1]), Y(q[2]), 3.2, 0, 6.3); c.fill(); if (P.shadows) { c.globalAlpha = 0.35; c.fillRect(X(q[1]) - 1, Y(0) - 4, 2, 8); c.fillRect(X(0) - 14, Y(q[2]) - 1, 8, 2); c.globalAlpha = 1; } } lab.put(12, h - 8, `yellow dots every ${dtm} s`, { color: "#aab6cc", key: "marks" }); }
     // shadows: the horizontal motion on the ground and the vertical motion on the left wall
     if (P.shadows) { c.fillStyle = "rgba(111,177,255,0.85)"; c.beginPath(); c.ellipse(X(now[1]), Y(0), 7, 3, 0, 0, 6.3); c.fill(); c.fillStyle = "rgba(255,138,112,0.9)"; c.beginPath(); c.ellipse(X(0) - 10, Y(now[2]), 3, 7, 0, 0, 6.3); c.fill(); }
     // the second ball, dropped from the launch point at the same moment
     if (F.o.dropToo) { const drop = Math.max(0, F.o.h - 0.5 * F.o.g * t * t); K.fx.stamp(c, K.fx.ball("#c58cff", 6), X(0) + 10, Y(drop)); }
     // the ball
     const br = Math.max(5, OBJ[F.o.obj].d / 2 * sc); K.fx.stamp(c, K.fx.ball(OBJ[F.o.obj].col, br), X(now[1]), Y(now[2]));   // a shaded ball (sprite made once by the kit)
-    if (P.arrows) { const k = 40 / Math.max(10, F.o.v, 1); const bx = X(now[1]), by = Y(now[2]); c.font = "600 12px Segoe UI,sans-serif"; arrow(c, bx, by, now[3] * k * 1.5, 0, "#6fb1ff", "vₓ"); arrow(c, bx, by, 0, -now[4] * k * 1.5, "#ff8a70", "vᵧ"); arrow(c, bx, by, now[3] * k * 1.5, -now[4] * k * 1.5, "#ffffff", ""); }
+    if (P.arrows) { const k = 40 / Math.max(10, F.o.v, 1); const bx = X(now[1]), by = Y(now[2]); arrow(c, bx, by, now[3] * k * 1.5, 0, "#6fb1ff", "vₓ"); arrow(c, bx, by, 0, -now[4] * k * 1.5, "#ff8a70", "vᵧ"); arrow(c, bx, by, now[3] * k * 1.5, -now[4] * k * 1.5, "#ffffff", ""); }
     const sp = Math.hypot(now[3], now[4]); c.textAlign = "right"; c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif";
     ui.hud(`t = <b>${now[0].toFixed(2)} s</b><br>x = ${now[1].toFixed(2)} m, y = ${now[2].toFixed(2)} m<br><span style="color:#6fb1ff">vₓ = ${now[3].toFixed(2)} m/s</span><br><span style="color:#ff8a70">vᵧ = ${now[4].toFixed(2)} m/s</span><br>speed ${sp.toFixed(2)} m/s<br><span style="color:var(--muted)">KE ${(0.5 * mass * sp * sp).toFixed(1)} J · GPE ${(mass * F.o.g * now[2]).toFixed(1)} J</span>${shots ? `<br>🎯 ${hits} hit${hits === 1 ? "" : "s"} of ${shots}` : ""}${lastHit != null ? `<br><b style="color:${lastHit ? "#7fe3a0" : "#ff8a70"}">${lastHit ? "Hit!" : "Missed by " + Math.abs(F.R - P.target).toFixed(1) + " m"}</b>` : ""}`);
   } else ui.hud(`Press <b>Launch</b> or drag back from the launcher${shots ? `<br>🎯 ${hits} of ${shots}` : ""}`);
-  c.textAlign = "right"; c.fillStyle = "#aab6cc"; c.font = "12px Segoe UI,sans-serif"; c.fillText(`${GRAV[P.planet][0]}: g = ${P.g} N/kg${P.drag ? " · air resistance on" : " · no air"}`, w - 12, h - 8);
+  lab.put(w - 12, h - 8, `${GRAV[P.planet][0]}: g = ${P.g} N/kg${P.drag ? " · air resistance on" : " · no air"}`, { align: "right", color: "#aab6cc", key: "g" });
+  lab.end();
 }
 // drag back from the launcher to aim, like a catapult; drag the flag to move the target
 K.pointer(cv.el, {
-  down(p) { if (!view) return; const lx = view.X(0), ly = view.Y(P.h); if (Math.hypot(p.x - lx, p.y - ly) < 60) aim = p; else if (Math.abs(p.x - view.X(P.target)) < 20 && p.y > view.Y(0) - 45) dragT = true; },
+  down(p) { if (!view || !shown) return; const lx = shown.X(0), ly = shown.Y(P.h); if (Math.hypot(p.x - lx, p.y - ly) < 60) aim = p; else if (Math.abs(p.x - shown.X(P.target)) < 20 && p.y > shown.Y(0) - 45) dragT = true; },
   drag(p) {
-    if (aim) { aim = p; const dx = view.X(0) - p.x, dy = p.y - view.Y(P.h), L = Math.hypot(dx, dy); P.ang = Math.round(K.clamp(Math.atan2(dy, dx) * 180 / Math.PI, -30, 90)); P.v = Math.round(K.clamp(L / 4, 0, 80) * 2) / 2; ctl.ang.set(P.ang); ctl.v.set(P.v); }
-    if (dragT) { P.target = Math.round(K.clamp((p.x - view.x0) / view.sc, 1, view.xm) * 2) / 2; }
+    if (aim) { aim = p; const dx = shown.X(0) - p.x, dy = p.y - shown.Y(P.h), L = Math.hypot(dx, dy); P.ang = Math.round(K.clamp(Math.atan2(dy, dx) * 180 / Math.PI, -30, 90)); P.v = Math.round(K.clamp(L / 4, 0, 80) * 2) / 2; ctl.ang.set(P.ang); ctl.v.set(P.v); }
+    if (dragT) { P.target = Math.round(K.clamp((p.x - shown.x0) / shown.sc, 1, shown.xm) * 2) / 2; }
   },
   up() { if (aim) { aim = null; launch(); } if (dragT) { dragT = false; view = null; } }
 });

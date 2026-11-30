@@ -258,7 +258,9 @@ function backdrop(w, h, dpr, box, warm) {
 }
 
 const cv = ui.canvas(() => { });
+const lab = K.labels(cv);   // sharp text labels (K.labels): the reaction, conditions and key as real web text, crisp at any zoom
 function draw() {
+  lab.begin();
   const c = cv.ctx, w = cv.w, h = cv.h, dpr = cv.dpr, E = ENZ[P.enz], sc = Math.min((w - 40) / BOX.w, (h - 70) / BOX.h), ox = (w - BOX.w * sc) / 2, oy = 40, X = x => ox + x * sc, Y = y => oy + y * sc;
   const warm = K.clamp((P.T - 0) / 100, 0, 1), box = [ox - 8, oy - 8, BOX.w * sc + 16, BOX.h * sc + 16];
   backdrop(w, h, dpr, box, warm); c.drawImage(bgCv, 0, 0, w, h);
@@ -296,11 +298,12 @@ function draw() {
   c.restore();
   c.drawImage(vigCv, 0, 0, w, h);
   // the reaction and conditions
-  c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText(`${E.name} + ${E.sub} → ${E.prod}`, ox, 26); c.textAlign = "right"; c.fillText(`${P.T} °C · pH ${P.pH.toFixed(1)}`, ox + BOX.w * sc, h - 9);
+  lab.put(ox, 26, `${E.name} + ${E.sub} → ${E.prod}`, { color: "#eef2f8", size: 13, weight: 600, key: "eq" }); lab.put(ox + BOX.w * sc, h - 9, `${P.T} °C · pH ${P.pH.toFixed(1)}`, { align: "right", color: "#eef2f8", size: 13, weight: 600, key: "cond" });
   // key: a small copy of each molecule's picture next to its name
   c.textAlign = "left"; c.font = "11.5px Segoe UI,sans-serif"; let kx = ox;
   const keyItems = [[spr.ok, "enzyme", 0.75], [spr.wedge, "substrate", 0.9], [spr.prod, "products", 0.9], [spr.dead, "denatured", 0.75]].concat(P.comp ? [[spr.comp, "competitive inhibitor", 0.9]] : []).concat(P.non ? [[spr.nonI, "non-competitive", 0.9]] : []);
-  for (const [s, t, k] of keyItems) { const z = 16 / k; c.drawImage(s, kx + 6 - z / 2, h - 13 - z / 2, z, z); c.fillStyle = "#aab6cc"; c.fillText(t, kx + 16, h - 9); kx += c.measureText(t).width + 32; }
+  for (const [s, t, k] of keyItems) { const z = 16 / k; c.drawImage(s, kx + 6 - z / 2, h - 13 - z / 2, z, z); lab.put(kx + 16, h - 9, t, { color: "#aab6cc", size: 11.5, key: "key" + t }); kx += c.measureText(t).width + 32; }
+  lab.end();
 }
 const chP = K.chart(ui.dock, { title: "Products made", xLabel: "time (s)", yLabel: "products", yMin: 0 });
 const chT = K.chart(ui.dock, { title: "Rate against temperature (model)", xLabel: "temperature (°C)", yLabel: "relative rate", yMin: 0 });

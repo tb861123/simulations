@@ -136,14 +136,15 @@ function solve() { if (P.mode === "parallel") return parallel(P.E, P.r, P.R1, P.
 
 // ---------------- Drawing ----------------
 const cv = ui.canvas(() => { });
+const lab = K.labels(cv);   // sharp text labels (K.labels): component names and meter readings as real web text, crisp at any zoom
 // a wire path as a list of points; dots travel along it at a speed set by its current
 function along(path, d) { let L = 0; for (let i = 1; i < path.length; i++) { const s = Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]); if (d <= L + s) { const f = (d - L) / s; return [path[i - 1][0] + (path[i][0] - path[i - 1][0]) * f, path[i - 1][1] + (path[i][1] - path[i - 1][1]) * f]; } L += s; } return path[path.length - 1]; }
 const plen = path => { let L = 0; for (let i = 1; i < path.length; i++) L += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]); return L; };
-function flow(c, key, path, I, dt) { const L = plen(path), n = Math.round(L / 28); const st = dots[key] || (dots[key] = { off: 0 }); st.off = (st.off + I * speed * 160 * dt) % 28; c.fillStyle = "#ffd166"; for (let k = 0; k < n; k++) { const p = along(path, (k * 28 + st.off) % L); c.beginPath(); c.arc(p[0], p[1], 3.2, 0, 6.3); c.fill(); } }
+function flow(c, key, path, I, dt) { const L = plen(path), n = Math.round(L / 28); const st = dots[key] || (dots[key] = { off: 0 }); st.I = K.ease.follow(st.I == null ? I : st.I, I, dt, 0.35); st.off = (st.off + st.I * speed * 160 * dt) % 28;   /* the dots speed up or slow down smoothly when the current changes (K.ease.follow: only the picture eases; every number shown is the exact one) */ c.fillStyle = "#ffd166"; for (let k = 0; k < n; k++) { const p = along(path, (k * 28 + st.off) % L); c.beginPath(); c.arc(p[0], p[1], 3.2, 0, 6.3); c.fill(); } }
 function wire(c, path) { c.strokeStyle = "#7d889e"; c.lineWidth = 3; c.beginPath(); path.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); }
-function cell(c, x, y, label) { c.fillStyle = "#080c15"; c.fillRect(x - 24, y - 22, 48, 44); c.strokeStyle = "#eef2f8"; c.lineWidth = 3; c.beginPath(); c.moveTo(x - 8, y - 20); c.lineTo(x - 8, y + 20); c.stroke(); c.lineWidth = 6; c.beginPath(); c.moveTo(x + 8, y - 11); c.lineTo(x + 8, y + 11); c.stroke(); c.fillStyle = "#ff8a8a"; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("+", x - 16, y - 24); c.fillStyle = "#6fb1ff"; c.fillText("−", x + 16, y - 24); c.fillStyle = "#eef2f8"; c.font = "600 13px Segoe UI,sans-serif"; c.fillText(label, x, y + 40); }
+function cell(c, x, y, label) { c.fillStyle = "#080c15"; c.fillRect(x - 24, y - 22, 48, 44); c.strokeStyle = "#eef2f8"; c.lineWidth = 3; c.beginPath(); c.moveTo(x - 8, y - 20); c.lineTo(x - 8, y + 20); c.stroke(); c.lineWidth = 6; c.beginPath(); c.moveTo(x + 8, y - 11); c.lineTo(x + 8, y + 11); c.stroke(); lab.put(x - 16, y - 24, "+", { align: "center", color: "#ff8a8a", size: 14, weight: 600 }); lab.put(x + 16, y - 24, "−", { align: "center", color: "#6fb1ff", size: 14, weight: 600 }); lab.put(x, y + 40, label, { align: "center", color: "#eef2f8", size: 13, weight: 600 }); }
 let labR = 0;   // right-hand edge of the component labels drawn this frame, so the read-outs can start clear of them
-function component(c, kind, x, y, vert, I, V, label, lab = 44) {
+function component(c, kind, x, y, vert, I, V, label, off = 44) {   // off: how far right of a vertical component its labels start
   c.save(); c.translate(x, y); if (vert) c.rotate(Math.PI / 2); c.fillStyle = "#080c15"; c.fillRect(-36, -18, 72, 36);
   const P2 = Math.abs(I * V);
   if (kind === "lamp") { const glow = K.clamp(P2 / 3, 0, 1); if (glow > 0.02) { const gr = c.createRadialGradient(0, 0, 2, 0, 0, 60); gr.addColorStop(0, `rgba(255,236,150,${0.9 * glow})`); gr.addColorStop(1, "rgba(255,200,80,0)"); c.fillStyle = gr; c.beginPath(); c.arc(0, 0, 60, 0, 6.3); c.fill(); } c.strokeStyle = "#eef2f8"; c.lineWidth = 2.5; c.beginPath(); c.arc(0, 0, 16, 0, 6.3); c.stroke(); c.beginPath(); c.moveTo(-11, -11); c.lineTo(11, 11); c.moveTo(11, -11); c.lineTo(-11, 11); c.stroke(); }
@@ -152,16 +153,17 @@ function component(c, kind, x, y, vert, I, V, label, lab = 44) {
     if (kind === "ldr") { c.beginPath(); c.arc(0, 0, 22, 0, 6.3); c.stroke(); c.strokeStyle = "#ffd166"; c.lineWidth = 1.5; for (const o of [-8, 6]) { c.beginPath(); c.moveTo(o - 14, -32); c.lineTo(o - 4, -22); c.lineTo(o - 9, -23); c.moveTo(o - 4, -22); c.lineTo(o - 5, -27); c.stroke(); } }
     if (kind === "therm") { c.beginPath(); c.moveTo(-30, 16); c.lineTo(24, -16); c.lineTo(32, -16); c.stroke(); } }
   c.restore();
-  c.fillStyle = "#eef2f8"; c.font = "600 12.5px Segoe UI,sans-serif"; c.textAlign = "center"; const ly = vert ? y : y + 36, lx = vert ? x + 56 : x;
-  c.textAlign = vert ? "left" : "center"; c.fillText(label, vert ? x + lab : x, vert ? y - 20 : ly); if (vert) labR = Math.max(labR, x + lab + c.measureText(label).width);
-  c.font = "12px Segoe UI,sans-serif"; c.fillStyle = "#7fe3a0"; c.fillText(Math.abs(V).toFixed(2) + " V", vert ? x + lab : x, vert ? y - 2 : ly + 17); c.fillStyle = "#ffd166"; c.fillText(fmtI(I), vert ? x + lab : x, vert ? y + 15 : ly + 33);
+  // the name, voltage and current as sharp text labels (K.labels); measureText still finds where the read-outs on the right can start
+  c.font = "600 12.5px Segoe UI,sans-serif"; const ly = vert ? y : y + 36, tx = vert ? x + off : x, al = vert ? "left" : "center";
+  lab.put(tx, vert ? y - 20 : ly, label, { align: al, color: "#eef2f8", size: 12.5, weight: 600 }); if (vert) labR = Math.max(labR, x + off + c.measureText(label).width);
+  lab.put(tx, vert ? y - 2 : ly + 17, Math.abs(V).toFixed(2) + " V", { align: al, color: "#7fe3a0" }); lab.put(tx, vert ? y + 15 : ly + 33, fmtI(I), { align: al, color: "#ffd166" });
 }
 const fmtI = I => Math.abs(I) < 0.001 ? (I * 1e6).toFixed(0) + " µA" : Math.abs(I) < 1 ? (I * 1000).toFixed(1) + " mA" : I.toFixed(2) + " A";
-function meter(c, x, y, ch, val, col) { c.fillStyle = "#121a2b"; c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 20, 0, 6.3); c.fill(); c.stroke(); c.fillStyle = col; c.font = "600 14px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(ch, x, y + 5); c.font = "600 12px Consolas,monospace"; c.fillText(val, x, y + 38); }
+function meter(c, x, y, ch, val, col) { c.fillStyle = "#121a2b"; c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 20, 0, 6.3); c.fill(); c.stroke(); lab.put(x, y + 5, ch, { align: "center", color: col, size: 14, weight: 600 }); lab.put(x, y + 38, val, { align: "center", color: col, font: "600 12px Consolas,monospace" }); }
 // a voltmeter connected across a vertical component at x (between rows T and B), drawn dx to one side: it is in parallel with the component
 function voltmeter(c, x, T, B, dx, V) { c.strokeStyle = "#7fe3a0"; c.setLineDash([4, 4]); c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, T + 30); c.lineTo(x + dx, T + 30); c.lineTo(x + dx, B - 30); c.lineTo(x, B - 30); c.stroke(); c.setLineDash([]); c.fillStyle = "#7fe3a0"; [T + 30, B - 30].forEach(y => { c.beginPath(); c.arc(x, y, 3, 0, 6.3); c.fill(); }); meter(c, x + dx, (T + B) / 2, "V", Math.abs(V).toFixed(2) + " V", "#7fe3a0"); }
 function draw(dt) {
-  const c = cv.ctx, w = cv.w, h = cv.h, s = solve(), m = P.mode; c.fillStyle = "#080c15"; c.fillRect(0, 0, w, h); labR = 0;
+  const c = cv.ctx, w = cv.w, h = cv.h, s = solve(), m = P.mode; c.fillStyle = "#080c15"; c.fillRect(0, 0, w, h); labR = 0; lab.begin();
   const L = w * 0.15, R = w * 0.47, T = h * 0.2, B = h * 0.78, cx = (L + R) / 2, name = COMP[P.x].name;
   if (m === "series") {
     const path = [[cx - 30, T], [L, T], [L, B], [R, B], [R, T], [cx + 30, T], [cx - 30, T]];
@@ -176,7 +178,7 @@ function draw(dt) {
     meter(c, (L + M) / 2, B, "A", fmtI(s.I), "#ffd166"); voltmeter(c, R, T, B, 64, s.Vx);
   } else if (m === "iv") {
     wire(c, [[cx - 30, T], [L, T], [L, B], [R, B], [R, T], [cx + 30, T]]); flow(c, "iv", [[cx - 24, T], [L, T], [L, B], [R, B], [R, T], [cx + 24, T]], s.I * (P.x === "diode" || P.x === "lamp" ? 3 : 1), dt);
-    c.fillStyle = "#080c15"; c.fillRect(cx - 34, T - 24, 68, 48); c.strokeStyle = "#eef2f8"; c.lineWidth = 2; c.beginPath(); c.arc(cx, T, 20, 0, 6.3); c.stroke(); c.font = "600 12px Segoe UI,sans-serif"; c.fillStyle = "#eef2f8"; c.textAlign = "center"; c.fillText("variable supply " + P.Vsup.toFixed(2) + " V", cx, T - 32); c.fillText("~", cx, T + 5);
+    c.fillStyle = "#080c15"; c.fillRect(cx - 34, T - 24, 68, 48); c.strokeStyle = "#eef2f8"; c.lineWidth = 2; c.beginPath(); c.arc(cx, T, 20, 0, 6.3); c.stroke(); lab.put(cx, T - 32, "variable supply " + P.Vsup.toFixed(2) + " V", { align: "center", color: "#eef2f8", weight: 600 }); lab.put(cx, T + 5, "~", { align: "center", color: "#eef2f8", size: 16, weight: 600 });
     component(c, P.x, R, (T + B) / 2, true, s.I, s.Vx, name, 108); meter(c, (L + R) / 2, B, "A", fmtI(s.I), "#ffd166"); voltmeter(c, R, T, B, 64, s.Vx);
   } else {
     // the cell: an ideal EMF and its internal resistance inside a dashed box
@@ -185,13 +187,14 @@ function draw(dt) {
     c.strokeStyle = "rgba(220,230,250,.5)"; c.setLineDash([6, 5]); c.lineWidth = 1.5; c.strokeRect(bx - 6, T - 40, bw + 12, 80); c.setLineDash([]); cell(c, bx + 40, T, "ε = " + P.eInt.toFixed(1) + " V"); component(c, "resistor", bx + 130, T, false, s.I, s.I * P.rInt, "r = " + P.rInt + " Ω");
     component(c, "resistor", R, (T + B) / 2, true, s.I, s.V1, "load R = " + P.load.toFixed(1) + " Ω"); meter(c, (L + R) / 2, B, "A", fmtI(s.I), "#ffd166");
     c.strokeStyle = "#7fe3a0"; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(bx - 6, T); c.lineTo(bx - 6, T + 100); c.lineTo(bx + bw + 6, T + 100); c.lineTo(bx + bw + 6, T); c.stroke(); c.setLineDash([]); meter(c, cx, T + 100, "V", s.Vt.toFixed(2) + " V", "#7fe3a0");
-    c.fillStyle = "#cfd8ea"; c.font = "12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("lost inside the cell: Ir = " + (s.I * P.rInt).toFixed(2) + " V", cx, T - 50);
+    lab.put(cx, T - 50, "lost inside the cell: Ir = " + (s.I * P.rInt).toFixed(2) + " V", { align: "center", color: "#cfd8ea" });
   }
   // energy story on the right
   const tx = Math.max(w * 0.7, labR + 28), rows = m === "emf" ? [["EMF ε", P.eInt.toFixed(2) + " V"], ["terminal p.d.", s.Vt.toFixed(2) + " V"], ["lost volts Ir", (s.I * P.rInt).toFixed(2) + " V"], ["power to the load", (s.I * s.V1).toFixed(2) + " W"], ["power wasted in the cell", (s.I * s.I * P.rInt).toFixed(2) + " W"]]
     : m === "iv" ? [["voltage", s.Vx.toFixed(2) + " V"], ["current", fmtI(s.I)], ["resistance V/I", Math.abs(s.I) > 1e-6 ? (s.Vx / s.I).toPrecision(3) + " Ω" : "very large"], ["power", (s.I * s.Vx).toFixed(3) + " W"]]
     : [["supply", P.E.toFixed(2) + " V"], [m === "series" ? "V₁ + V₂" : "V across each branch", m === "series" ? (s.V1 + s.Vx).toFixed(2) + " V" : s.Vx.toFixed(2) + " V"], [m === "series" ? "same current everywhere" : "I₁ + I₂", m === "series" ? fmtI(s.I) : fmtI(s.I1) + " + " + fmtI(s.Ix)], [COMP[P.x].name.split(" (")[0] + "'s resistance", (Math.abs(s.Ix) > 1e-9 ? s.Vx / s.Ix : Infinity).toPrecision(3) + " Ω"], ["total power", (s.I * (P.E - s.I * P.r)).toFixed(3) + " W"]];
-  c.textAlign = "left"; rows.forEach(([a, b], i) => { c.fillStyle = "#aab6cc"; c.font = "12.5px Segoe UI,sans-serif"; c.fillText(a, tx, T + i * 40); c.fillStyle = "#eef2f8"; c.font = "600 16px Segoe UI,sans-serif"; c.fillText(b, tx, T + i * 40 + 19); });
+  rows.forEach(([a, b], i) => { lab.put(tx, T + i * 40, a, { color: "#aab6cc", size: 12.5 }); lab.put(tx, T + i * 40 + 19, b, { color: "#eef2f8", size: 16, weight: 600 }); });
+  lab.end();
 }
 const ch1 = K.chart(ui.dock, { title: "", yMin: null });
 const ch2 = K.chart(ui.dock, { title: "" });

@@ -224,57 +224,69 @@ function restart() {
 }
 // ---- Layout: the pit on the left, the diagram on the right ----
 const cv = ui.canvas(() => mk && place()); let PW = 400;
+const lab = K.labels(cv);   // sharp text labels (K.labels): prices, names and the diagram's labels as real web text, crisp at any zoom
+/* When a setting changes, the demand and supply steps glide to their new places (K.ease.follow) instead of jumping, so you can
+   see which way they moved. Only the picture glides: the equilibrium, the trades and every number shown are exact. */
+const shown = {};
+function glide(key, arr, dt) {
+  const o = shown[key]; if (!o || o.length !== arr.length || !(dt > 0)) return (shown[key] = arr.slice());
+  for (let k = 0; k < arr.length; k++) o[k] = isFinite(arr[k]) && isFinite(o[k]) ? K.ease.follow(o[k], arr[k], dt, 0.45) : arr[k];
+  return o;
+}
 function place() {
   PW = cv.w * 0.44; const n = mk.o.n, cols = Math.ceil(n / (n > 30 ? 3 : 2)), dx = (PW - 50) / cols;
   const put = (list, top) => list.forEach((a, i) => { const row = Math.floor(i / cols), col = i % cols; a.hx = 30 + dx * (col + .5) + (row % 2) * dx * .25; a.hy = top ? 62 + row * 46 : cv.h - 64 - row * 46; if (a.x == null) { a.x = a.hx; a.y = a.hy; } });
   put(mk.buyers, true); put(mk.sellers, false);
 }
+const labId = new WeakMap(); let labN = 0; const idOf = a => labId.get(a) || (labId.set(a, ++labN), labN);   // a steady label key for each trader
 function person(c, a, col, label) {
   const sc = mk.o.n > 30 ? 0.8 : 1, x = a.x, y = a.y; c.globalAlpha = a.done ? 0.32 : 1;
   c.fillStyle = "rgba(0,0,0,.35)"; c.beginPath(); c.ellipse(x, y + 13 * sc, 9 * sc, 3 * sc, 0, 0, 6.3); c.fill();
   bust(c, x, y + 12 * sc, 30 * sc, col, Math.round(x / 9) + Math.round(y / 13));   /* a drawn trader, shirt in their side's colour */
-  if (showVals) { c.font = `${mk.o.n > 30 ? 9 : 10.5}px Segoe UI,sans-serif`; c.fillStyle = "#dfe8f7"; c.textAlign = "center"; c.fillText(label, x, y + 26 * sc); }
-  if (a.done && a.price != null) { c.globalAlpha = .8; c.fillStyle = "#7ee787"; c.font = "600 10px Segoe UI,sans-serif"; c.fillText("✓ " + money(a.price), x, y - 17 * sc); }
+  if (showVals) lab.put(x, y + 26 * sc, label, { key: "v" + idOf(a), align: "center", size: mk.o.n > 30 ? 9 : 10.5, color: a.done ? "rgba(223,232,247,.35)" : "#dfe8f7" });
+  if (a.done && a.price != null) lab.put(x, y - 17 * sc, "✓ " + money(a.price), { key: "d" + idOf(a), align: "center", size: 10, weight: 600, color: "rgba(126,231,135,.8)" });
   c.globalAlpha = 1;
 }
 function draw(dt) {
-  const c = cv.ctx, w = cv.w, h = cv.h; const bg = c.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#0d152b"); bg.addColorStop(1, "#080c18"); c.fillStyle = bg; c.fillRect(0, 0, w, h);
+  lab.begin(); const c = cv.ctx, w = cv.w, h = cv.h; const bg = c.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#0d152b"); bg.addColorStop(1, "#080c18"); c.fillStyle = bg; c.fillRect(0, 0, w, h);
   // --- the pit
   LOOK.card(c, 10, h / 2 - 46, PW - 20, 92, { r: 14, fill: "#141d33", stroke: "#24324f" });   /* the trading floor */
-  c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillStyle = "#5ad1ff"; c.fillText("BUYERS" + (showVals ? "  (the most each would pay)" : ""), 14, 18); c.fillStyle = "#ffb454"; c.fillText("SELLERS" + (showVals ? "  (the least each would accept" + (mk.o.tax ? ", before tax)" : ")") : ""), 14, h - 8);
-  c.fillStyle = "#8fa0bf"; c.textAlign = "center"; c.fillText(`DAY ${mk.day}  ·  TRADING FLOOR`, PW / 2, h / 2 - 30);
-  for (const a of [...mk.buyers, ...mk.sellers]) { const tx = a.tx != null ? a.tx : a.hx, ty = a.ty != null ? a.ty : a.hy, k = Math.min(1, dt * 7 * Math.max(1, speed * .7)); a.x += (tx - a.x) * k; a.y += (ty - a.y) * k; }
+  lab.put(14, 18, "BUYERS" + (showVals ? "  (the most each would pay)" : ""), { color: "#5ad1ff", size: 11, weight: 600, key: "buyers", avoid: "move" }); lab.put(14, h - 8, "SELLERS" + (showVals ? "  (the least each would accept" + (mk.o.tax ? ", before tax)" : ")") : ""), { color: "#ffb454", size: 11, weight: 600, key: "sellers" });
+  lab.put(PW / 2, h / 2 - 30, `DAY ${mk.day}  ·  TRADING FLOOR`, { align: "center", color: "#8fa0bf", size: 11, weight: 600, key: "day" });
+  for (const a of [...mk.buyers, ...mk.sellers]) { const tx = a.tx != null ? a.tx : a.hx, ty = a.ty != null ? a.ty : a.hy, k = 0.43 / Math.max(1, speed * .7); a.x = K.ease.follow(a.x, tx, dt, k); a.y = K.ease.follow(a.y, ty, dt, k); }   // traders glide to their stalls at the same pace at any frame rate
   mk.buyers.forEach(b => person(c, b, "#5ad1ff", money(b.v))); mk.sellers.forEach(s => person(c, s, "#ffb454", money(s.c)));
   // speech bubbles at the stalls
   for (const st of stalls) if (st && st.t > 0.35) {
-    const bub = (a, txt, up, col) => { const y = a.y + (up ? -30 : 34); c.font = "600 11px Segoe UI,sans-serif"; const tw = c.measureText(txt).width + 12; c.fillStyle = "rgba(8,14,26,.9)"; c.strokeStyle = col; c.lineWidth = 1; c.beginPath(); c.roundRect(a.x - tw / 2, y - 10, tw, 19, 6); c.fill(); c.stroke(); c.fillStyle = col; c.textAlign = "center"; c.fillText(txt, a.x, y + 4); };
+    const bub = (a, txt, up, col) => { const y = a.y + (up ? -30 : 34); c.font = "600 11px Segoe UI,sans-serif"; const tw = c.measureText(txt).width + 12; c.fillStyle = "rgba(8,14,26,.9)"; c.strokeStyle = col; c.lineWidth = 1; c.beginPath(); c.roundRect(a.x - tw / 2, y - 10, tw, 19, 6); c.fill(); c.stroke(); lab.put(a.x, y + 4, txt, { align: "center", color: col, size: 11, weight: 600, fade: false }); };   // fade: false, so the words appear with their bubble
     bub(st.ev.b, "bid " + money(st.ev.bid), true, "#5ad1ff"); bub(st.ev.s, "ask " + money(st.ev.ask), false, "#ffb454");
-    if (st.t > 0.7) { c.font = "600 15px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillStyle = st.ev.deal ? "#7ee787" : "#ff6b81"; c.fillText(st.ev.deal ? "deal " + money(st.ev.price) : "no deal", st.ev.b.x + 24, h / 2 + 5); }
+    if (st.t > 0.7) lab.put(st.ev.b.x + 24, h / 2 + 5, st.ev.deal ? "deal " + money(st.ev.price) : "no deal", { color: st.ev.deal ? "#7ee787" : "#ff6b81", size: 15, weight: 600, fade: false });
   }
   // --- the diagram
   const th = mk.theory(), n = mk.o.n, gx0 = PW + 62, gx1 = w - 22, gy0 = 30, gy1 = h - 40, PMAX = 130, X = q => gx0 + q / n * (gx1 - gx0), Y = p => gy1 - Math.min(p, PMAX) / PMAX * (gy1 - gy0);
   c.strokeStyle = "#1f2c47"; c.lineWidth = 1; c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; c.textAlign = "right";
-  for (let p = 0; p <= PMAX; p += 20) { c.beginPath(); c.moveTo(gx0, Y(p)); c.lineTo(gx1, Y(p)); c.stroke(); c.fillText("£" + p, gx0 - 6, Y(p) + 4); }
-  c.textAlign = "center"; const qs = n > 30 ? 10 : n > 12 ? 4 : 2; for (let q = 0; q <= n; q += qs) c.fillText(q, X(q), gy1 + 15); c.fillText("quantity (units per day)", (gx0 + gx1) / 2, gy1 + 31);
+  for (let p = 0; p <= PMAX; p += 20) { c.beginPath(); c.moveTo(gx0, Y(p)); c.lineTo(gx1, Y(p)); c.stroke(); lab.put(gx0 - 6, Y(p) + 4, "£" + p, { align: "right", size: 11, color: "#8fa0bf", key: "p" + p }); }
+  c.textAlign = "center"; const qs = n > 30 ? 10 : n > 12 ? 4 : 2; for (let q = 0; q <= n; q += qs) lab.put(X(q), gy1 + 15, q, { align: "center", size: 11, color: "#8fa0bf", key: "q" + q }); lab.put((gx0 + gx1) / 2, gy1 + 31, "quantity (units per day)", { align: "center", size: 11, color: "#8fa0bf", key: "qaxis" });
   c.save(); c.translate(PW + 16, (gy0 + gy1) / 2); c.rotate(-Math.PI / 2); c.fillText("price", 0, 0); c.restore();
   // shaded gains from trade (textbook best case)
-  const pBuy = th.p, pSell = th.p - mk.o.tax;
+  const D = glide("D", th.D, dt), S = glide("S", th.S, dt), S0 = glide("S0", th.S0, dt), pE = glide("p", [isFinite(th.p) ? th.p : NaN], dt)[0];
+  const pBuy = pE, pSell = pE - mk.o.tax;
   for (let k = 0; k < th.q0; k++) {
-    if (k < th.q) { c.fillStyle = "rgba(90,209,255,.22)"; c.fillRect(X(k), Y(th.D[k]), X(k + 1) - X(k), Y(pBuy) - Y(th.D[k])); c.fillStyle = "rgba(255,180,84,.22)"; c.fillRect(X(k), Y(pSell), X(k + 1) - X(k), Y(th.S0[k]) - Y(pSell)); if (mk.o.tax) { c.fillStyle = "rgba(196,161,255,.3)"; c.fillRect(X(k), Y(pBuy), X(k + 1) - X(k), Y(pSell) - Y(pBuy)); } }
-    else { c.fillStyle = "rgba(160,170,190,.3)"; c.fillRect(X(k), Y(th.D[k]), X(k + 1) - X(k), Y(th.S0[k]) - Y(th.D[k])); }
+    if (k < th.q) { c.fillStyle = "rgba(90,209,255,.22)"; c.fillRect(X(k), Y(D[k]), X(k + 1) - X(k), Y(pBuy) - Y(D[k])); c.fillStyle = "rgba(255,180,84,.22)"; c.fillRect(X(k), Y(pSell), X(k + 1) - X(k), Y(S0[k]) - Y(pSell)); if (mk.o.tax) { c.fillStyle = "rgba(196,161,255,.3)"; c.fillRect(X(k), Y(pBuy), X(k + 1) - X(k), Y(pSell) - Y(pBuy)); } }
+    else { c.fillStyle = "rgba(160,170,190,.3)"; c.fillRect(X(k), Y(D[k]), X(k + 1) - X(k), Y(S0[k]) - Y(D[k])); }
   }
   const steps = (arr, col, dash, wd) => { c.strokeStyle = col; c.lineWidth = wd || 2.5; c.setLineDash(dash || []); c.beginPath(); arr.forEach((v, k) => { k ? c.lineTo(X(k), Y(v)) : c.moveTo(X(0), Y(v)); c.lineTo(X(k + 1), Y(v)); }); c.stroke(); c.setLineDash([]); };
-  if (mk.o.tax) steps(th.S0, "#ffb454", [4, 4], 1.5); steps(th.D, "#5ad1ff"); steps(th.S, "#ffb454");
-  c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillStyle = "#5ad1ff"; c.fillText("Demand", X(0) + 6, Y(th.D[0]) - 7); c.fillStyle = "#ffb454"; c.textAlign = "right"; c.fillText(mk.o.tax ? "Supply + tax" : "Supply", X(n) - 4, Y(th.S[n - 1]) - 7);
-  const hline = (p, col, txt) => { c.strokeStyle = col; c.lineWidth = 1.5; c.setLineDash([7, 4]); c.beginPath(); c.moveTo(gx0, Y(p)); c.lineTo(gx1, Y(p)); c.stroke(); c.setLineDash([]); c.fillStyle = col; c.textAlign = "right"; c.font = "600 11px Segoe UI,sans-serif"; c.fillText(txt, gx1 - 4, Y(p) - 5); };
+  if (mk.o.tax) steps(S0, "#ffb454", [4, 4], 1.5); steps(D, "#5ad1ff"); steps(S, "#ffb454");
+  lab.put(X(0) + 6, Y(D[0]) - 7, "Demand", { color: "#5ad1ff", size: 12, weight: 600, key: "D" }); lab.put(X(n) - 4, Y(S[n - 1]) - 7, mk.o.tax ? "Supply + tax" : "Supply", { align: "right", color: "#ffb454", size: 12, weight: 600, key: "S" });
+  const hline = (p, col, txt) => { c.strokeStyle = col; c.lineWidth = 1.5; c.setLineDash([7, 4]); c.beginPath(); c.moveTo(gx0, Y(p)); c.lineTo(gx1, Y(p)); c.stroke(); c.setLineDash([]); lab.put(gx1 - 4, Y(p) - 5, txt, { align: "right", color: col, size: 11, weight: 600, key: "h" + col }); };
   if (mk.o.cap < 200) hline(mk.o.cap, "#ff6b81", "price cap " + money(mk.o.cap) + (th.note === "shortage" ? ` · shortage of ${th.gapN}` : " · not binding"));
   if (mk.o.floor > 0) hline(mk.o.floor, "#7ee787", "price floor " + money(mk.o.floor) + (th.note === "surplus" ? ` · surplus of ${th.gapN}` : " · not binding"));
-  if (isFinite(th.p)) { c.strokeStyle = "rgba(255,255,255,.55)"; c.lineWidth = 1; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(gx0, Y(th.p)); c.lineTo(X(th.q), Y(th.p)); c.lineTo(X(th.q), gy1); c.stroke(); c.setLineDash([]); }
+  if (isFinite(th.p)) { c.strokeStyle = "rgba(255,255,255,.55)"; c.lineWidth = 1; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(gx0, Y(pE)); c.lineTo(X(th.q), Y(pE)); c.lineTo(X(th.q), gy1); c.stroke(); c.setLineDash([]); }
   // today's trades, in the order they happened
   mk.trades.forEach((t, k) => LOOK.ball(c, X(k + .5), Y(t.price), 4.4, "#ffffff"));
   // legend
   c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; let ly = gy0 + 4; const lx = gx0 + (gx1 - gx0) * 0.34;
-  for (const [col, txt] of [["rgba(90,209,255,.6)", "buyers' gain " + money(th.cs)], ["rgba(255,180,84,.6)", "sellers' gain " + money(th.ps)], ...(mk.o.tax ? [["rgba(196,161,255,.7)", "tax revenue " + money(th.tax)]] : []), ...(th.dwl > 0.5 ? [["rgba(160,170,190,.7)", "deadweight loss " + money(th.dwl)]] : []), ["#fff", "● today's trades"]]) { c.fillStyle = "rgba(8,14,26,.6)"; c.fillRect(lx - 4, ly - 9, 182, 15); c.fillStyle = col; if (txt[0] !== "●") c.fillRect(lx, ly - 6, 10, 10); c.fillStyle = txt[0] === "●" ? "#fff" : "#dfe8f7"; c.fillText(txt, txt[0] === "●" ? lx : lx + 15, ly + 3); ly += 16; }
+  for (const [col, txt] of [["rgba(90,209,255,.6)", "buyers' gain " + money(th.cs)], ["rgba(255,180,84,.6)", "sellers' gain " + money(th.ps)], ...(mk.o.tax ? [["rgba(196,161,255,.7)", "tax revenue " + money(th.tax)]] : []), ...(th.dwl > 0.5 ? [["rgba(160,170,190,.7)", "deadweight loss " + money(th.dwl)]] : []), ["#fff", "● today's trades"]]) { c.fillStyle = "rgba(8,14,26,.6)"; c.fillRect(lx - 4, ly - 9, 182, 15); c.fillStyle = col; if (txt[0] !== "●") c.fillRect(lx, ly - 6, 10, 10); lab.put(txt[0] === "●" ? lx : lx + 15, ly + 3, txt, { color: txt[0] === "●" ? "#fff" : "#dfe8f7", size: 11, key: "leg" + txt.split(" ")[0] }); ly += 16; }
+  lab.end();
 }
 const chP = K.chart(ui.dock, { title: "Every trade so far", xLabel: "day", yLabel: "price (£)" });
 const chS = K.chart(ui.dock, { title: "Who gains from trade (per day)", xLabel: "day", yLabel: "£", yMin: 0 });

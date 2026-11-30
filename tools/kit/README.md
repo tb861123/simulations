@@ -207,3 +207,91 @@ Advice when using them:
 - Bloom suits light sources on dark backgrounds (sparks, stars, hot walls, glowing particles), not diagrams.
 - `fade` leaves a ghost about 1% bright where it never quite reaches zero. That can't be seen on a dark
   background; on a light background, redraw the trail from a list of points (`fadePath`) instead.
+
+## Sharp text labels: `K.labels`
+
+Text drawn with `fillText` is a picture of text: it goes soft when the page is zoomed (or shown on a
+projector) and it can end up under the heads-up box or the investigation question. `K.labels(cv)` puts real
+web text in a layer over a `K.canvas` instead. Positions are in the canvas's own coordinates, the same
+numbers you would give `fillText`, and the labels are refreshed every frame:
+
+```js
+const lab = K.labels(cv);                       // once, after ui.canvas(...)
+function draw() {
+  lab.begin();
+  // ... draw the picture as before ...
+  lab.put(x, y, "Demand", { color: "#5ad1ff", size: 12, weight: 600, key: "D" });
+  lab.end();                                    // labels not put this frame fade out
+}
+```
+
+| `put(x, y, html, o)` option | What it does |
+|---|---|
+| `align` | `"left"` (default, like `fillText`), `"center"` or `"right"` |
+| `base` | `"alphabetic"` (default, like `fillText`: `y` is the baseline), `"middle"`, `"top"` or `"bottom"` |
+| `color`, `size`, `weight`, `italic`, `font` | the text's look (`font` is a whole CSS font and wins over the others) |
+| `bg` | a background colour for a small pill behind the text, for busy pictures |
+| `key` | a name for the label, so it keeps its element (and its fade) while its text changes. Without one, labels are matched by the order they are put in |
+| `avoid` | `"fade"` (default): a label that would sit under the heads-up box or the question box fades out; `"move"`: it drops just below the box (for headings not tied to one spot); `false`: ignore the boxes |
+| `fade` | `false`: appear and vanish at once (for words that belong to something drawn instantly, like a speech bubble) |
+| `map` | `(x, y) => [sx, sy]` to turn world coordinates into canvas ones (or set `lab.map` for every label) |
+| `cls`, `title` | extra CSS classes; a tooltip (the layer ignores the pointer unless a label has a `title`) |
+
+Labels fade in and out with CSS (`.k-lab`, `.k-lab.on` in `kit.css`), sit above the canvas but below the
+heads-up box, the hint and the question, and use `font-variant-numeric: tabular-nums` so changing numbers
+don't jiggle. `lab.clear()` fades them all (for example when a simulation switches to a view without them).
+
+Pictures: Playwright screenshots and thumbnails capture them like any other page text. Saved pictures made
+inside the page with `K.gl.screenshot` paint them in too (`lab.paint(ctx, scale)` draws one layer into any 2D
+context; `K.labels.paintAll(ctx, canvasEl, scale)` draws every layer that sits over that canvas).
+
+Keep `measureText` where the layout depends on text width (a key laid out in a row, a box sized to its
+words): set `ctx.font` and measure as before, then `put` the words. Rotated text (a vertical axis title)
+can stay as `fillText`. Labels are only a picture: nothing the model calculates reads them.
+
+## Smoother motion: `K.fixed`, `K.ease` and `K.tween`
+
+**A fixed model step, drawn at screen rate.** A model that moves in fixed steps (one hour of a storm, one
+generation, 1/120 s of a pendulum) hops when the screen draws faster than the model steps. `K.fixed` keeps
+the model on its fixed step, so its results never depend on the frame rate, and tells the drawing how far
+it is between the last step and the next:
+
+```js
+const clock = K.fixed(1, h => hourStep(h), { save: () => storms.forEach(s => { s.plon = s.lon; s.plat = s.lat; }) });
+ui.run(dt => clock.advance(rate * dt), () => {
+  const x = X(clock.mix(s.plon, s.lon));       // drawn between the last hour and this one
+});
+```
+
+`advance(dt)` adds `dt` to the clock and takes as many whole steps of size `h` as fit, calling `save()` just
+before each one. `clock.alpha` (0 to 1) is how far through the next step the clock has got;
+`clock.mix(prev, now)` and `clock.mixArr(prev, now, out)` blend with it, so the picture runs one step
+behind the model, smoothly. Without `maxSteps` it takes exactly the steps a plain `while (acc >= h)` loop
+would (the same subtraction in the same order), so swapping it into an existing loop changes no result;
+with `maxSteps` a slow computer drops the backlog and slows the model down instead of freezing.
+`clock.reset()` empties the clock after a jump. Batch runs never use it: they call the model's step directly.
+
+**Easing, for the camera, zoom and anything shown on screen (never for the model itself).**
+
+| Helper | What it gives you |
+|---|---|
+| `K.ease.inOut(t)`, `.out(t)`, `.in(t)`, `.smooth(t)`, `.linear(t)` | shapes for `t` from 0 to 1 |
+| `K.ease.follow(now, target, dt, time = 0.25)` | glide towards a target that may keep moving (a camera following a planet, a dot speed catching up): about 95% of the way after `time` seconds, the same at any frame rate |
+| `K.tween(start, { time: 0.4, ease })` | a value that glides when given a new target: `.to(target)` starts from wherever it is now, `.set(v)` jumps, `.value` reads it, `.done`, `.target`. It can be a number, an array or an object of numbers (`{ x, y, scale }`), so a whole camera glides together. It runs on the wall clock, so pausing the model does not freeze the camera |
+
+Glide only the picture. Anything that is judged or read out (did the ball hit the target, the equilibrium
+price, a meter reading) must use the exact value: in `projectile_motion` the zoom glides but hits are judged
+with the exact view, and in `supply_demand` the curves glide but every number shown is the exact one.
+
+Tried so far in:
+- `gas_in_a_box`: the box's captions (piston hint, wall temperature, scale bar) are labels.
+- `circuits`: component names, voltages, currents, meter readings and the read-outs on the right are
+  labels; the current dots speed up and slow down with `K.ease.follow` when the current changes.
+- `enzymes`: the reaction, conditions and key are labels.
+- `supply_demand`: traders' values, bids, asks, deals and the whole diagram's text are labels; the demand
+  and supply steps and the equilibrium line glide to new places when a setting changes; traders walk with
+  `K.ease.follow` so they move at the same pace at any frame rate.
+- `tropical_storms`: the model steps whole hours through `K.fixed`, and each storm is drawn blended
+  between the last two hours, so storms glide instead of hopping; place names and storm names are labels.
+- `projectile_motion`: tick numbers, target distance, kept-path names, the velocity arrows' names and the
+  gravity line are labels; the camera's zoom glides with `K.tween` when a new flight or target needs a new scale.

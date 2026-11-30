@@ -110,7 +110,7 @@ const CASES = [
 // ---------------- The page ----------------
 const E = Object.assign({}, ENV0), C = { shelf: 1.5, wall: 2, evac: 50, strong: true };
 let view = "map", month = 8, station = "sing", cellParts = null;
-let storms = [], old = [], rate = 6, hours = 0, acc = 0, seasonOn = false, tally = { named: 0, hurr: 0, major: 0 }, ilog = [], focus = null, lastHit = null, nameNo = 0, rng = K.rng(Date.now() % 99991 + 5), clouds = null, bgKey = "", bg = null;
+let storms = [], old = [], rate = 6, hours = 0, seasonOn = false, tally = { named: 0, hurr: 0, major: 0 }, ilog = [], focus = null, lastHit = null, nameNo = 0, rng = K.rng(Date.now() % 99991 + 5), clouds = null, bgKey = "", bg = null;
 function clearAll() { storms = []; old = []; ilog = []; focus = null; lastHit = null; tally = { named: 0, hurr: 0, major: 0 }; nameNo = 0; hours = 0; }
 function start(lon, lat, V) { const s = new Storm(lon, lat, rng, NAMES[nameNo++ % NAMES.length]); s.V = s.peak = V; storms.push(s); focus = s; ilog = []; }   // a ready-made storm for an investigation
 function seed(lon, lat) { if (onLand(lon, lat)) { ui.tip("Storms form over the sea: click on water", 3000); return; } if (storms.length >= 5) storms.shift(); const s = new Storm(lon, lat, rng, NAMES[nameNo++ % NAMES.length]); storms.push(s); focus = s; ilog = []; }
@@ -240,8 +240,9 @@ function paintMap() {   // sea coloured by temperature, land, cities: redrawn on
   const tmp = document.createElement("canvas"); tmp.width = gx; tmp.height = gy; tmp.getContext("2d").putImageData(im, 0, 0); c.imageSmoothingEnabled = true; c.drawImage(tmp, 0, 0, w, h);
   // the 26.5 °C line: storms can only grow on the warm side of it
   c.strokeStyle = "rgba(255,255,255,.7)"; c.setLineDash([6, 5]); c.lineWidth = 1.3; c.beginPath(); let pen = false; for (let lon = LON0; lon <= LON1; lon += 1) { let lat = null; for (let la = 12; la < 50; la += 0.25) if (sst(lon, la, E.day, E.warm) < 26.5) { lat = la; break; } if (lat == null || onLand(lon, lat)) { pen = false; continue; } pen ? c.lineTo(X(lon), Y(lat)) : c.moveTo(X(lon), Y(lat)); pen = true; } c.stroke(); c.setLineDash([]);
-  c.fillStyle = "rgba(255,255,255,.85)"; c.font = "11px Segoe UI,sans-serif"; c.textAlign = "left"; { let la = 12; while (la < 50 && sst(-45, la, E.day, E.warm) >= 26.5) la += 0.25; if (la < 49) c.fillText("sea cooler than 26.5 °C north of this line", X(-52), Y(la) - 6); }
-  c.strokeStyle = "rgba(255,255,255,.13)"; c.lineWidth = 1; c.fillStyle = "rgba(255,255,255,.45)"; for (let la = 10; la <= 40; la += 10) { c.beginPath(); c.moveTo(0, Y(la)); c.lineTo(w, Y(la)); c.stroke(); c.fillText(la + "°N", 4, Y(la) - 3); }
+  mapLabels = []; const ml = (x, y, t, o) => mapLabels.push([x, y, t, Object.assign({ key: "map" + mapLabels.length }, o)]);   // the map's words, shown as sharp text labels by draw()
+  { let la = 12; while (la < 50 && sst(-45, la, E.day, E.warm) >= 26.5) la += 0.25; if (la < 49) ml(X(-52), Y(la) - 6, "sea cooler than 26.5 °C north of this line", { color: "rgba(255,255,255,.9)", size: 11 }); }
+  c.strokeStyle = "rgba(255,255,255,.13)"; c.lineWidth = 1; for (let la = 10; la <= 40; la += 10) { c.beginPath(); c.moveTo(0, Y(la)); c.lineTo(w, Y(la)); c.stroke(); ml(4, Y(la) - 3, la + "°N", { color: "rgba(255,255,255,.55)", size: 11 }); }
   // land (look only): a soft shadow on the sea, shallow pale water along the coasts, then the land lit from
   // the north-west with a speckle of forest and hills. All of this is painted once into this cached map.
   const landPath = (dx = 0, dy = 0) => { c.beginPath(); for (const poly of LAND) { poly.forEach((p, i) => i ? c.lineTo(X(p[0]) + dx, Y(p[1]) + dy) : c.moveTo(X(p[0]) + dx, Y(p[1]) + dy)); c.closePath(); } };
@@ -252,15 +253,22 @@ function paintMap() {   // sea coloured by temperature, land, cities: redrawn on
   for (let i = 0; i < 900; i++) { const x = rr() * w, y = rr() * h, r = 1 + rr() * 3; c.fillStyle = rr() < 0.5 ? "rgba(70,110,60,0.35)" : "rgba(0,0,0,0.18)"; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill(); }
   c.strokeStyle = "rgba(0,0,0,0.35)"; c.lineWidth = 6; landPath(-3, -3); c.stroke(); c.restore();   // a dark inner edge on the south-east side: relief shading
   c.strokeStyle = "#7d9a7f"; c.lineWidth = 1.2; landPath(); c.stroke();
-  c.font = "10.5px Segoe UI,sans-serif"; for (const [n, lon, lat] of CITIES) { c.fillStyle = "#e9eef7"; c.beginPath(); c.arc(X(lon), Y(lat), 2.2, 0, 6.3); c.fill(); c.fillStyle = "rgba(233,238,247,.8)"; c.textAlign = lon > -20 ? "right" : "left"; c.fillText(n, X(lon) + (lon > -20 ? -5 : 5), Y(lat) - 4); }
-  c.fillStyle = "rgba(233,238,247,.5)"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("NORTH AMERICA", X(-90), Y(38)); c.fillText("AFRICA", X(-10), Y(20)); c.fillText("ATLANTIC OCEAN", X(-45), Y(33)); c.font = "11px Segoe UI,sans-serif"; c.fillText("Gulf of Mexico", X(-90), Y(25)); c.fillText("Caribbean Sea", X(-74), Y(14.5));
+  c.font = "10.5px Segoe UI,sans-serif"; for (const [n, lon, lat] of CITIES) { c.fillStyle = "#e9eef7"; c.beginPath(); c.arc(X(lon), Y(lat), 2.2, 0, 6.3); c.fill(); ml(X(lon) + (lon > -20 ? -5 : 5), Y(lat) - 4, n, { align: lon > -20 ? "right" : "left", color: "rgba(233,238,247,.85)", size: 10.5 }); }
+  const region = { align: "center", color: "rgba(233,238,247,.55)", size: 12, weight: 600 }, sea = { align: "center", color: "rgba(233,238,247,.55)", size: 11 };
+  ml(X(-90), Y(38), "NORTH AMERICA", region); ml(X(-10), Y(20), "AFRICA", region); ml(X(-45), Y(33), "ATLANTIC OCEAN", region); ml(X(-90), Y(25), "Gulf of Mexico", sea); ml(X(-74), Y(14.5), "Caribbean Sea", sea);
 }
+let mapLabels = [], labIds = 0;
+const lab = K.labels(cv);   // sharp text labels (K.labels): place names and storm names as real web text, crisp at any zoom
 const puff = (() => { const s = document.createElement("canvas"); s.width = s.height = 32; const c = s.getContext("2d"), gr = c.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, "rgba(255,255,255,.55)"); gr.addColorStop(.5, "rgba(245,248,255,.22)"); gr.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = gr; c.fillRect(0, 0, 32, 32); return s; })();
 function makeClouds() { clouds = []; const r = K.rng(11); for (let i = 0; i < 1100; i++) clouds.push({ u: Math.pow(r(), 0.75), arm: i % 3, j: r() - .5, s: 0.6 + r() * 0.9, jr: r() - .5 }); }
 // look only: the shadow a storm's cloud shield casts on the sea (drawn once, scaled to the storm)
 const stormShadow = K.fx.sprite("ts-shadow", 64, 64, c => { const g = c.createRadialGradient(32, 32, 2, 32, 32, 32); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(1, "rgba(0,0,0,0)"); c.fillStyle = g; c.fillRect(0, 0, 64, 64); });
+/* Smoother motion: the model moves each storm once per model hour (K.fixed below), which at a few hours a second would make it
+   hop across the map. The picture blends each storm between where it was at the last hour and where it is now (clock.alpha is
+   how far through the next hour the clock has got), so it glides. The storms themselves still move exactly one hour at a time. */
+const sLon = s => s.plon == null ? s.lon : clock.mix(s.plon, s.lon), sLat = s => s.plat == null ? s.lat : clock.mix(s.plat, s.lat);
 function drawStorm(c, s, tsec) {
-  const V = s.V, org = K.clamp((V - 12) / 38, 0, 1), sz = (2.4 + 3.4 * K.clamp(V / 65, 0, 1)) * cv.w / (LON1 - LON0), cx = X(s.lon), cy = Y(s.lat), eye = V > 33 ? 0.07 + 0.06 * org : 0, n = Math.round(350 + 750 * K.clamp(V / 45, 0.15, 1));
+  const V = s.V, org = K.clamp((V - 12) / 38, 0, 1), sz = (2.4 + 3.4 * K.clamp(V / 65, 0, 1)) * cv.w / (LON1 - LON0), cx = X(sLon(s)), cy = Y(sLat(s)), eye = V > 33 ? 0.07 + 0.06 * org : 0, n = Math.round(350 + 750 * K.clamp(V / 45, 0.15, 1));
   c.globalAlpha = K.clamp(V / 30, 0.2, 0.8); c.drawImage(stormShadow, cx - sz * 1.1 + sz * 0.25, cy - sz * 1.1 + sz * 0.3, sz * 2.2, sz * 2.2); c.globalAlpha = 1;   // the shadow sits down and to the right: the cloud is high above the sea
   for (let i = 0; i < n; i++) {
     const p = clouds[i]; let u = p.u; if (u < eye) continue; if (V > 33 && u < eye + 0.1) u = eye + 0.012 + (u - eye) * 0.35;                // the eyewall: a dense ring round the clear eye
@@ -272,19 +280,20 @@ function drawStorm(c, s, tsec) {
 }
 function draw(tsec) {
   const c = cv.ctx, w = cv.w, h = cv.h, key = [w, h, Math.round(E.day / 4), E.warm].join(); if (key !== bgKey) { paintMap(); bgKey = key; }
-  c.drawImage(bg, 0, 0, w, h);
+  c.drawImage(bg, 0, 0, w, h); lab.begin(); for (const [x, y, t, o] of mapLabels) lab.put(x, y, t, o);
   // steering winds: faint arrows
   c.strokeStyle = "rgba(255,255,255,.22)"; c.lineWidth = 1.2; for (let la = 8; la <= 46; la += 6.3) for (let lo = -94; lo < -8; lo += 9) { if (onLand(lo, la)) continue; const d = la - E.ridge, u = d < -12 ? -6 : d < 0 ? -6 * (-d / 12) : Math.min(13, d * 1.1), v = 1.3 + 2.6 * Math.exp(-((d / 7) ** 2)), L = 2.4, ph = (tsec * 0.6 + lo * 0.37 + la) % 1, x0 = X(lo) + u * L * (ph - .5) * 2, y0 = Y(la) - v * L * (ph - .5) * 2, an = Math.atan2(-v, u); c.globalAlpha = Math.sin(ph * Math.PI); c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0 + Math.cos(an) * 9, y0 + Math.sin(an) * 9); c.lineTo(x0 + Math.cos(an) * 9 + Math.cos(an + 2.6) * 4, y0 + Math.sin(an) * 9 + Math.sin(an + 2.6) * 4); c.stroke(); } c.globalAlpha = 1;
   // tracks, coloured by strength
   const tr = (s, a) => { c.lineWidth = 2.2; c.globalAlpha = a; for (let i = 1; i < s.track.length; i++) { c.strokeStyle = CATS[catOf(s.track[i][2])][2]; c.beginPath(); c.moveTo(X(s.track[i - 1][0]), Y(s.track[i - 1][1])); c.lineTo(X(s.track[i][0]), Y(s.track[i][1])); c.stroke(); } c.globalAlpha = 1; };
   for (const s of old) tr(s, 0.5); for (const s of storms) tr(s, 0.95);
   for (const s of old) for (const q of s.hits) { c.strokeStyle = CATS[catOf(q.V)][2]; c.lineWidth = 1.5; c.beginPath(); c.arc(X(q.lon), Y(q.lat), 6, 0, 6.3); c.stroke(); }
-  for (const s of storms) { drawStorm(c, s, tsec); c.fillStyle = "#fff"; c.font = "600 12px Segoe UI,sans-serif"; c.textAlign = "center"; { const lab = (s.V >= 17.5 ? s.name + " · " : "") + Math.round(s.V * MPH) + " mph", ly = Y(s.lat) - (3 + 3.2 * K.clamp(s.V / 65, 0, 1)) * w / 95 - 6; c.strokeStyle = "rgba(0,0,0,0.7)"; c.lineWidth = 3; c.lineJoin = "round"; c.strokeText(lab, X(s.lon), ly); c.fillText(lab, X(s.lon), ly); c.lineWidth = 1; }   /* a dark outline instead of a per-frame blur */ if (s === focus && storms.length > 1) { c.strokeStyle = "rgba(255,255,255,.6)"; c.setLineDash([3, 4]); c.beginPath(); c.arc(X(s.lon), Y(s.lat), 16, 0, 6.3); c.stroke(); c.setLineDash([]); } }
+  for (const s of storms) { drawStorm(c, s, tsec); const sx = X(sLon(s)), sy = Y(sLat(s)); lab.put(sx, sy - (3 + 3.2 * K.clamp(s.V / 65, 0, 1)) * w / 95 - 6, (s.V >= 17.5 ? s.name + " · " : "") + Math.round(s.V * MPH) + " mph", { align: "center", color: "#fff", size: 12, weight: 600, key: "st" + (s.labId || (s.labId = ++labIds)) }); if (s === focus && storms.length > 1) { c.strokeStyle = "rgba(255,255,255,.6)"; c.setLineDash([3, 4]); c.beginPath(); c.arc(sx, sy, 16, 0, 6.3); c.stroke(); c.setLineDash([]); } }
   K.fx.vignette(c, w, h, 0.3);
   // key
   c.font = "10.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillStyle = "rgba(6,10,20,.72)"; c.fillRect(6, h - 22, 470, 18); let kx = 12; for (const [v, name, col] of CATS) { c.fillStyle = col; c.fillRect(kx, h - 16, 12, 6); c.fillStyle = "#dfe6f3"; const t = name.replace("tropical ", "").replace(" hurricane", "").replace("category ", "cat "); c.fillText(t, kx + 16, h - 10); kx += 22 + c.measureText(t).width; }
   if (lastHit) { const im = impact(lastHit, C), bx = w - 268, by = h - 138; c.fillStyle = "rgba(8,12,22,.9)"; c.strokeStyle = CATS[catOf(lastHit.V)][2]; c.lineWidth = 1.5; c.beginPath(); c.roundRect(bx, by, 258, 128, 9); c.fill(); c.stroke(); c.fillStyle = "#fff"; c.font = "600 12.5px Segoe UI,sans-serif"; c.textAlign = "left"; c.fillText("LANDFALL: " + lastHit.name + " near " + lastHit.place, bx + 10, by + 18); c.font = "12px Segoe UI,sans-serif"; c.fillStyle = "#dfe6f3";
     [`${CATS[catOf(lastHit.V)][1]}, ${Math.round(lastHit.V * MPH)} mph (${Math.round(lastHit.V * KMH)} km/h)`, `storm surge ${im.surge.toFixed(1)} m` + (im.surge > C.wall ? `: over the ${C.wall} m defences` : `: held by the defences`), `low-lying coast flooded: ${im.flood.toFixed(0)}%`, `rain ${Math.round(im.rain)} mm · buildings badly damaged ${im.wind.toFixed(0)}%`, `people in danger: ${im.danger.toFixed(0)} in every 100`].forEach((t, i) => c.fillText(t, bx + 10, by + 38 + i * 18)); }
+  lab.end();
 }
 // ---------------- Global winds: the three cells in each hemisphere ----------------
 const casesBox = K.$("div", "", CASES.map(q => `<div style="border:1px solid ${q.col};border-radius:12px;padding:12px 14px;background:rgba(10,16,28,.92);overflow:auto"><h3 style="margin:0;color:${q.col};font-size:17px">${q.name}</h3><div style="color:#aab6cc;font-size:12.5px;margin-bottom:8px">${q.where}</div>
@@ -356,21 +365,26 @@ function drawSection(tsec) {
 const chI = K.chart(ui.dock, { title: "Strength of the storm you are following", xLabel: "days since it formed", yLabel: "wind (mph)", yMin: 0 });
 
 // ---------------- The loop ----------------
-let frame = 0, tsec = 0;
-ui.run(dt => {
-  if (view !== "map") { tsec += dt; return; }
-  acc += rate * Math.max(dt, 1 / 120); tsec += dt * Math.min(3, rate / 6);
-  while (acc >= 1) {
-    acc--; hours++; if (seasonOn || storms.length) { E.day += 1 / 24; if (E.day > 334) { if (seasonOn) { seasonOn = false; ctl.season.set(false); ui.tip(`Season over: ${tally.named} named storms, ${tally.hurr} hurricanes, ${tally.major} major hurricanes`, 12000); } E.day = 334; } }
+// one model hour: the storms move and change, a new storm may form (the batch runs use Storm.step directly, not this)
+function hourStep() {
+    hours++; if (seasonOn || storms.length) { E.day += 1 / 24; if (E.day > 334) { if (seasonOn) { seasonOn = false; ctl.season.set(false); ui.tip(`Season over: ${tally.named} named storms, ${tally.hurr} hurricanes, ${tally.major} major hurricanes`, 12000); } E.day = 334; } }
     if (seasonOn && rng() < spawnRate(E.day) / 24) { const s = spawn(rng, NAMES[nameNo % NAMES.length]); storms.push(s); if (!focus || focus.dead) { focus = s; ilog = []; } }
     for (const s of storms) { const wasNamed = s.peak >= 17.5; s.step(E); if (!wasNamed && s.peak >= 17.5) { s.name = NAMES[nameNo++ % NAMES.length]; }
       if (s.hits.length && !s.hits[s.hits.length - 1].seen) { const q = s.hits[s.hits.length - 1]; q.seen = true; q.name = s.name; let best = CITIES[0], bd = 1e9; for (const ct of CITIES) { const d = Math.hypot(ct[1] - q.lon, ct[2] - q.lat); if (d < bd) { bd = d; best = ct; } } q.place = best[0]; if (!lastHit || q.V >= 25) lastHit = q; }
       if (s === focus && s.age % 3 === 0) ilog.push([s.age / 24, s.V * MPH]);
       if (s.dead) { old.push(s); if (old.length > 40) old.shift(); if (s.peak >= 17.5) tally.named++; if (s.peak >= 33) tally.hurr++; if (s.peak >= 50) tally.major++; } }
     storms = storms.filter(s => !s.dead); if (focus && focus.dead && storms.length) { focus = storms[storms.length - 1]; ilog = focus.track.map((q, i) => [i * 3 / 24, q[2] * MPH]); }
-  }
+}
+/* K.fixed keeps the model on whole hours however fast the screen draws; save() remembers each storm's position just before
+   each hour so the picture can glide between the two (see sLon / sLat). It takes exactly the steps the old "while (acc >= 1)" loop did. */
+const clock = K.fixed(1, hourStep, { save: () => { for (const s of storms) { s.plon = s.lon; s.plat = s.lat; } } });
+let frame = 0, tsec = 0;
+ui.run(dt => {
+  if (view !== "map") { tsec += dt; return; }
+  clock.advance(rate * Math.max(dt, 1 / 120)); tsec += dt * Math.min(3, rate / 6);
   if (Math.abs(ctl.day.value - Math.round(E.day)) >= 1) ctl.day.set(Math.round(E.day));
 }, () => {
+  if (view !== "map") lab.clear();   // the map's labels fade away on the other views
   if (view === "globe") {
     drawGlobe(tsec); if (frame++ % 6) return; drawClimate(); const st = STATIONS[station], tot = st.R.reduce((a, b) => a + b, 0);
     chI.draw([{ type: "bars", w: 6, color: "#6fb1ff", alpha: .8, pts: Object.values(STATIONS).map(q => [q.lat, q.R.reduce((a, b) => a + b, 0)]) }, { type: "dots", r: 5, color: "#fff", pts: [[st.lat, tot]] }], { title: "Rain in a year against latitude", xLabel: "latitude (°N)", yLabel: "mm a year", xMin: -5, xMax: 80, yMin: 0 });
