@@ -1178,21 +1178,53 @@ function fresh() { ax = new Axon({ radius: S.rad.value / 2, temp: S.temp.value, 
 function fire(two, x) { cross.ta = cross.tb = null; cross.pk = -100; const amp = S.amp.value; stimX = x == null ? 2 : x; ax.pulse(stimX, amp, 0.5); if (two) ax.pulse(stimX, amp, 0.5, S.gap.value); ui.setPlaying(true); }
 
 // ---- Drawing ----
+/* ---- Artwork helpers (look only: nothing here changes the model) ----
+   Shading with gradients is slow if it is redone every frame, so each picture is painted ONCE into a small
+   hidden canvas (a "sprite", cached by the kit's K.fx.sprite) and then stamped with drawImage wherever it is
+   needed. Light comes from the top left: balls are bright there and dark at the far edge, and things cast a
+   soft shadow down and to the right, which makes them look solid without any 3D. */
+const ART = {
+  // a sprite w × h CSS pixels, painted by paint(ctx, w, h) with (0, 0) at its centre (cached by key and size)
+  get(key, w, paint, h = w) { return K.fx.sprite(key + "|" + w.toFixed(1) + "x" + h.toFixed(1), w, h, (x) => { x.translate(w / 2, h / 2); paint(x, w, h); }); },
+  // stamp sprite s centred at (x, y), turned through angle a (its size is the size it was made at, times k)
+  put(c, s, x, y, a = 0, k = 1) { const w = s.cw * k, h = s.ch * k; if (a) { c.save(); c.translate(x, y); c.rotate(a); c.drawImage(s, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(s, x - w / 2, y - h / 2, w, h); }
+};
+// mix two "#rrggbb" colours: t = 0 gives a, t = 1 gives b
+function mixCol(a, b, t) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b); return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")"; }
+// a shaded ball (an atom, an ion, a small molecule) drawn into another picture, centred on (0, 0)
+function paintBall(x, r, col) { const s = K.fx.ball(col, r, { shadow: 0 }); x.drawImage(s, -s.half, -s.halfY, s.cw, s.ch); }
+// a soft round shadow, to draw under a thing, a little down and to the right of it
+function paintShadow(x, w, h = w) { const g = x.createRadialGradient(0, 0, 0, 0, 0, w / 2); g.addColorStop(0, "rgba(0,0,0,0.45)"); g.addColorStop(0.6, "rgba(0,0,0,0.18)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.scale(1, h / w); x.fillStyle = g; x.fillRect(-w / 2, -w / 2, w, w); }
+// soft out-of-focus blobs (far-away particles or cells) scattered over a rectangle: gives a liquid or tissue depth
+function paintBokeh(x, bx, by, bw, bh, n, rgb, seed = 7) { const rr = K.rng(seed); for (let k = 0; k < n; k++) { const px = bx + rr() * bw, py = by + rr() * bh, r = 6 + rr() * 22, g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, `rgba(${rgb},${0.04 + rr() * 0.06})`); g.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = g; x.fillRect(px - r, py - r, 2 * r, 2 * r); } }
+
+// A colour-free shading overlay: a white glint at the top left and shadow at the bottom right. Laid over a disc of
+// ANY colour it makes it look like a rounded ball, so the voltage colours stay exactly as they were.
+function shadeDisc(r) { return ART.get("shadeDisc", 2 * r + 2, (x) => { const g = x.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.05, 0, 0, r); g.addColorStop(0, "rgba(255,255,255,0.55)"); g.addColorStop(0.45, "rgba(255,255,255,0)"); g.addColorStop(0.8, "rgba(0,0,0,0.12)"); g.addColorStop(1, "rgba(0,0,0,0.45)"); x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 6.2832); x.fill(); }); }
+// The same idea for a tube seen from the side (the axon): light along its top, shade along its bottom
+function shadeTube(len, th) { return K.fx.sprite("shadeTube|" + Math.round(len) + "|" + th.toFixed(1), len, th, (x) => { const g = x.createLinearGradient(0, 0, 0, th); g.addColorStop(0, "rgba(255,255,255,0.10)"); g.addColorStop(0.22, "rgba(255,255,255,0.38)"); g.addColorStop(0.5, "rgba(255,255,255,0)"); g.addColorStop(1, "rgba(0,0,0,0.5)"); x.fillStyle = g; x.fillRect(0, 0, len, th); }); }
+// an ion channel protein: one of the two halves of the pore, a rounded, shaded column of folded chain
+function channelHalf(col) { return ART.get("ch" + col, 12, (x) => { x.beginPath(); x.roundRect(-6, -19, 12, 38, 5); const g = x.createLinearGradient(-6, 0, 6, 0); g.addColorStop(0, mixCol(col, "#ffffff", 0.45)); g.addColorStop(0.45, col); g.addColorStop(1, mixCol(col, "#000000", 0.45)); x.fillStyle = g; x.fill(); x.strokeStyle = mixCol(col, "#000000", 0.5); x.lineWidth = 0.8; x.stroke(); x.strokeStyle = "rgba(255,255,255,0.35)"; x.lineWidth = 0.8; x.beginPath(); for (let k = 0; k <= 12; k++) x.lineTo(Math.sin(k * 1.6) * 2.5, -15 + k * 2.5); x.stroke(); }, 38); }
 const STOPS = [[-85, [20, 30, 90]], [-65, [38, 60, 150]], [-50, [125, 80, 215]], [-20, [255, 90, 140]], [10, [255, 180, 84]], [45, [255, 250, 205]]];
 function vcol(V) { for (let k = 1; k < STOPS.length; k++) if (V <= STOPS[k][0] || k === STOPS.length - 1) { const [v0, c0] = STOPS[k - 1], [v1, c1] = STOPS[k], t = K.clamp((V - v0) / (v1 - v0), 0, 1); return `rgb(${c0[0] + (c1[0] - c0[0]) * t | 0},${c0[1] + (c1[1] - c0[1]) * t | 0},${c0[2] + (c1[2] - c0[2]) * t | 0})`; } }
 const cv = ui.canvas(), SX = 80; let L = {};
 function layout() { const w = cv.w, h = cv.h; L = { x0: 124, x1: w - 78, ya: h * 0.2, th: 9 + S.rad.value / 90, py0: h * 0.36, py1: h * 0.56, my0: h * 0.63, my1: h - 12 }; L.X = i => L.x0 + (i + .5) / NX * (L.x1 - L.x0); }
 function draw() {
   layout(); const c = cv.ctx, w = cv.w, h = cv.h, V = ax.V, { x0, x1, ya, th } = L, seg = (x1 - x0) / NX;
-  const bg = c.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#0a1024"); bg.addColorStop(1, "#060912"); c.fillStyle = bg; c.fillRect(0, 0, w, h);
+  // background: dark gradient with faint out-of-focus cells for depth (painted once per size)
+  c.drawImage(K.fx.sprite("nbg|" + w + "x" + h, w, h, (x) => { const bg = x.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "#0a1024"); bg.addColorStop(1, "#060912"); x.fillStyle = bg; x.fillRect(0, 0, w, h); paintBokeh(x, 0, 0, w, h * 0.35, 30, "120,140,255", 3); }), 0, 0, w, h);
   // --- the neuron: cell body and dendrites on the left
   c.strokeStyle = vcol(V[0]); c.lineCap = "round";
   const den = [[-52, -46, 5], [-58, -8, 6], [-50, 40, 5], [-14, -60, 4], [-10, 58, 4]];
   for (const [dx, dy, lw] of den) { c.lineWidth = lw; c.beginPath(); c.moveTo(SX, ya); c.quadraticCurveTo(SX + dx * .5, ya + dy * .3, SX + dx, ya + dy); c.stroke(); c.lineWidth = lw * .5; c.beginPath(); c.moveTo(SX + dx, ya + dy); c.lineTo(SX + dx * 1.25 - 6, ya + dy * 1.3 - 5); c.moveTo(SX + dx, ya + dy); c.lineTo(SX + dx * 1.25 + 3, ya + dy * 1.3 + 7); c.stroke(); }
   c.lineWidth = th; c.beginPath(); c.moveTo(SX, ya); c.lineTo(x0, ya); c.stroke();
   c.fillStyle = vcol(V[0]); c.beginPath(); c.arc(SX, ya, 27, 0, 6.3); c.fill(); c.fillStyle = "rgba(0,0,0,.3)"; c.beginPath(); c.arc(SX - 4, ya - 3, 10, 0, 6.3); c.fill();
+  K.fx.stamp(c, shadeDisc(27), SX, ya); c.fillStyle = "rgba(255,255,255,.25)"; c.beginPath(); c.arc(SX - 6, ya - 5, 3, 0, 6.3); c.fill();      // shading makes the cell body round; a nucleolus in the nucleus
   // --- the axon, coloured by voltage, with a glow where it is depolarised
-  for (let i = 0; i < NX; i++) { const v = V[i]; if (v > -45) { c.shadowColor = vcol(v); c.shadowBlur = 22; } c.fillStyle = vcol(v); c.fillRect(x0 + i * seg - .5, ya - th / 2, seg + 1, th); c.shadowBlur = 0; }
+  // (the glow is a ready-made K.fx.glow sprite added with "lighter", so nothing is blurred during the frame)
+  c.globalCompositeOperation = "lighter"; for (let i = 0; i < NX; i += 2) { const v = V[i]; if (v > -45) K.fx.stamp(c, K.fx.glow(vcol(Math.round(v / 5) * 5), th * 0.55, { halo: 3.2, core: 0.5 }), x0 + (i + 1) * seg, ya, 0.55); } c.globalCompositeOperation = "source-over";
+  for (let i = 0; i < NX; i++) { c.fillStyle = vcol(V[i]); c.fillRect(x0 + i * seg - .5, ya - th / 2, seg + 1, th); }
+  c.drawImage(shadeTube(x1 - x0, th), x0, ya - th / 2, x1 - x0, th);       // shading along the axon makes it look like a round fibre
   // --- myelin
   if (ax.o.myelin) for (let i = 0; i < NX; i++) {
     if (ax.node[i] === 0 && (i === 0 || ax.node[i - 1] !== 0)) { let j = i; while (j < NX && ax.node[j] === 0) j++; const gr = c.createLinearGradient(0, ya - th, 0, ya + th); gr.addColorStop(0, "#fff3c9"); gr.addColorStop(.5, "#e9d28f"); gr.addColorStop(1, "#b99d58"); c.fillStyle = gr; c.globalAlpha = .93; c.beginPath(); c.roundRect(x0 + i * seg + 1, ya - th * .95, (j - i) * seg - 2, th * 1.9, th * .8); c.fill(); c.globalAlpha = 1; }
@@ -1200,12 +1232,12 @@ function draw() {
   }
   if (ax.o.lesion) { c.fillStyle = "#ff6b81"; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText("damaged: myelin stripped", L.X(85), ya + th + 16); }
   // --- terminals and neurotransmitter
-  c.strokeStyle = vcol(V[NX - 1]); for (const dy of [-26, 0, 26]) { c.lineWidth = 5; c.beginPath(); c.moveTo(x1, ya); c.quadraticCurveTo(x1 + 16, ya + dy * .4, x1 + 34, ya + dy); c.stroke(); c.fillStyle = vcol(V[NX - 1]); c.beginPath(); c.arc(x1 + 38, ya + dy, 7, 0, 6.3); c.fill(); }
+  c.strokeStyle = vcol(V[NX - 1]); for (const dy of [-26, 0, 26]) { c.lineWidth = 5; c.beginPath(); c.moveTo(x1, ya); c.quadraticCurveTo(x1 + 16, ya + dy * .4, x1 + 34, ya + dy); c.stroke(); c.fillStyle = vcol(V[NX - 1]); c.beginPath(); c.arc(x1 + 38, ya + dy, 7, 0, 6.3); c.fill(); K.fx.stamp(c, shadeDisc(7), x1 + 38, ya + dy); }
   if (lastTermV < 0 && V[NX - 1] >= 0) for (let k = 0; k < 45; k++) burst.push({ x: x1 + 44, y: ya + [-26, 0, 26][k % 3], vx: 1 + Math.random() * 2.2, vy: (Math.random() - .5) * 1.6, t: 1 }); lastTermV = V[NX - 1];
-  burst = burst.filter(b => b.t > 0); for (const b of burst) { b.x += b.vx; b.y += b.vy; b.t -= 0.02; c.fillStyle = `rgba(126,231,135,${b.t})`; c.beginPath(); c.arc(b.x, b.y, 2.2, 0, 6.3); c.fill(); }
+  burst = burst.filter(b => b.t > 0); for (const b of burst) { b.x += b.vx; b.y += b.vy; b.t -= 0.02; K.fx.stamp(c, K.fx.ball("#7ee787", 2.4, { shadow: 0 }), b.x, b.y, K.clamp(b.t, 0, 1)); }
   c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; c.textAlign = "center"; c.fillText("cell body", SX, ya + 78); c.fillText("synapse", x1 + 36, ya + 52);
   // --- electrodes and stimulator
-  [[ea, "#7ee787", "A"], [eb, "#ffb454", "B"]].forEach(([e, col, name]) => { const x = L.X(e); c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 2; c.beginPath(); c.moveTo(x, ya - th / 2 - 2); c.lineTo(x, ya - th / 2 - 30); c.stroke(); c.beginPath(); c.arc(x, ya - th / 2 - 38, 10, 0, 6.3); c.fill(); c.fillStyle = "#06101c"; c.font = "700 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(name, x, ya - th / 2 - 34); });
+  [[ea, "#7ee787", "A"], [eb, "#ffb454", "B"]].forEach(([e, col, name]) => { const x = L.X(e); c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 2; c.beginPath(); c.moveTo(x, ya - th / 2 - 2); c.lineTo(x, ya - th / 2 - 30); c.stroke(); c.beginPath(); c.arc(x, ya - th / 2 - 38, 10, 0, 6.3); c.fill(); K.fx.stamp(c, shadeDisc(10), x, ya - th / 2 - 38); c.fillStyle = "#06101c"; c.font = "700 12px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(name, x, ya - th / 2 - 34); });
   if (ax.stim.some(s => ax.t >= s.t0 && ax.t < s.t1 + .4)) { const s = ax.stim[ax.stim.length - 1]; c.fillStyle = "#ffe66d"; c.font = "22px Segoe UI,sans-serif"; c.fillText("⚡", L.X(s.x), ya + th / 2 + 26); }
   // --- voltage profile along the axon, lined up with the picture above
   const { py0, py1 } = L, PY = v => py1 - (v + 90) / 150 * (py1 - py0);
@@ -1215,30 +1247,34 @@ function draw() {
   c.beginPath(); c.moveTo(L.X(0), PY(-90)); for (let i = 0; i < NX; i++) c.lineTo(L.X(i), PY(V[i])); c.lineTo(L.X(NX - 1), PY(-90)); c.fillStyle = grd; c.fill();
   c.beginPath(); for (let i = 0; i < NX; i++) i ? c.lineTo(L.X(i), PY(V[i])) : c.moveTo(L.X(i), PY(V[i])); c.strokeStyle = "#ffd9a0"; c.lineWidth = 2; c.stroke();
   drawMembrane(c);
+  K.fx.vignette(c, w, h, 0.35);
 }
 // --- close-up of the membrane under electrode A: channels widen as their gates open, ions stream through
 function drawMembrane(c) {
   const { my0, my1 } = L, x0 = 24, x1 = cv.w - 24, mid = (my0 + my1) / 2 + 6, V = ax.V[ea], pNa = ax.m[ea] ** 3 * ax.h[ea] * (1 - ax.o.ttx), pK = ax.n[ea] ** 4, hasCh = ax.gna[ea] > 0 || ax.o.ttx === 1;
-  c.fillStyle = "rgba(255,255,255,.03)"; c.strokeStyle = "#24324f"; c.lineWidth = 1; c.beginPath(); c.roundRect(x0, my0, x1 - x0, my1 - my0, 12); c.fill(); c.stroke();
+  // the panel: tissue fluid outside (above, a little pink for Na⁺) and cytoplasm inside (below, a little blue for K⁺)
+  c.drawImage(K.fx.sprite("mpanel|" + Math.round(x1 - x0) + "x" + Math.round(my1 - my0) + "|" + Math.round(mid - my0), x1 - x0, my1 - my0, (x) => { const W = x1 - x0, H = my1 - my0, m = mid - my0, g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "rgba(255,123,156,0.07)"); g.addColorStop(m / H, "rgba(255,255,255,0.02)"); g.addColorStop(1, "rgba(90,209,255,0.07)"); x.fillStyle = g; x.beginPath(); x.roundRect(0.5, 0.5, W - 1, H - 1, 12); x.fill(); x.strokeStyle = "#24324f"; x.lineWidth = 1; x.stroke(); x.save(); x.clip(); paintBokeh(x, 0, 0, W, H, 16, "200,210,255", 12); x.restore(); }), x0, my0, x1 - x0, my1 - my0);
   c.font = "600 12px Segoe UI,sans-serif"; c.fillStyle = "#7ee787"; c.textAlign = "left"; c.fillText("Close-up: the membrane under electrode A", x0 + 12, my0 + 17);
   c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; c.fillText("OUTSIDE  (lots of Na⁺)", x0 + 12, my0 + 34); c.fillText("INSIDE  (lots of K⁺)", x0 + 12, my1 - 8);
   c.textAlign = "right"; c.font = "600 20px Segoe UI,sans-serif"; c.fillStyle = vcol(Math.max(V, -40)); c.fillText((V > 0 ? "+" : "") + V.toFixed(0) + " mV", x1 - 14, my0 + 26);
   c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#8fa0bf"; c.fillText(V > 0 ? "inside positive" : "inside negative", x1 - 14, my0 + 41);
   // lipid bilayer
-  const n = Math.floor((x1 - x0 - 20) / 11); for (let k = 0; k < n; k++) { const x = x0 + 14 + k * 11; c.strokeStyle = "#5a4a2a"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, mid - 9); c.lineTo(x, mid + 9); c.stroke(); c.fillStyle = "#d9b25f"; c.beginPath(); c.arc(x, mid - 11, 4, 0, 6.3); c.arc(x, mid + 11, 4, 0, 6.3); c.fill(); }
+  // lipid bilayer: shaded phosphate heads facing the water on each side, wavy fatty-acid tails in the middle (one sprite, painted once)
+  const n = Math.floor((x1 - x0 - 20) / 11);
+  c.drawImage(K.fx.sprite("bilayer|" + n, n * 11 + 8, 32, (x) => { x.strokeStyle = "#8a7340"; x.lineWidth = 1.1; x.lineCap = "round"; for (let k = 0; k < n; k++) { const bx = 4 + k * 11; for (const dx of [-1.6, 1.6]) { x.beginPath(); x.moveTo(bx + dx, 6); for (let j = 1; j <= 6; j++) x.lineTo(bx + dx + (j % 2 ? 0.9 : -0.9), 6 + j * 3.3); x.stroke(); } } for (let k = 0; k < n; k++) for (const y of [5, 27]) { x.save(); x.translate(4 + k * 11, y); paintBall(x, 4, "#d9b25f"); x.restore(); } }), x0 + 10, mid - 16, n * 11 + 8, 32);
   if (!hasCh) { c.fillStyle = "#e9d28f"; c.textAlign = "center"; c.font = "600 13px Segoe UI,sans-serif"; c.fillText("No channels here: this stretch is under the myelin sheath. Drag electrode A onto a node.", (x0 + x1) / 2, mid - 26); return; }
   const nCh = 8, sp = (x1 - x0 - 260) / nCh;
   for (let k = 0; k < nCh; k++) {
     const isNa = k % 2 === 0, x = x0 + 150 + (k + .5) * sp, open = K.clamp((isNa ? pNa : pK) / 0.28, 0, 1), gap = 2 + open * 9, col = isNa ? "#ff7b9c" : "#5ad1ff";
     c.fillStyle = "#0a1024"; c.fillRect(x - 17, mid - 17, 34, 34);
-    c.fillStyle = col; c.globalAlpha = .9; c.beginPath(); c.roundRect(x - gap / 2 - 12, mid - 19, 12, 38, 5); c.roundRect(x + gap / 2, mid - 19, 12, 38, 5); c.fill(); c.globalAlpha = 1;
-    if (isNa) { const hb = 1 - ax.h[ea]; c.strokeStyle = "#ffe66d"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x + 12, mid + 19); c.lineTo(x + 6 - hb * 6, mid + 28 - hb * 6); c.stroke(); c.fillStyle = "#ffe66d"; c.beginPath(); c.arc(x + 6 - hb * 6, mid + 30 - hb * 9, 4.5, 0, 6.3); c.fill(); }   // the inactivation "ball and chain"
+    const half = channelHalf(col); c.drawImage(half, x - gap / 2 - 12, mid - 19, 12, 38); c.drawImage(half, x + gap / 2, mid - 19, 12, 38);
+    if (isNa) { const hb = 1 - ax.h[ea]; c.strokeStyle = "#ffe66d"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x + 12, mid + 19); c.lineTo(x + 6 - hb * 6, mid + 28 - hb * 6); c.stroke(); K.fx.stamp(c, K.fx.ball("#ffe66d", 4.5, { shadow: 0 }), x + 6 - hb * 6, mid + 30 - hb * 9); }   // the inactivation "ball and chain"
     if (ax.o.ttx > 0 && isNa && k / 2 < ax.o.ttx * 4) { c.fillStyle = "#c4a1ff"; c.beginPath(); c.arc(x, mid - 22, 6, 0, 6.3); c.fill(); c.fillStyle = "#06101c"; c.font = "700 8px Segoe UI"; c.textAlign = "center"; c.fillText("T", x, mid - 19); continue; }
     c.fillStyle = col; c.font = "600 11px Segoe UI,sans-serif"; c.textAlign = "center"; c.fillText(isNa ? "Na⁺ channel" : "K⁺ channel", x, isNa ? mid + 46 : mid - 27);
     // ions pass through at a rate set by how open the channel is and how hard the voltage pushes them
     const drive = isNa ? (ENA - V) / 115 : (V - EK) / 115; if (ui.playing && Math.random() < open * drive * 1.3) ions.push({ x: x + (Math.random() - .5) * gap * .5, y: isNa ? mid - 30 : mid + 30, vy: isNa ? 2.6 : -2.6, na: isNa, t: 1 });
   }
-  ions = ions.filter(i => i.t > 0); for (const i of ions) { i.y += i.vy; i.t -= 0.03; c.fillStyle = i.na ? `rgba(255,214,225,${i.t})` : `rgba(190,240,255,${i.t})`; c.beginPath(); c.arc(i.x, i.y, 3, 0, 6.3); c.fill(); }
+  ions = ions.filter(i => i.t > 0); for (const i of ions) { i.y += i.vy; i.t -= 0.03; K.fx.stamp(c, K.fx.ball(i.na ? "#ffd6e1" : "#bef0ff", 3, { shadow: 0 }), i.x, i.y, K.clamp(i.t, 0, 1)); }
   c.textAlign = "left"; c.font = "11px Segoe UI,sans-serif"; c.fillStyle = "#ff7b9c"; c.fillText(`Na⁺ channels open: ${(pNa * 100).toFixed(0)}%`, x0 + 12, mid - 22); c.fillStyle = "#5ad1ff"; c.fillText(`K⁺ channels open: ${(pK * 100).toFixed(0)}%`, x0 + 12, mid + 30);
 }
 // ---- Pointer: click the axon to stimulate; drag an electrode
