@@ -211,11 +211,11 @@ const selGroup = g = ui.group("Selected: ray box");
 ctl.type = K.seg(g, { label: "Light from the box", value: "ray", options: [["ray", "one ray"], ["beam", "parallel beam"], ["lamp", "spreading"]], on: v => { if (sel && sel.src) sel.type = v; } });
 ctl.col = K.seg(g, { label: "Colour", value: "white", options: [["white", "white"], ["red", "red"], ["green", "green"], ["blue", "blue"]], on: v => { if (sel && sel.src) sel.col = v; } });
 ctl.n = K.slider(g, { label: "Refractive index", min: 1, max: 3, step: 0.01, value: 1.5, fmt: v => v.toFixed(2) + (Math.abs(v - 1.33) < 0.006 ? " (water)" : Math.abs(v - 1.5) < 0.006 ? " (glass)" : Math.abs(v - 2.42) < 0.006 ? " (diamond)" : v === 1 ? " (air)" : ""), on: v => { if (sel && !sel.src) sel.n = v; } });
-ctl.rot = K.slider(g, { label: "Turned through", min: -180, max: 180, step: 0.5, value: 0, unit: "°", on: v => { if (!sel) return; if (sel.src) sel.ang = v * DEG; else sel.rot = v * DEG; } });
+ctl.rot = K.slider(g, { label: "Turned through", min: -180, max: 180, step: 0.5, value: 0, unit: "°", on: v => { if (!sel) return; if (sel.src) turnBox(sel, v * DEG, pivotOf(sel)); else sel.rot = v * DEG; } });
 ctl.size = K.slider(g, { label: "Size", min: 0.5, max: 2.5, step: 0.05, value: 1, fmt: v => "× " + v.toFixed(2), on: v => { if (sel && !sel.src) sel.size = v; else if (sel) sel.width = 6 * v; } });
 ctl.curve = K.slider(g, { label: "Curve radius (lens faces, fibre bend)", min: 1, max: 40, step: 0.5, value: 12, unit: "cm", on: v => { if (sel && !sel.src) sel.curve = v; } });
 r1 = K.row(g); K.btn(r1, "Remove it", () => { if (!sel) return; if (sel.src) { if (sources.length > 1) sources.splice(sources.indexOf(sel), 1); } else shapes.splice(shapes.indexOf(sel), 1); sel = sources[0]; syncPanel(); });
-K.note(g, "Click an object to select it. Drag to move it; drag its round handle (or use the mouse wheel over it) to turn it.");
+K.note(g, "Click an object to select it. Drag to move it; drag its round handle (or use the mouse wheel over it) to turn it. A ray box turns about the point where its ray meets the glass, so that point stays put while the angle changes (for a ray entering a semicircular block through its curved side, it turns about the middle of the flat face).");
 g = ui.group("What to show");
 ctl.angles = K.toggle(g, { label: "Normals and angles for the selected ray", value: true, on: v => showAngles = v });
 ctl.weak = K.toggle(g, { label: "Partial reflections (the faint extra rays reflected at every surface; switch off to see the refraction on its own. Total internal reflection still shows)", value: true, on: v => weak = v });
@@ -226,6 +226,21 @@ function syncPanel() {
   if (typeof selGroup === "undefined" || !sel) return; selGroup.querySelector("h3").textContent = "Selected: " + (sel.src ? "ray box" : NAMES[sel.kind]);
   ctl.type.el.style.display = ctl.col.el.style.display = sel.src ? "" : "none"; ctl.n.el.style.display = sel.src || sel.kind === "mirror" || sel.kind === "cmirror" ? "none" : ""; ctl.curve.el.style.display = !sel.src && ["lens", "dlens", "cmirror", "fibre"].includes(sel.kind) ? "" : "none";
   if (sel.src) { ctl.type.set(sel.type); ctl.col.set(sel.col); ctl.rot.set(Math.round(norm(sel.ang) / DEG * 2) / 2); ctl.size.set((sel.width || 6) / 6); } else { ctl.n.set(sel.n); ctl.rot.set(Math.round(norm(sel.rot) / DEG * 2) / 2); ctl.size.set(sel.size); ctl.curve.set(sel.curve); }
+}
+/* Turning a ray box. Rather than spinning the box on the spot (which would also slide the point where the ray lands),
+   the box swings round a fixed PIVOT, like a protractor centred on the normal: only the angle of incidence changes.
+   The pivot is where the box's middle ray first meets a surface. If that is the curved side of a semicircular block,
+   the pivot is the block's centre instead: a ray aimed there crosses the curved side along a radius (straight on, no
+   bending) and always reaches the middle of the flat face, which is where the critical-angle experiment is done. */
+function pivotOf(o) {
+  const h = hit(prims(shapes), o.x, o.y, Math.cos(o.ang), Math.sin(o.ang));
+  if (!h) return { x: o.x, y: o.y };                                          // nothing in front: turn on the spot
+  if (h.p.arc && h.p.S.kind === "semi") return { x: h.p.S.x, y: h.p.S.y };
+  return { x: o.x + Math.cos(o.ang) * h.t, y: o.y + Math.sin(o.ang) * h.t };
+}
+function turnBox(o, a, P) {                                                     // rotate the box's position and direction together about P
+  const d = a - o.ang, c = Math.cos(d), s = Math.sin(d), rx = o.x - P.x, ry = o.y - P.y;
+  o.x = P.x + rx * c - ry * s; o.y = P.y + rx * s + ry * c; o.ang = norm(a);
 }
 const norm = a => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
 
@@ -338,15 +353,15 @@ let grab = null;
 K.pointer(cv.el, {
   down(p) {
     const x = WX(p.x), y = WY(p.y), near = (ax, ay, d) => Math.hypot(ax - x, ay - y) < d;
-    if (sel) { const hr = sel.src ? 4 : handleR(sel), a = sel.src ? sel.ang : sel.rot; if (near(sel.x + Math.cos(a) * hr, sel.y + Math.sin(a) * hr, 12 / sc())) { grab = { o: sel, turn: true }; return; } }
+    if (sel) { const hr = sel.src ? 4 : handleR(sel), a = sel.src ? sel.ang : sel.rot; if (near(sel.x + Math.cos(a) * hr, sel.y + Math.sin(a) * hr, 12 / sc())) { grab = { o: sel, turn: true }; if (sel.src) { const P = pivotOf(sel); Object.assign(grab, { P, a0: sel.ang, m0: Math.atan2(y - P.y, x - P.x) }); } return; } }
     let best = null, bd = 1e9; for (const o of sources) { const d = Math.hypot(o.x - Math.cos(o.ang) * 1.5 - x, o.y - Math.sin(o.ang) * 1.5 - y); if (d < 2.5 && d < bd) { bd = d; best = o; } }
     if (!best) for (const o of shapes) { const cx = o.kind === "fibre" ? o.x + Math.cos(o.rot) * 7 : o.x, cy = o.kind === "fibre" ? o.y + Math.sin(o.rot) * 7 : o.y, d = Math.hypot(cx - x, cy - y); if (d < (o.kind === "tank" ? 9 : o.kind === "fibre" ? 7 : 5.5) * (o.size || 1) && d < bd) { bd = d; best = o; } }
     if (best) { sel = best; grab = { o: best, dx: best.x - x, dy: best.y - y }; syncPanel(); }
   },
-  drag(p) { if (!grab) return; const x = WX(p.x), y = WY(p.y), o = grab.o; if (grab.turn) { const a = Math.atan2(y - o.y, x - o.x); if (o.src) o.ang = a; else o.rot = a; ctl.rot.set(Math.round(a / DEG * 2) / 2); } else { o.x = K.clamp(x + grab.dx, -30, 30); o.y = K.clamp(y + grab.dy, -15, 15); } },
+  drag(p) { if (!grab) return; const x = WX(p.x), y = WY(p.y), o = grab.o; if (grab.turn) { if (o.src) { const P = grab.P, m = Math.atan2(y - P.y, x - P.x); if (Math.hypot(x - P.x, y - P.y) > 0.3) turnBox(o, grab.a0 + m - grab.m0, P); ctl.rot.set(Math.round(o.ang / DEG * 2) / 2); } else { const a = Math.atan2(y - o.y, x - o.x); o.rot = a; ctl.rot.set(Math.round(a / DEG * 2) / 2); } } else { o.x = K.clamp(x + grab.dx, -30, 30); o.y = K.clamp(y + grab.dy, -15, 15); } },
   up() { grab = null; }
 });
-cv.el.addEventListener("wheel", e => { if (!sel) return; e.preventDefault(); const d = (e.deltaY > 0 ? -1 : 1) * (e.shiftKey ? 0.25 : 1) * DEG; if (sel.src) sel.ang = norm(sel.ang + d); else sel.rot = norm(sel.rot + d); ctl.rot.set(Math.round((sel.src ? sel.ang : sel.rot) / DEG * 2) / 2); }, { passive: false });
+cv.el.addEventListener("wheel", e => { if (!sel) return; e.preventDefault(); const d = (e.deltaY > 0 ? -1 : 1) * (e.shiftKey ? 0.25 : 1) * DEG; if (sel.src) turnBox(sel, sel.ang + d, pivotOf(sel)); else sel.rot = norm(sel.rot + d); ctl.rot.set(Math.round((sel.src ? sel.ang : sel.rot) / DEG * 2) / 2); }, { passive: false });
 
 const chS = K.chart(ui.dock, { title: "Snell's law at the first surface", xLabel: "angle of incidence i (degrees)", yLabel: "angle of refraction r", xMin: 0, xMax: 90, yMin: 0, yMax: 92 });
 const chR = K.chart(ui.dock, { title: "How much light is reflected there?", xLabel: "angle of incidence i (degrees)", yLabel: "% reflected", xMin: 0, xMax: 90, yMin: 0, yMax: 105 });
