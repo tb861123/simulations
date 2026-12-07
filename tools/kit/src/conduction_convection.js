@@ -368,9 +368,24 @@ function acRun(y, r) {
 // ---------------- Controls ----------------
 const ctl = {}, grp = {};
 let g = ui.group("View");
-ctl.view = K.seg(g, { value: "room", options: [["room", "🌬 convection: a room"], ["rod", "🔥 conduction: a rod"], ["rad", "☀ radiation"]], on: v => { P.view = v; showGroups(); if (v === "rod") restartRod(); if (v === "rad") restartCans(); } });
+ctl.view = K.seg(g, { value: "room", options: [["rod", "🔥 Conduction", "A metal rod with wax and ball bearings"], ["room", "🌬 Convection", "A room with a heater and an air conditioner"], ["rad", "☀ Radiation", "A Leslie cube and painted cans"]], on: v => { P.view = v; showGroups(); if (v === "rod") restartRod(); if (v === "rad") restartCans(); } });
 ctl.speed = K.slider(g, { label: "Speed", min: 1, max: 60, step: 1, value: 5, fmt: v => v + "×", on: v => P.speed = v });
 ui.headerSpeed(ctl.speed);
+// The three ways energy moves get their own buttons in the top bar (between the title and Pause), so it is obvious
+// which simulation you are in and how to switch.
+(() => {
+  const top = document.querySelector(".k-top"), bar = document.createElement("div");
+  bar.className = "cc-views"; bar.append(ctl.view.el); top.insertBefore(bar, top.querySelector(".k-actions"));
+  const st = document.createElement("style");
+  st.textContent = `.cc-views{flex:none;display:flex;align-items:center}
+.cc-views .k-ctl{margin:0}
+.cc-views .k-seg{flex-wrap:nowrap;gap:4px;padding:3px;border:1px solid var(--line);border-radius:10px}
+.cc-views .k-seg .k-btn{flex:none;padding:5px 9px;font-size:13.5px;font-weight:600}
+.cc-views .k-seg{gap:2px;padding:2px}
+.k-top .k-blurb{display:none}
+.k-top .k-title h1{font-size:17px}`;
+  document.head.append(st);   // (the kit hides the View group itself once it holds only its heading)
+})();
 grp.room = g = ui.group("Heater (heat source)");
 ctl.hOn = K.toggle(g, { label: "Heater on", value: true, on: v => P.hOn = v });
 ctl.hT = K.slider(g, { label: "Heater surface", min: 30, max: 80, step: 1, value: 50, unit: "°C", on: v => P.hT = v });
