@@ -1,6 +1,6 @@
 <!doctype html>
-<!-- Conduction and Convection: one self-contained file, works offline. Built from tools/kit (kit.css, kit.js, src/conduction_convection.js); edit those and run "node build.js". -->
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Conduction and Convection</title>
+<!-- Conduction, Convection and Radiation: one self-contained file, works offline. Built from tools/kit (kit.css, kit.js, src/conduction_convection.js); edit those and run "node build.js". -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Conduction, Convection and Radiation</title>
 <style>
 /* ===== Enhanced (kit-built) simulations: shared look and feel (inlined into every page by build.js) ===== */
 :root{
@@ -1187,7 +1187,11 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
    CONVECTION: a warm fluid expands, becomes less dense and RISES; cooler,
      denser fluid SINKS to take its place. The circulating loop is a
      convection current, and it carries energy much faster than conduction.
-   This page has two views.
+   RADIATION: every object emits infrared (an electromagnetic wave), more
+     the hotter it is. It needs no particles, so it crosses a vacuum.
+     Matte black surfaces are the best emitters AND absorbers; shiny silver
+     surfaces are the worst (they reflect instead).
+   This page has three views (the third, radiation, is described below).
    1. A metal-rod experiment (wax holds a ball bearing at each pin; it drops
       when the wax melts) solved with the 1-D heat equation.
    2. A room in cross-section. Place a heater or an air conditioner anywhere
@@ -1195,6 +1199,9 @@ vec4 bicubic(sampler2D t, vec2 n, vec2 p) {
       (warm air is lighter) drives the flow, and a pressure projection keeps
       the air from piling up (incompressible). Switch off "air can move" to
       see conduction alone.
+   3. Radiation. A Leslie cube of hot water with four different faces and an
+      infrared detector; and five painted cans of water that warm under a lamp
+      (absorbing) or cool down from hot (emitting).
    ===================================================================== */
 
 // ---------------- materials for the rod (SI units) ----------------
@@ -1240,6 +1247,67 @@ function rodRun(mat, Th, Tc, lagged, tEnd, dt = 0.5) {
 function dropAt(hist, melt, col = 1) { for (const q of hist) if (q[col] >= melt) return q[0]; return NaN; }
 const rodCache = {};
 function rodHist(mat) { return rodCache[mat] || (rodCache[mat] = rodRun(mat, 100, 20, false, 1200).hist); }
+
+// ---------------- RADIATION: surfaces, a Leslie cube and painted cans ----------------
+// Every object emits infrared radiation. The power emitted per square metre is  M = ε σ T⁴  (Stefan–Boltzmann),
+// where T is in kelvin and ε (the EMISSIVITY, 0 to 1) depends on the surface. A surface that is a good emitter is
+// an equally good absorber of the same kind of radiation (Kirchhoff's law): ε also = the fraction of infrared absorbed.
+// Two numbers per surface:
+//   eIR  = emissivity (and absorptivity) for the long-wave infrared that warm objects (and a dark heater) give off
+//   aSun = the fraction of SUNLIGHT (or light from a bright lamp: visible and near infrared) that is absorbed
+// Colour matters a lot for sunlight (white reflects most of it). For long-wave infrared, any paint (black or white)
+// is a good emitter; what matters most is the finish: a shiny metal surface is a very poor emitter and absorber.
+// Values are typical of real surfaces (shiny black = gloss paint; shiny white = gloss paint; shiny silver = polished metal).
+const SIGMA = 5.67e-8, ZK = 273.15;          // Stefan–Boltzmann constant (W m⁻² K⁻⁴); 0 °C in kelvin
+const SURF = {
+  mblack: { name: "Matte black", eIR: 0.95, aSun: 0.95, paint: "#17181c", shine: 0, cc: "#b48cff" },
+  gblack: { name: "Shiny black", eIR: 0.88, aSun: 0.90, paint: "#1d1f26", shine: 0.6, cc: "#6ab0ff" },
+  mwhite: { name: "Matte white", eIR: 0.85, aSun: 0.25, paint: "#e6e6e0", shine: 0, cc: "#f4f4f4" },
+  gwhite: { name: "Shiny white", eIR: 0.80, aSun: 0.20, paint: "#f2f2ee", shine: 0.6, cc: "#7ee787" },
+  silver: { name: "Shiny silver", eIR: 0.05, aSun: 0.10, paint: "#b9c0cb", shine: 1, cc: "#ffb35c" }
+};
+const SKEYS = Object.keys(SURF);
+const FACES = ["mblack", "gblack", "mwhite", "silver"];   // the four faces of the Leslie cube
+const RTA = 20;                                           // the room (surroundings) is at 20 °C
+
+// Net radiation per m² from a surface at T °C to surroundings at Ta °C: emitted ε σ T⁴ minus the ε σ Ta⁴ it absorbs
+// from the room (the room radiates back at it, and the surface absorbs the same fraction ε that it emits).
+const netM = (eps, T, Ta = RTA) => eps * SIGMA * (Math.pow(T + ZK, 4) - Math.pow(Ta + ZK, 4));
+// Thermal-camera "apparent temperature": a camera assumes ε = 1, but a shiny surface sends it only ε of its own
+// emission plus the room's radiation reflected off it, so shiny metal looks as cold as the room.
+const appT = (eps, T, Ta = RTA) => Math.pow(eps * Math.pow(T + ZK, 4) + (1 - eps) * Math.pow(Ta + ZK, 4), 0.25) - ZK;
+
+// Leslie cube: a 10 cm metal cube of hot water, each vertical face finished differently. An infrared detector
+// (a thermopile) faces one face on its centre line at distance d. The fraction of the face's radiation that reaches
+// the detector is the "view factor" F of a small flat detector looking at a square of side s: F → 1 close up, and
+// F ≈ s²/(π d²) far away (the inverse square law).
+const CUBE = { s: 0.10 };
+function viewF(s, d) {
+  const q = (a, b) => { const X = a / d, Y = b / d, x1 = Math.sqrt(1 + X * X), y1 = Math.sqrt(1 + Y * Y); return (X / x1 * Math.atan(Y / x1) + Y / y1 * Math.atan(X / y1)) / (2 * Math.PI); };
+  return 4 * q(s / 2, s / 2);   // four quarter-squares, each with a corner on the centre line
+}
+// detector reading (W/m²) for one face, water at Tw °C, detector d metres away
+const detReading = (face, Tw, d) => netM(SURF[face].eIR, Tw) * viewF(CUBE.s, d);
+
+// Cans: 100 g of water in a small can (5 cm across, 8 cm tall), painted on the outside.
+// Energy balance for each can:  m c dT/dt = absorbed from lamp − net radiation − convection to the air
+//   absorbed  = a × I × Ap        (a = aSun for a bright lamp, eIR for an infrared heater; Ap = area facing the lamp)
+//   radiation = ε σ A (T⁴ − Ta⁴)  (net, see netM)
+//   convection= h A (T − Ta)      (the same for every can whatever its colour: a fair test. Zero in a vacuum.)
+const CAN = { m: 0.1, c: 4200, A: 0.0145, Ap: 0.004, h: 8 };
+function canPowers(s, T, o) {
+  const S = SURF[s];
+  const absorbed = o.lamp ? (o.lampType === "sun" ? S.aSun : S.eIR) * o.I * CAN.Ap : 0;
+  const rad = netM(S.eIR, T) * CAN.A, conv = o.vac ? 0 : CAN.h * CAN.A * (T - RTA);
+  return { absorbed, rad, conv, net: absorbed - rad - conv };
+}
+// run one can for tEnd seconds (1 s steps; the can changes temperature slowly, so this is very accurate)
+function canRun(s, o, tEnd, T0) {
+  let T = T0;
+  for (let t = 0; t < tEnd; t++) T += canPowers(s, T, o).net / (CAN.m * CAN.c);
+  return T;
+}
+const CANBASE = { lamp: true, lampType: "sun", I: 1000, vac: false };
 
 // ---------------- the room: a small fluid simulation ----------------
 const ROOM = { W: 4.0, H: 2.5 };           // metres (a cross-section, 1 m deep)
@@ -1374,15 +1442,18 @@ function roomRun(o, seconds, rnd) {
 const BASE = { hOn: false, hx: 0.8, hy: 0.15, hT: 50, cOn: false, cx: 3.0, cy: 2.35, cT: 8, air: true, Tout: 20 };
 
 // ---------------- The page ----------------
-const DEF = { view: "room", T0: 20, Tout: 20, win: false, wOpen: false, wSide: "R", wy: 1.3, hOn: true, hx: 0.8, hy: 0.15, hT: 50, cOn: false, cx: 3.0, cy: 2.35, cT: 8, air: true, smoke: true, dots: 700, crange: "30", tool: "heat", mat: "copper", Th: 100, Tc: 20, lagged: false, speed: 5 };
+const DEF = { view: "room", T0: 20, Tout: 20, win: false, wOpen: false, wSide: "R", wy: 1.3, hOn: true, hx: 0.8, hy: 0.15, hT: 50, cOn: false, cx: 3.0, cy: 2.35, cT: 8, air: true, smoke: true, dots: 700, crange: "30", tool: "heat", mat: "copper", Th: 100, Tc: 20, lagged: false, speed: 5,
+  rsub: "cube", Tw: 80, dist: 0.10, face: "mblack", irCam: false, lamp: true, lampType: "sun", I: 1000, Tcan0: 20, vac: false };
 const P = Object.assign({}, DEF);
 let rnd = K.rng(Date.now() % 9973 + 11);
 let room = null, Tprev = null, acc = 0, hist = [], smoke = [], rod = null, rodT = 0, rodDrops = [], rodHistLive = [];
+// radiation view: can temperatures, their history, and the picture-only particles (light rays and infrared waves)
+let cans = null, photons = [], waves = [], detShown = 0;
 const ui = K.app({
-  title: "Conduction and Convection", subject: "Physics",
-  blurb: "Heat a metal rod and watch the wax drop; then put a heater on the floor or an air conditioner on the ceiling of a room and watch convection currents form",
+  title: "Conduction, Convection and Radiation", subject: "Physics",
+  blurb: "Heat a metal rod and watch the wax drop; put a heater on the floor or an air conditioner on the ceiling of a room and watch convection currents form; then compare how black, white, matte and shiny surfaces emit and absorb infrared radiation",
   reset: () => set({}),
-  levels: { std: "Standard (iGCSE)", adv: "Advanced (A level)", specs: { std: "Pearson Edexcel International GCSE Physics (4PH1) 4(b): conduction, convection and radiation; conduction in metals (free electrons) and in insulators; convection currents in fluids (density change); reducing unwanted energy transfer by insulation; the lagging and conduction practicals.", adv: "WJEC Eduqas thermal physics: conduction and thermal conductivity, rate of energy transfer P = kAΔT/L (Fourier's law); convection as bulk fluid motion driven by density differences. Beyond the spec: thermal diffusivity and why metals warm along their length quickly." } },
+  levels: { std: "Standard (iGCSE)", adv: "Advanced (A level)", specs: { std: "Pearson Edexcel International GCSE Physics (4PH1) 4(b): conduction, convection and radiation; conduction in metals (free electrons) and in insulators; convection currents in fluids (density change); reducing unwanted energy transfer by insulation; the lagging and conduction practicals; thermal (infrared) radiation: all objects emit and absorb it, and how the colour and texture of a surface (matte black to shiny silver) affect emission and absorption (the Leslie cube and absorbing-cans practicals).", adv: "WJEC Eduqas thermal physics: conduction and thermal conductivity, rate of energy transfer P = kAΔT/L (Fourier's law); convection as bulk fluid motion driven by density differences; Stefan's law P = σAT⁴ for the power radiated (from the astrophysics unit). Beyond the spec: thermal diffusivity and why metals warm along their length quickly; emissivity ε (P = εσAT⁴), Kirchhoff's law (a good emitter is a good absorber) and why colour matters for sunlight but much less for long-wave infrared." } },
   missions: [
     { title: "A heater on the floor", q: "Switch on the heater on the floor of the cold room and watch with the smoke on. Describe the path the air takes. Where does the warm air end up?", hint: "Air touching the heater warms, expands and becomes less dense, so it rises in a plume to the ceiling, spreads along it, cools, and sinks down the far wall. That loop is a convection current. A hot ceiling layer builds up over a cooler floor layer.", setup() { set({ view: "room", hOn: true, hx: 0.8, hy: 0.15, cOn: false, air: true }); } },
     { title: "A heater on the ceiling", q: "Now drag the heater up to the ceiling. Does the room warm up as well as it did with the heater on the floor? Compare the temperature at the floor.", hint: "No. Warm air is less dense so it stays at the top: nothing makes it sink. The ceiling gets hot and the floor stays cold. This is why radiators are low down, and why a heater on the ceiling feels cold at your feet.", setup() { set({ view: "room", hOn: true, hx: 0.8, hy: 2.35, cOn: false, air: true }); } },
@@ -1395,6 +1466,14 @@ const ui = K.app({
     { title: "Conduction alone", q: "Put the heater on the floor and turn OFF “air can move”. Run it fast. How far does the heat spread, compared with when the air can move?", hint: "Air is a very poor conductor, so with no convection the heat hardly leaves the heater: after ten minutes it has spread a few centimetres. Convection is far faster than conduction in a fluid.", setup() { set({ view: "room", hOn: true, hx: 0.8, hy: 0.15, cOn: false, air: false, speed: 30 }); } },
     { title: "Which rod conducts best?", q: "Heat the copper rod, then the steel and glass rods. Which wax melts first? Which rods never drop their balls?", hint: "Copper first (about 26 s for the 5 cm pin), then aluminium, then steel (several minutes). Glass, wood and polystyrene never melt the wax in 20 min. Metals conduct best because their free electrons carry energy along as well as the vibrating atoms.", setup() { set({ view: "rod", mat: "copper", speed: 10 }); } },
     { title: "Lag the rod", q: "Use the copper rod and tick “lagged”. Compare the temperature along the rod with and without lagging.", hint: "Without lagging, energy leaks from the sides so the rod is cooler away from the heat. With lagging, the temperature falls in a straight line from the hot end to the cold end (all the energy goes down the rod).", setup() { set({ view: "rod", mat: "copper", lagged: true, speed: 10 }); } },
+    { title: "Leslie cube: which face emits most?", q: "The cube is full of water at 80 °C, so all four faces are at the same temperature. Click each face in turn to point the infrared detector at it. Put the faces in order of the radiation they give out.", hint: "Matte black (about 105 W/m² at 10 cm) > shiny black (98) > matte white (94) > shiny silver (only about 6). Same temperature, very different emission: dark, dull surfaces are the best emitters and shiny silver the worst. Notice that the black and white paints are close: for infrared from warm objects the finish matters more than the colour.", setup() { set({ view: "rad", rsub: "cube", Tw: 80, face: "mblack", speed: 5 }); } },
+    { title: "Leslie cube: hotter water", q: "Point the detector at the matte black face and change the water temperature from 40 °C to 100 °C. How does the reading change?", hint: "It rises, and faster and faster: hotter objects emit much more infrared. (At 10 cm the reading is about 29 W/m² at 40 °C and about 155 W/m² at 100 °C: 2½ times the temperature rise gives over 5 times the reading.) Every object emits infrared, even the cold water, but the detector measures the difference between what it receives from the face and what the room gives it.", setup() { set({ view: "rad", rsub: "cube", Tw: 40, face: "mblack", speed: 5 }); } },
+    { title: "Which can cools fastest?", q: "Five cans of hot water (80 °C) are left to cool in a room at 20 °C, lamp off. Which cools fastest and which slowest? Why is it a fair test?", hint: "The matte black can cools fastest (about 16 °C in 10 minutes) and the shiny silver one slowest (about 10 °C): good emitters lose energy fastest. It is fair because every can holds the same mass of water, starts at the same temperature, is the same size and loses the same energy by convection; only the surface is different.", setup() { set({ view: "rad", rsub: "cans", lamp: false, Tcan0: 80, vac: false, speed: 30 }); } },
+    { title: "Cans in the sunshine", q: "Start the cans at room temperature with the bright lamp (like sunshine) on. Which warms up most, and which least?", hint: "Matte black warms most (about 7 °C in 15 minutes), then shiny black; the white cans only about 1.5–2 °C and shiny silver less than 1 °C. Dark surfaces absorb light; white and shiny surfaces reflect most of it. That is why houses in hot countries are painted white. Watch the rays: shiny cans reflect them like a mirror, matte cans scatter them in all directions.", setup() { set({ view: "rad", rsub: "cans", lamp: true, lampType: "sun", I: 1000, Tcan0: 20, vac: false, speed: 30 }); } },
+    { title: "Hot cans in a vacuum", q: "Tick “vacuum around the cans” and let the 80 °C cans cool. How much does the shiny silver can cool now, compared with the matte black one? What does this tell you about a vacuum flask?", hint: "With no air there is no convection (or conduction to the air), so radiation is the only way out. Matte black still cools by about 8 °C in 10 minutes; shiny silver by only about half a degree. A vacuum flask has a vacuum (stops conduction and convection) between silvered walls (cut radiation to almost nothing).", setup() { set({ view: "rad", rsub: "cans", lamp: false, Tcan0: 80, vac: true, speed: 30 }); } },
+    { lvl: "adv", title: "An infrared camera is fooled", q: "Switch on the infrared camera view of the Leslie cube at 80 °C. What temperature does the camera say each face is? Why is the shiny silver face wrong?", hint: "A thermal camera assumes every surface is a perfect emitter (ε = 1). Matte black (ε = 0.95) reads about 78 °C, the painted faces 73–74 °C, but shiny silver (ε = 0.05) reads about 24 °C: it emits very little of its own and mostly reflects the 20 °C room. Engineers stick matte tape on shiny metal before measuring it.", setup() { set({ view: "rad", rsub: "cube", Tw: 80, irCam: true, face: "silver", speed: 5 }); } },
+    { lvl: "adv", title: "Sunlight or infrared heater?", q: "Compare the cans warming under the bright lamp (sunlight) and then under the infrared heater (same 1000 W/m²). Which cans change their ranking, and why?", hint: "Under sunlight the white cans absorb only 20–25 %; under the infrared heater they absorb about 80–85 %, nearly as much as black (white paint is ‘black’ in the long-wave infrared). Shiny silver stays poor for both. Colour is about visible light; for long-wave infrared, metal against paint (the finish) is what matters. A good absorber of a wavelength is a good emitter of it (Kirchhoff).", setup() { set({ view: "rad", rsub: "cans", lamp: true, lampType: "ir", I: 1000, Tcan0: 20, vac: false, speed: 30 }); } },
+    { lvl: "adv", title: "Stefan–Boltzmann and distance", q: "Matte black face, 80 °C. Find the detector reading at 5, 10 and 20 cm. Is it an inverse square law?", hint: "About 244, 105 and 32 W/m². Doubling from 10 to 20 cm cuts the reading by 3.3, not 4: the face is not a point when you are close. Further away the view factor tends to s²/(πd²) and the inverse square law holds. The face itself emits ε σ (T⁴ − T_room⁴) = 0.95 × 5.67 × 10⁻⁸ × (353⁴ − 293⁴) ≈ 440 W/m².", setup() { set({ view: "rad", rsub: "cube", Tw: 80, face: "mblack", dist: 0.05, speed: 5 }); } },
     { lvl: "adv", title: "Fourier's law", q: "Lag the copper rod and wait for a steady state. Change the hot-end temperature. How does the heat flow P depend on ΔT? Check P = kAΔT/L.", hint: "P is proportional to ΔT. For copper (k = 400), A = 7.85 × 10⁻⁵ m², L = 0.25 m and ΔT = 80 K, P = 400 × 7.85 × 10⁻⁵ × 80 ÷ 0.25 ≈ 10 W.", setup() { set({ view: "rod", mat: "copper", lagged: true, Th: 100, speed: 30 }); } }
   ],
   batch: [
@@ -1404,7 +1483,13 @@ const ui = K.app({
     { title: "Heater height: does the room warm?", question: "Where should a heater sit? Warm-up of the lower half of the room (below 1.25 m) after 8 minutes, for a heater at different heights.", how: "Heater 50 °C at x = 0.8 m, outside 20 °C, air free to move; thermometer ±0.1 °C; the air starts with tiny random temperature differences.", xLabel: "heater height above the floor (m)", yLabel: "warming of the lower half (°C)", xs: [0.15, 0.6, 1.2, 1.8, 2.35], reps: 4, yMin: 0, theory: x => roomRun(Object.assign({}, BASE, { hOn: true, hy: x }), 480, null).meanBand(0, 1.25) - 20, theoryLabel: "noise-free run", run: (x, r) => roomRun(Object.assign({}, BASE, { hOn: true, hy: x }), 480, r).meanBand(0, 1.25) - 20 + 0.1 * r.gauss(), note: "A heater on the floor warms the lower half most; above head height it does very little, and at the ceiling almost nothing. Warm air rises, so a floor heater stirs the whole room, while a high heater only warms the air above it and leaves the cold air at the bottom undisturbed. (A heater at 1.2 m sits inside the lower half, so it warms that band directly.) The model grid is coarse (32 × 20) so numbers are indicative." },
     { title: "Air conditioner height: does it cool?", question: "Where should an air conditioner sit? Cooling of the whole room (average) after 8 minutes, for the cooler at different heights.", how: "Start with the room at 28 °C and outside 28 °C; cooler surface 8 °C at x = 3.0 m; thermometer ±0.1 °C.", xLabel: "cooler height above the floor (m)", yLabel: "cooling of the whole room (°C)", xs: [0.1, 0.6, 1.2, 1.8, 2.35], reps: 4, yMin: 0, theory: x => 28 - acRun(x, null), theoryLabel: "noise-free run", run: (x, r) => 28 - acRun(x, r) + 0.1 * r.gauss(), note: "A cooler near the ceiling lets cold air sink through the whole room, so the whole room cools. Near the floor the cold air collects at the bottom and the rest of the room is barely cooled." },
     { title: "Convection or conduction only?", question: "Temperature at head height (1.2 m) on the far side of the room (x = 3 m) after 10 minutes, with the air able to move (1) or not (0).", how: "Heater 50 °C on the floor at x = 0.8 m; thermometer ±0.1 °C.", xLabel: "air can move? (0 no · 1 yes)", yLabel: "temperature rise at 1.2 m, x = 3 m (°C)", xs: [0, 1], reps: 6, yMin: 0, theory: x => roomRun(Object.assign({}, BASE, { hOn: true, air: !!x }), 600, null).at(3, 1.2) - 20, theoryLabel: "noise-free run", run: (x, r) => roomRun(Object.assign({}, BASE, { hOn: true, air: !!x }), 600, r).at(3, 1.2) - 20 + 0.1 * r.gauss(), note: "With convection the warm air circulates to the far side of the room and the temperature rises. With conduction alone nothing reaches it (air is a very poor conductor): convection is the key way heat moves in air." },
-    { title: "Open the window: how fast does the room cool?", question: "It is 0 °C outside and 20 °C inside. How much does the room cool in 8 minutes with the window shut (0) or open (1)?", how: "No heater; window on the right wall, 1 m tall, centred 1.3 m up; air free to move; thermometer ±0.1 °C.", xLabel: "window (0 shut · 1 open)", yLabel: "average cooling of the room (°C)", xs: [0, 1], reps: 6, yMin: 0, theory: x => 20 - roomRun(Object.assign({}, BASE, { win: true, wOpen: !!x, wSide: "R", wy: 1.3, Tout: 0 }), 480, null).meanBand(0, ROOM.H), theoryLabel: "noise-free run", run: (x, r) => 20 - roomRun(Object.assign({}, BASE, { win: true, wOpen: !!x, wSide: "R", wy: 1.3, Tout: 0 }), 480, r).meanBand(0, ROOM.H) + 0.1 * r.gauss(), note: "Shut, the room loses energy slowly through the walls and the cold glass. Open, cold outside air pours in low down and warm air leaves at the top, so the room cools several times faster and is close to the outside temperature within 8 minutes: a window lets convection carry the energy out." }
+    { title: "Open the window: how fast does the room cool?", question: "It is 0 °C outside and 20 °C inside. How much does the room cool in 8 minutes with the window shut (0) or open (1)?", how: "No heater; window on the right wall, 1 m tall, centred 1.3 m up; air free to move; thermometer ±0.1 °C.", xLabel: "window (0 shut · 1 open)", yLabel: "average cooling of the room (°C)", xs: [0, 1], reps: 6, yMin: 0, theory: x => 20 - roomRun(Object.assign({}, BASE, { win: true, wOpen: !!x, wSide: "R", wy: 1.3, Tout: 0 }), 480, null).meanBand(0, ROOM.H), theoryLabel: "noise-free run", run: (x, r) => 20 - roomRun(Object.assign({}, BASE, { win: true, wOpen: !!x, wSide: "R", wy: 1.3, Tout: 0 }), 480, r).meanBand(0, ROOM.H) + 0.1 * r.gauss(), note: "Shut, the room loses energy slowly through the walls and the cold glass. Open, cold outside air pours in low down and warm air leaves at the top, so the room cools several times faster and is close to the outside temperature within 8 minutes: a window lets convection carry the energy out." },
+    { title: "Radiation: which can cools fastest?", question: "Five cans of water start at 80 °C and cool in a 20 °C room for 10 minutes. How much does each cool?", how: "100 g of water per can, same size; lamp off; air around the cans. Start temperature 80 ± 0.5 °C, thermometer ±0.3 °C. 0 matte black · 1 shiny black · 2 matte white · 3 shiny white · 4 shiny silver.", xLabel: "surface (0 matte black · 1 shiny black · 2 matte white · 3 shiny white · 4 shiny silver)", yLabel: "temperature drop in 10 min (°C)", xs: [0, 1, 2, 3, 4], reps: 5, yMin: 0, theory: x => 80 - canRun(SKEYS[x], { lamp: false, vac: false }, 600, 80), theoryLabel: "model", run: (x, r) => { const T0 = 80 + 0.5 * r.gauss(); return T0 - canRun(SKEYS[x], { lamp: false, vac: false }, 600, T0) + 0.3 * r.gauss(); }, note: "Matte black cools most and shiny silver least: dull, dark surfaces are the best emitters of infrared. The four painted cans are close together because paint of any colour emits infrared well; the polished metal is the odd one out. Every can loses the same energy by convection, which is why even the silver can cools by about 10 °C. Repeat readings matter: the differences between the painted cans are not much bigger than the spread." },
+    { title: "Radiation: which can absorbs most sunlight?", question: "Five cans start at 20 °C under a bright lamp (like sunshine, 1000 W/m²). How much does each warm up in 15 minutes?", how: "100 g of water per can; lamp 1000 W/m² ± 3 % (the same for all the cans in one repeat); thermometer ±0.3 °C. 0 matte black · 1 shiny black · 2 matte white · 3 shiny white · 4 shiny silver.", xLabel: "surface (0 matte black · 1 shiny black · 2 matte white · 3 shiny white · 4 shiny silver)", yLabel: "temperature rise in 15 min (°C)", xs: [0, 1, 2, 3, 4], reps: 5, yMin: 0, theory: x => canRun(SKEYS[x], CANBASE, 900, 20) - 20, theoryLabel: "model", run: (x, r, sh) => canRun(SKEYS[x], Object.assign({}, CANBASE, { I: 1000 * (1 + 0.03 * sh.gauss()) }), 900, 20) - 20 + 0.3 * r.gauss(), note: "Black cans absorb most of the light and warm most; white cans reflect most of it, and shiny silver reflects almost all of it. For sunlight, colour matters most. That is why buildings in hot countries are painted white, and why a black car gets hot in the sun." },
+    { title: "Radiation: an infrared heater instead of sunlight", question: "The same five cans under a dark infrared heater (1000 W/m², long-wave infrared, no visible light). How much does each warm up in 15 minutes?", how: "As the sunlight experiment, but the heater gives only long-wave infrared. 0 matte black · 1 shiny black · 2 matte white · 3 shiny white · 4 shiny silver.", xLabel: "surface (0 matte black · 1 shiny black · 2 matte white · 3 shiny white · 4 shiny silver)", yLabel: "temperature rise in 15 min (°C)", xs: [0, 1, 2, 3, 4], reps: 5, yMin: 0, theory: x => canRun(SKEYS[x], Object.assign({}, CANBASE, { lampType: "ir" }), 900, 20) - 20, theoryLabel: "model", run: (x, r, sh) => canRun(SKEYS[x], Object.assign({}, CANBASE, { lampType: "ir", I: 1000 * (1 + 0.03 * sh.gauss()) }), 900, 20) - 20 + 0.3 * r.gauss(), note: "Now the white cans warm almost as much as the black ones: white paint absorbs long-wave infrared well, even though it reflects light. Shiny silver still absorbs very little. Compare with the sunlight experiment: the best absorbers of infrared (here, all the paints) are also the best emitters in the cooling experiment. A good absorber is a good emitter." },
+    { title: "Leslie cube: which face emits most?", question: "The cube holds water at 80 °C. What does the infrared detector read 10 cm from each face?", how: "Detector on the centre line of the face, 10 cm away; reading ±2 % ± 0.5 W/m². 0 matte black · 1 shiny black · 2 matte white · 3 shiny silver.", xLabel: "face (0 matte black · 1 shiny black · 2 matte white · 3 shiny silver)", yLabel: "detector reading (W/m²)", xs: [0, 1, 2, 3], reps: 5, yMin: 0, theory: x => detReading(FACES[x], 80, 0.10), theoryLabel: "model", run: (x, r) => detReading(FACES[x], 80, 0.10) * (1 + 0.02 * r.gauss()) + 0.5 * r.gauss(), note: "All four faces are at the same temperature, but the matte black face emits most and the shiny silver face hardly anything. Dull, dark surfaces are the best emitters; shiny ones the worst. (The painted faces are close together: in the long-wave infrared, finish matters more than colour.)" },
+    { title: "Leslie cube: reading against water temperature", question: "How does the detector reading from the matte black face depend on the water temperature?", how: "Detector 5 cm from the matte black face; room 20 °C; reading ±2 % ± 0.5 W/m²; thermometer ±0.5 °C.", xLabel: "water temperature (°C)", yLabel: "detector reading (W/m²)", xs: [30, 40, 50, 60, 70, 80, 90, 100], reps: 4, yMin: 0, theory: x => detReading("mblack", x, 0.05), theoryLabel: "εσ(T⁴ − T_room⁴) × F", run: (x, r) => detReading("mblack", x + 0.5 * r.gauss(), 0.05) * (1 + 0.02 * r.gauss()) + 0.5 * r.gauss(), note: "The reading rises more and more steeply: the power radiated depends on T⁴ (T in kelvin). The detector measures the difference between what the face sends it and what the 20 °C room would, so the curve starts from zero at 20 °C. A level: plot the reading against (T⁴ − T_room⁴) with T in kelvin to get a straight line." },
+    { title: "Leslie cube: reading against distance", question: "How does the detector reading fall off as the detector moves away from the matte black face?", how: "Water at 80 °C; detector on the centre line of the face; reading ±2 % ± 0.5 W/m²; ruler ±2 mm.", xLabel: "distance from the face (cm)", yLabel: "detector reading (W/m²)", xs: [3, 5, 7.5, 10, 15, 20, 30, 40], reps: 4, yMin: 0, theory: x => detReading("mblack", 80, x / 100), theoryLabel: "view factor (exact)", run: (x, r) => detReading("mblack", 80, x / 100 + 0.002 * r.gauss()) * (1 + 0.02 * r.gauss()) + 0.5 * r.gauss(), note: "Close to the face the reading levels off (the face fills the detector's view); far away it follows the inverse square law, reading ∝ 1/d². Doubling from 20 to 40 cm divides the reading by nearly 4; from 5 to 10 cm by only about 2.3." }
   ],
   revise: {
     ideas: [
@@ -1412,6 +1497,12 @@ const ui = K.app({
       { lvl: "std", tag: "4PH1 4(b)", text: "Convection happens in fluids (liquids and gases). A warmed region expands, becomes less dense and rises; cooler, denser fluid sinks to replace it. This circulation is a convection current." },
       { lvl: "std", tag: "4PH1 4(b)", text: "Heaters go low in a room (warm air rises); coolers go high (cold air sinks). Put them the other way round and no convection current forms." },
       { lvl: "std", tag: "4PH1 4(b)", text: "Insulation works by trapping still air in small pockets: air is a poor conductor and cannot circulate, so conduction and convection are both stopped." },
+      { lvl: "std", tag: "4PH1 4(b)", text: "Thermal radiation is infrared: an electromagnetic wave. All objects emit and absorb it, and the hotter an object, the more it emits. It needs no particles, so it is the only one of the three that crosses a vacuum (it brings us energy from the Sun)." },
+      { lvl: "std", tag: "4PH1 4(b)", text: "Matte (dull) black surfaces are the best emitters and the best absorbers of radiation. Light-coloured and shiny surfaces are poor emitters and poor absorbers: they reflect it. Shiny silver is the worst of all. A good absorber is also a good emitter." },
+      { lvl: "std", tag: "4PH1 4(b)", text: "Practicals: a Leslie cube (same temperature, different faces, measured with an infrared detector) compares emitters; painted cans under a lamp compare absorbers. Fair test: same mass of water, same can, same starting temperature, same distance from the lamp." },
+      { lvl: "std", tag: "4PH1 4(b)", text: "A vacuum flask stops all three: the vacuum stops conduction and convection, and the silvered walls cut radiation (poor emitters, good reflectors)." },
+      { lvl: "adv", tag: "Stefan's law", text: "Power radiated P = εσAT⁴ (T in kelvin, σ = 5.67 × 10⁻⁸ W m⁻² K⁻⁴; ε = 1 for a perfect black body). An object at T in surroundings at T₀ loses a net εσA(T⁴ − T₀⁴)." },
+      { lvl: "adv", tag: "Beyond the spec", text: "Emissivity depends on wavelength. White paint reflects sunlight but emits and absorbs long-wave infrared almost as well as black paint; polished metal is poor at both. A good absorber of a wavelength is a good emitter of the same wavelength (Kirchhoff's law)." },
       { lvl: "adv", tag: "Thermal physics", text: "Rate of energy transfer by conduction P = kAΔT/L: proportional to area and temperature difference, inversely proportional to length." },
       { lvl: "adv", tag: "Beyond the spec", text: "Thermal diffusivity α = k/ρc sets how fast a temperature change spreads: the time to reach distance L is about L²/α, so doubling the length quadruples the time." }
     ],
@@ -1419,6 +1510,11 @@ const ui = K.app({
       { lvl: "std", marks: 3, q: "Explain why a radiator is placed near the floor and heats the whole room.", ans: "<ul><li>air next to the radiator is warmed and expands</li><li>so it becomes less dense and rises</li><li>cooler, denser air sinks to take its place, so a convection current circulates and warms the room</li></ul>" },
       { lvl: "std", marks: 2, q: "Why does a metal spoon in hot soup get hot at the handle, but a wooden spoon does not?", ans: "<ul><li>metals have free electrons which carry energy quickly along the spoon (conduction)</li><li>wood has no free electrons, so it is a poor conductor</li></ul>" },
       { lvl: "std", marks: 2, q: "Why should an air conditioner be fitted high on a wall?", ans: "<ul><li>cold air is denser so it sinks</li><li>the cold air falls through the room and sets up a convection current that cools all the air</li></ul>" },
+      { lvl: "std", marks: 3, q: "Two identical cans, one matte black and one shiny silver, are filled with the same mass of water at 80 °C. Which cools faster? Explain why, and give two things that must be kept the same.", ans: "<ul><li>the matte black can cools faster</li><li>matte black is a better emitter of infrared radiation than shiny silver</li><li>keep the same: mass (volume) of water, starting temperature, size of can, room temperature (any two)</li></ul>" },
+      { lvl: "std", marks: 2, q: "Why are houses in hot countries often painted white?", ans: "<ul><li>white surfaces are poor absorbers of radiation from the Sun: they reflect most of it</li><li>so less energy is absorbed and the house stays cooler</li></ul>" },
+      { lvl: "std", marks: 3, q: "Explain how a vacuum flask keeps a hot drink hot.", ans: "<ul><li>the vacuum between the walls has no particles, so no conduction or convection across it</li><li>the silvered walls are poor emitters of infrared and reflect it back towards the drink</li><li>the stopper reduces convection (and evaporation) at the top</li></ul>" },
+      { lvl: "adv", marks: 3, q: "A matte black surface (ε = 0.95) of area 0.010 m² is at 80 °C in a room at 20 °C. Calculate the net power it radiates. (σ = 5.67 × 10⁻⁸ W m⁻² K⁻⁴)", ans: "<ul><li>T = 353 K, T₀ = 293 K</li><li>P = εσA(T⁴ − T₀⁴) = 0.95 × 5.67 × 10⁻⁸ × 0.010 × (353⁴ − 293⁴)</li><li>≈ 4.4 W</li></ul>" },
+      { lvl: "adv", marks: 2, q: "A thermal camera shows a shiny metal kettle full of boiling water as only a little warmer than the room. Explain why.", ans: "<ul><li>the camera assumes the surface is a perfect emitter (ε = 1)</li><li>shiny metal has a very low emissivity: it emits little infrared and mostly reflects the room's radiation, so it looks cold</li></ul>" },
       { lvl: "adv", marks: 3, q: "A lagged copper rod is 0.25 m long with cross-section 7.9 × 10⁻⁵ m². One end is at 100 °C and the other at 20 °C. Find the power transferred. (k = 400 W m⁻¹ K⁻¹)", ans: "<ul><li>P = kAΔT/L</li><li>= 400 × 7.9 × 10⁻⁵ × 80 ÷ 0.25</li><li>≈ 10 W</li></ul>" },
       { lvl: "adv", marks: 3, q: "Why does the energy flow along the lagged rod give a straight-line temperature graph, but not for an unlagged one?", ans: "<ul><li>lagged: the same power must pass every cross-section, so the temperature gradient is constant</li><li>unlagged: some power escapes from the sides, so less passes along and the gradient gets smaller further from the heat (a curve)</li></ul>" }
     ]
@@ -1427,11 +1523,16 @@ const ui = K.app({
 <ul><li><b>The rod</b>: the one-dimensional heat equation, ρc ∂T/∂t = k ∂²T/∂x² − (2h/r)(T − T_air), solved with backward-Euler steps of 0.5 s on 100 points. Length 25 cm, radius 5 mm, h = 10 W m⁻² K⁻¹ for side losses (none when lagged). Wax at each pin melts at 60 °C. Values of k and ρc (W m⁻¹ K⁻¹ and J m⁻³ K⁻¹): copper 400 and 3.45 × 10⁶, aluminium 237 and 2.42 × 10⁶, steel 50 and 3.85 × 10⁶, glass 1.0 and 2.1 × 10⁶, wood 0.15 and 1.0 × 10⁶, polystyrene 0.033 and 0.04 × 10⁶.</li>
 <li><b>The room</b>: a cross-section 4 m × 2.5 m (1 m deep), 64 × 40 grid. Temperatures are stored at the centre of each cell and air speeds on the cell faces (a "staggered" grid), so the air flowing in and out of every cell is known exactly. Each step: (1) air touching the heater or air conditioner relaxes toward its surface temperature; (2) the walls leak heat to outside (time constant 50 min); (3) buoyancy: a = g(T − T_mean)/293 K; (4) the temperature and the velocity are carried by the flow; (5) a pressure projection keeps the air incompressible: the pressure is solved exactly every step, so no air is created or destroyed anywhere and it can only circulate; (6) conduction through the air.</li>
 <li>Heater 0.5 m × 0.2 m, air conditioner 0.8 m × 0.15 m. The smoke is just tracer dots moving with the air (you choose how many). Because the air cannot be squashed, the dots stay evenly spread through the room while they circulate, as real smoke particles would. They cannot pass through the walls, floor or ceiling, and are replaced by new dots after 4 minutes (they fade out and in).</li>
+<li><b>Radiation: the Leslie cube</b>: a 10 cm cube of water held at the temperature you set (a heater keeps it there). Each face sends out ε σ (T⁴ − T_room⁴) per m² more than it receives back from the 20 °C room (T in kelvin). The detector is small and faces the centre of a face; it receives that times the "view factor" F of the square face seen from the detector (F = 1 when touching, F ≈ s²/(πd²) far away). The infrared camera view shows the "apparent temperature" a camera that assumes ε = 1 would read: (ε T⁴ + (1 − ε) T_room⁴)^¼.</li>
+<li><b>Radiation: the cans</b>: 100 g of water in a can 5 cm across and 8 cm tall (surface area 0.0145 m², 0.004 m² facing the lamp). Each second: energy absorbed from the lamp a × I × 0.004 m², minus net radiation ε σ A (T⁴ − T_room⁴), minus convection h A (T − T_room) with h = 8 W m⁻² K⁻¹ (zero in a vacuum); divided by m c (c = 4200 J kg⁻¹ K⁻¹). The water is assumed well mixed and the can itself has no heat capacity.</li>
+<li>Surfaces (ε for long-wave infrared; fraction of sunlight absorbed): matte black 0.95, 0.95; shiny (gloss) black 0.88, 0.90; matte white 0.85, 0.25; shiny (gloss) white 0.80, 0.20; shiny silver (polished metal) 0.05, 0.10. These are typical real values. The "bright lamp" is like sunshine (visible and near infrared), so a can absorbs the sunlight fraction; the "infrared heater" gives only long-wave infrared, so a can absorbs ε of it (Kirchhoff's law: absorptivity = emissivity at the same wavelength).</li>
+<li>The light rays and wavy infrared arrows are only a picture: how many there are shows how strong the flow of energy is. Shiny surfaces reflect rays like a mirror; matte surfaces scatter them in all directions. The wavy arrows show the net infrared emission (more than the room sends back).</li>
 <li><b>Window</b> (1 m tall, in the left or right wall): when shut, air touching the glass relaxes toward the outside temperature (rate 0.015 s⁻¹ over the 20 cm next to the glass), so cold glass makes a downdraught; when open, air is pushed through at a speed 1.0 √(g ΔT/T × height), cooler air in low down and warmer air out up high (or the reverse if it is warmer outside), with equal amounts in and out, and the incoming air is at the outside temperature. The room starts at the starting temperature you choose; colours show the difference from it.</li></ul>
 <h3>Left out or simplified</h3>
 <ul><li>The room is two-dimensional, so the flow does not go sideways. Real room air is turbulent: here a weak drag term (0.15 s⁻¹) and an extra "stirring" diffusivity (1 × 10⁻³ m² s⁻¹) stand in for friction and small eddies. The drag is kept weak so that a rising plume keeps its momentum when it hits the ceiling and spreads along it as a fast "ceiling jet", as it does in a real room. The speeds are about right but not exact.</li>
 <li>When "air can move" is off, only conduction through air (α = 2.2 × 10⁻⁵ m² s⁻¹) is used, so the heat barely leaves the heater.</li>
-<li>No radiation, no walls with thermal mass, no wind or sunshine through the window, no moisture. The heater and cooler are fixed-temperature surfaces, not thermostat-controlled.</li>
+<li>The room view leaves out radiation (it is in its own view); the room has no walls with thermal mass, no wind or sunshine through the window, no moisture. The heater and cooler are fixed-temperature surfaces, not thermostat-controlled.</li>
+<li>Radiation: the emissivities are single numbers for each kind of radiation; real ones vary smoothly with wavelength and with the angle you look from. In real classrooms, black and white paint on a Leslie cube often read almost the same, as here; textbooks often exaggerate the difference.</li>
 <li>Batch runs of the room use a coarser 32 × 20 grid so they finish quickly; the numbers are indicative, not exact.</li></ul>`
 });
 
@@ -1446,7 +1547,7 @@ function acRun(y, r) {
 // ---------------- Controls ----------------
 const ctl = {}, grp = {};
 let g = ui.group("View");
-ctl.view = K.seg(g, { value: "room", options: [["room", "🌬 convection: a room"], ["rod", "🔥 conduction: a rod"]], on: v => { P.view = v; showGroups(); if (v === "rod") restartRod(); } });
+ctl.view = K.seg(g, { value: "room", options: [["room", "🌬 convection: a room"], ["rod", "🔥 conduction: a rod"], ["rad", "☀ radiation"]], on: v => { P.view = v; showGroups(); if (v === "rod") restartRod(); if (v === "rad") restartCans(); } });
 ctl.speed = K.slider(g, { label: "Speed", min: 1, max: 60, step: 1, value: 5, fmt: v => v + "×", on: v => P.speed = v });
 ui.headerSpeed(ctl.speed);
 grp.room = g = ui.group("Heater (heat source)");
@@ -1477,9 +1578,37 @@ ctl.Th = K.slider(g, { label: "Hot end", min: 60, max: 200, step: 5, value: 100,
 ctl.Tc = K.slider(g, { label: "Far end", min: 0, max: 40, step: 1, value: 20, unit: "°C", on: v => { P.Tc = v; restartRod(); } });
 ctl.lagged = K.toggle(g, { label: "Lagged (insulated sides)", value: false, on: v => { P.lagged = v; restartRod(); } });
 rr = K.row(g); K.btn(rr, "↺ Restart the experiment", () => restartRod(), "primary");
+grp.rad = g = ui.group("Radiation experiment");
+ctl.rsub = K.seg(g, { value: "cube", options: [["cube", "Leslie cube (emitting)"], ["cans", "Painted cans (absorb and emit)"]], on: v => { P.rsub = v; showGroups(); restartCans(); if (v === "cans" && P.speed < 30) ctl.speed.set(30, true); } });
+grp.radCube = g = ui.group("Leslie cube");
+ctl.Tw = K.slider(g, { label: "Water in the cube", min: 20, max: 100, step: 1, value: 80, unit: "°C", on: v => P.Tw = v });
+ctl.face = K.seg(g, { label: "Detector points at (or click a face)", value: "mblack", options: FACES.map(k => [k, SURF[k].name]), on: v => P.face = v });
+ctl.dist = K.slider(g, { label: "Detector distance", min: 0.03, max: 0.20, step: 0.005, value: 0.10, fmt: v => (v * 100).toFixed(1) + " cm", on: v => P.dist = v });
+ctl.irCam = K.toggle(g, { label: "Infrared camera view", value: false, on: v => P.irCam = v });
+grp.radCans = g = ui.group("Painted cans of water");
+ctl.lamp = K.toggle(g, { label: "Lamp on", value: true, on: v => P.lamp = v });
+ctl.lampType = K.seg(g, { value: "sun", options: [["sun", "☀ bright lamp (like sunlight)"], ["ir", "infrared heater"]], on: v => P.lampType = v });
+ctl.I = K.slider(g, { label: "Radiation reaching the cans", min: 100, max: 1500, step: 50, value: 1000, unit: "W/m²", on: v => P.I = v });
+ctl.Tcan0 = K.slider(g, { label: "Water starts at", min: 10, max: 90, step: 1, value: 20, unit: "°C", on: v => { P.Tcan0 = v; restartCans(); } });
+ctl.vac = K.toggle(g, { label: "Vacuum around the cans (no convection)", value: false, on: v => P.vac = v });
+rr = K.row(g); K.btn(rr, "↺ Restart the cans", () => restartCans(), "primary"); K.btn(rr, "🔥 Hot cans cooling", () => { set({ lamp: false, Tcan0: 80 }, true); restartCans(); });
 const read = K.readout(ui.group("Readings"), [["a", ""], ["b", ""], ["c", ""], ["d", ""], ["e", ""]]);
 const relabel = names => names.forEach((n, i) => read.el.children[i].firstElementChild.textContent = n);
-function showGroups() { const room = P.view === "room"; for (const k in grp) grp[k].style.display = (k === "rod") === !room ? "" : "none"; }
+// which view each control group belongs to
+function showGroups() {
+  for (const k in grp) {
+    const v = k.startsWith("room") ? "room" : k.startsWith("rad") ? "rad" : "rod";
+    const show = v === P.view && (k === "radCube" ? P.rsub === "cube" : k === "radCans" ? P.rsub === "cans" : true);
+    grp[k].style.display = show ? "" : "none";
+  }
+}
+// the five cans start again at the chosen temperature
+function restartCans() {
+  cans = { t: 0, T: {}, hist: [] };
+  for (const k of SKEYS) cans.T[k] = P.Tcan0;
+  cans.hist.push([0, SKEYS.map(k => cans.T[k])]);
+  photons = []; waves = [];
+}
 function restartRoom() {
   room = makeRoom(64, 40, rnd, P.T0); Tprev = null; acc = 0; hist = [[0, P.T0, P.T0, P.T0]];
   smoke = []; setSmoke(P.dots);
@@ -1498,8 +1627,10 @@ function set(o, keep) {
   ctl.T0.set(P.T0); ctl.Tout.set(P.Tout); ctl.win.set(P.win); ctl.wOpen.set(P.wOpen ? "open" : "shut"); ctl.wSide.set(P.wSide); ctl.wy.set(P.wy);
   ctl.hOn.set(P.hOn); ctl.hT.set(P.hT); ctl.cOn.set(P.cOn); ctl.cT.set(P.cT); ctl.air.set(P.air); ctl.smoke.set(P.smoke); ctl.dots.set(P.dots); ctl.crange.set(P.crange); ctl.tool.set(P.tool);
   ctl.mat.set(P.mat); ctl.Th.set(P.Th); ctl.Tc.set(P.Tc); ctl.lagged.set(P.lagged); ctl.view.set(P.view); ctl.speed.set(P.speed);
+  ctl.rsub.set(P.rsub); ctl.Tw.set(P.Tw); ctl.face.set(P.face); ctl.dist.set(P.dist); ctl.irCam.set(P.irCam);
+  ctl.lamp.set(P.lamp); ctl.lampType.set(P.lampType); ctl.I.set(P.I); ctl.Tcan0.set(P.Tcan0); ctl.vac.set(P.vac);
   showGroups();
-  if (!keep) { restartRoom(); restartRod(); } else if (P.view === "room") { hist = [[room.t, room.meanBand(0, 0.2), room.meanBand(1.1, 1.4), room.meanBand(ROOM.H - 0.2, ROOM.H)]]; }
+  if (!keep) { restartRoom(); restartRod(); restartCans(); } else if (P.view === "room") { hist = [[room.t, room.meanBand(0, 0.2), room.meanBand(1.1, 1.4), room.meanBand(ROOM.H - 0.2, ROOM.H)]]; }
 }
 
 // ---------------- Simulation ----------------
@@ -1540,12 +1671,59 @@ function tick(dt) {
       }
       q.x = K.clamp(px, 0.015, ROOM.W - 0.015); q.y = K.clamp(py, 0.015, ROOM.H - 0.015);
     }
+  } else if (P.view === "rad") {
+    tickRad(dt, s);
   } else if (rodT < 1800) {
     // step the rod by re-running to the new time (the rod is tiny, so this is cheap)
     rodT = Math.min(1800, rodT + s);
     const rr = rodRun(P.mat, P.Th, P.Tc, P.lagged, Math.floor(rodT / 0.5) * 0.5);
     rod.T = rr.T; rod.rr = rr; rodDrops = rr.drops;
     if (!rodHistLive.length || rodT - rodHistLive[rodHistLive.length - 1][0] >= 15) rodHistLive.push([rodT, ROD.pins.map(p => rr.T[Math.round(p / rr.dx)])]);
+  }
+}
+
+// Radiation view. The cans' water temperatures follow the energy balance in canPowers (1 s steps of model time).
+// The light rays and infrared waves are only a picture, and move in real time (dt) whatever the speed setting.
+let canAcc = 0;
+function tickRad(dt, s) {
+  if (P.rsub === "cans") {
+    canAcc += s; let n = 0;
+    while (canAcc >= 1 && n < 200) { for (const k of SKEYS) cans.T[k] += canPowers(k, cans.T[k], P).net / (CAN.m * CAN.c); cans.t += 1; canAcc -= 1; n++; }
+    if (canAcc > 5) canAcc = 0;
+    if (cans.t - cans.hist[cans.hist.length - 1][0] >= 10) cans.hist.push([cans.t, SKEYS.map(k => cans.T[k])]);
+    if (cans.hist.length > 720) cans.hist = cans.hist.filter((_, i) => i % 2 === 0);   // keep the whole run, thinned out
+  }
+  // move the picture particles
+  for (const q of photons) { q.x += q.vx * dt; q.y += q.vy * dt; q.age += dt; }
+  for (const q of waves) { q.x += q.vx * dt; q.y += q.vy * dt; q.age += dt; }
+  photons = photons.filter(q => q.age < q.life); waves = waves.filter(q => q.age < q.life);
+  if (P.rsub === "cube") {
+    // waves leave each face in random directions (more of them straight out than at a glancing angle),
+    // at a rate proportional to the net power the face radiates
+    const M100 = netM(1, 100);
+    FACES.forEach((f, i) => {
+      const rate = 30 * Math.max(0, netM(SURF[f].eIR, P.Tw)) / M100;
+      let nNew = rate * dt; while (nNew > 0) { if (rnd() < Math.min(1, nNew)) { const nx = [0, 1, 0, -1][i], ny = [-1, 0, 1, 0][i], along = (rnd() - 0.5) * CUBE.s, ang = Math.asin(2 * rnd() - 1), sp = 0.06; const dxn = nx * Math.cos(ang) - ny * Math.sin(ang), dyn = ny * Math.cos(ang) + nx * Math.sin(ang); waves.push({ x: nx * CUBE.s / 2 + (nx ? 0 : along), y: ny * CUBE.s / 2 + (ny ? 0 : along), vx: dxn * sp, vy: dyn * sp, age: 0, life: 3.6, f }); } nNew -= 1; }
+    });
+    detShown += (detReading(P.face, P.Tw, P.dist) - detShown) * Math.min(1, 3 * dt);   // the meter needle settles smoothly
+  } else {
+    // light rays from the lamp: one stream per can; and infrared waves out of the sides of each warm can
+    const M80 = netM(1, 80);
+    SKEYS.forEach((k, i) => {
+      if (P.lamp) { let nNew = 9 * P.I / 1000 * dt; while (nNew > 0) { if (rnd() < Math.min(1, nNew)) photons.push({ can: i, x: (rnd() - 0.5) * 0.7, y: 0, vx: 0, vy: 1, age: 0, life: 4, hit: false }); nNew -= 1; } }
+      const rate = 10 * Math.max(0, netM(SURF[k].eIR, cans.T[k])) / M80;
+      let nNew = rate * dt; while (nNew > 0) { if (rnd() < Math.min(1, nNew)) { const side = rnd() < 0.5 ? -1 : 1; waves.push({ can: i, x: side * 0.5, y: 0.15 + 0.8 * rnd(), vx: side * 0.6, vy: (rnd() - 0.5) * 0.2, age: 0, life: 1.4 }); } nNew -= 1; }
+    });
+    // a ray reaching the top of its can is absorbed (fraction a) or reflected: a shiny can reflects it like a mirror
+    // (straight back up, at the mirror angle), a matte can scatters it in a random direction
+    for (const q of photons) {
+      if (!q.hit && q.y >= 1) {
+        q.hit = true; const S = SURF[SKEYS[q.can]], a = P.lampType === "sun" ? S.aSun : S.eIR;
+        if (rnd() < a) { q.life = q.age + 0.25; q.absorbed = true; q.vy = 0; }
+        else if (rnd() < S.shine) { q.vy = -1; q.vx = 0.25 * Math.sign(q.x || 1); q.life = q.age + 0.7; }
+        else { const ang = (rnd() - 0.5) * Math.PI * 0.9; q.vx = Math.sin(ang) * 0.8; q.vy = -Math.cos(ang) * 0.8; q.life = q.age + 0.8; }
+      }
+    }
   }
 }
 
@@ -1673,7 +1851,120 @@ function drawRod(c, w, h) {
   });
   TX(c, "wax melts at 60 °C and drops the ball", w / 2, h - 18, "#8793ad", "center", "12px");
 }
-function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); (P.view === "room" ? drawRoom : drawRod)(c, w, h); }
+// a short wavy line (an infrared wave) from (x, y) in direction (dx, dy), length L pixels
+function squiggle(c, x, y, dx, dy, L, phase) {
+  const n = Math.hypot(dx, dy) || 1, ux = dx / n, uy = dy / n;
+  c.beginPath();
+  for (let t = 0; t <= L; t += 2) { const a = 3 * Math.sin(t * 0.55 + phase); const px = x + ux * t - uy * a, py = y + uy * t + ux * a; t ? c.lineTo(px, py) : c.moveTo(px, py); }
+  c.stroke();
+  c.beginPath(); c.moveTo(x + ux * (L + 4), y + uy * (L + 4)); c.lineTo(x + ux * L - uy * 3.5, y + uy * L + ux * 3.5); c.lineTo(x + ux * L + uy * 3.5, y + uy * L - ux * 3.5); c.closePath(); c.fill();
+}
+// paint a rectangle with a surface's finish: matte = flat; shiny = a bright reflected streak (strongest for metal)
+function paintSurf(c, k, x, y, w, h, vertical, colOverride) {
+  const S = SURF[k];
+  if (colOverride) { c.fillStyle = colOverride; c.fillRect(x, y, w, h); return; }
+  if (k === "silver") {
+    const g = vertical ? c.createLinearGradient(x, 0, x + w, 0) : c.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, "#7d8592"); g.addColorStop(0.28, "#f4f7fb"); g.addColorStop(0.42, "#aeb6c2"); g.addColorStop(0.75, "#dfe4ea"); g.addColorStop(1, "#6f7783");
+    c.fillStyle = g;
+  } else c.fillStyle = S.paint;
+  c.fillRect(x, y, w, h);
+  if (S.shine > 0 && k !== "silver") {
+    // a glossy highlight: a soft white streak
+    const g = vertical ? c.createLinearGradient(x, 0, x + w, 0) : c.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.22, "rgba(255,255,255,0)"); g.addColorStop(0.3, `rgba(255,255,255,${k === "gblack" ? 0.55 : 0.9})`); g.addColorStop(0.4, "rgba(255,255,255,0)"); g.addColorStop(1, "rgba(255,255,255,0)");
+    c.fillStyle = g; c.fillRect(x, y, w, h);
+  }
+  if (S.shine === 0) { c.fillStyle = k === "mblack" ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.05)"; for (let i = 0; i < 18; i++) c.fillRect(x + ((i * 37) % 97) / 97 * w, y + ((i * 53) % 89) / 89 * h, 2, 2); }   // dull, slightly rough look
+}
+let cubeGeo = null;
+function drawCube(c, w, h) {
+  const top = 50, avail = Math.min(w * 0.62, h - top - 30);
+  const sc = (avail / 2 - 10) / (CUBE.s / 2 + 0.20 + 0.035);   // pixels per metre
+  const cx = w * 0.36, cy = top + (h - top - 20) / 2, half = CUBE.s / 2 * sc, tw = Math.max(9, 0.012 * sc);   // faces drawn a little thicker than real so you can see them
+  cubeGeo = { cx, cy, half, sc };
+  // waves (behind the cube)
+  c.lineWidth = 1.6;
+  for (const q of waves) { const a = Math.min(1, q.age / 0.3, (q.life - q.age) / 0.6); c.globalAlpha = Math.max(0, a) * 0.85; c.strokeStyle = c.fillStyle = "#ff5a6e"; squiggle(c, cx + q.x * sc, cy + q.y * sc, q.vx, q.vy, 16, q.age * 12); }
+  c.globalAlpha = 1; c.lineWidth = 1;
+  // water
+  const wc = tCol(P.Tw, 20, 80, 15); c.fillStyle = `rgb(${wc})`; c.fillRect(cx - half, cy - half, 2 * half, 2 * half);
+  TX(c, "Leslie cube, seen from above", cx, cy + half + tw + 44, "#8793ad", "center", "12px");
+  TX(c, "hot water", cx, cy - 6, "#fff", "center", "600 13px"); TX(c, `${P.Tw} °C`, cx, cy + 14, "#fff", "center", "700 15px");
+  // the four faces (seen from above): top, right, bottom, left
+  const rects = [[cx - half, cy - half - tw, 2 * half, tw, false], [cx + half, cy - half, tw, 2 * half, true], [cx - half, cy + half, 2 * half, tw, false], [cx - half - tw, cy - half, tw, 2 * half, true]];
+  FACES.forEach((f, i) => {
+    const [x, y, ww, hh, vert] = rects[i], at = appT(SURF[f].eIR, P.Tw);
+    paintSurf(c, f, x, y, ww, hh, !vert, P.irCam ? `rgb(${tCol(at, 20, 80, 15)})` : null);
+    if (f === P.face) { c.strokeStyle = "#ffd166"; c.lineWidth = 2; c.strokeRect(x - 2, y - 2, ww + 4, hh + 4); c.lineWidth = 1; }
+    // name tag at the corner of the face (out of the way of the detector, which sits on the centre line)
+    const lab = P.irCam ? `${SURF[f].name}: camera says ${at.toFixed(0)} °C` : `${SURF[f].name}  ε = ${SURF[f].eIR}`;
+    const pos = [[cx + half + tw + 8, cy - half - tw - 8, "left"], [cx + half + tw + 8, cy + half + 18, "left"], [cx - half - tw - 8, cy + half + tw + 18, "right"], [cx - half - tw - 8, cy - half - 10, "right"]][i];
+    TX(c, lab, pos[0], pos[1], f === P.face ? "#ffd166" : "#cfd8ea", pos[2], "600 12px");
+  });
+  c.strokeStyle = "#556"; c.strokeRect(cx - half - tw, cy - half - tw, 2 * (half + tw), 2 * (half + tw));
+  // the infrared detector (a thermopile in a cone), on the centre line of the chosen face
+  const i = FACES.indexOf(P.face), nx = [0, 1, 0, -1][i], ny = [-1, 0, 1, 0][i], dd = (CUBE.s / 2 + P.dist) * sc + tw;
+  const dx = cx + nx * dd, dy = cy + ny * dd;
+  c.save(); c.translate(dx, dy); c.rotate(Math.atan2(ny, nx));
+  c.fillStyle = "#39445e"; c.beginPath(); c.moveTo(0, -12); c.lineTo(14, -7); c.lineTo(14, 7); c.lineTo(0, 12); c.closePath(); c.fill();
+  c.fillStyle = "#1c2233"; c.fillRect(14, -9, 26, 18); c.fillStyle = "#222"; c.fillRect(0, -10, 3, 20);
+  c.restore();
+  c.strokeStyle = "rgba(255,209,102,.35)"; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(dx, dy); c.lineTo(cx + nx * (half + tw), cy + ny * (half + tw)); c.stroke(); c.setLineDash([]);
+  // the meter
+  const mx = w * 0.72, my = top + 40, mw = Math.min(250, w - mx - 20), mh = 130;
+  c.fillStyle = "#151c2e"; c.fillRect(mx, my, mw, mh); c.strokeStyle = "#3a4a6b"; c.strokeRect(mx, my, mw, mh);
+  TX(c, "infrared detector", mx + 12, my + 22, "#aab6cc", "left", "600 12px");
+  TX(c, `${detShown.toFixed(1)} W/m²`, mx + 12, my + 58, "#ffd166", "left", "700 26px");
+  TX(c, `facing ${SURF[P.face].name.toLowerCase()} · ${(P.dist * 100).toFixed(1)} cm`, mx + 12, my + 84, "#cfd8ea", "left", "12px");
+  const full = detReading("mblack", 100, 0.03), f = Math.max(0, Math.min(1, detShown / full));
+  c.fillStyle = "#2a3550"; c.fillRect(mx + 12, my + 100, mw - 24, 12); c.fillStyle = "#ff5a6e"; c.fillRect(mx + 12, my + 100, (mw - 24) * f, 12);
+  TX(c, "Click a face to point the detector at it. Every face is at the same temperature.", 20, 28, "#eef2f8", "left", "600 14px");
+  if (P.irCam) TX(c, "Infrared camera view: colours show the temperature a thermal camera would read (it assumes ε = 1)", 20, h - 14, "#8793ad", "left", "12px");
+  else TX(c, "Wavy arrows: infrared radiation. More arrows = more power emitted.", 20, h - 14, "#8793ad", "left", "12px");
+}
+let canGeo = null;
+function drawCans(c, w, h) {
+  const n = SKEYS.length, gap = w / (n + 0.4), cw = Math.min(70, gap * 0.42), ch = cw * 1.6;
+  const lampY = 70, topY = Math.max(lampY + 120, h * 0.5 - ch / 2), x0 = w / 2 - gap * (n - 1) / 2;
+  canGeo = { gap, cw, ch, lampY, topY, x0 };
+  const drop = topY - lampY - 14;
+  // the lamp: a long panel, so every can gets the same radiation
+  const lampCol = P.lampType === "sun" ? "#ffe27a" : "#ff6a4a";
+  c.fillStyle = P.lamp ? lampCol : "#3a4256"; c.fillRect(x0 - gap * 0.5, lampY - 10, gap * n, 12);
+  if (P.lamp) { c.globalAlpha = 0.18; c.fillStyle = lampCol; c.fillRect(x0 - gap * 0.5, lampY + 2, gap * n, 10); c.globalAlpha = 1; }
+  TX(c, P.lamp ? (P.lampType === "sun" ? `bright lamp (like sunlight) · ${P.I} W/m²` : `infrared heater · ${P.I} W/m²`) : "lamp off", w / 2, lampY - 18, P.lamp ? lampCol : "#8793ad", "center", "600 12px");
+  // light rays
+  for (const q of photons) {
+    const X = x0 + q.can * gap + q.x * cw, Y = lampY + 4 + q.y * drop, a = Math.min(1, q.age / 0.2, (q.life - q.age) / 0.4);
+    c.globalAlpha = Math.max(0, a); c.strokeStyle = c.fillStyle = lampCol;
+    if (q.absorbed) { c.beginPath(); c.arc(X, Y, 4 * (1 - (q.life - q.age) / 0.25) + 1, 0, 7); c.fill(); }
+    else if (P.lampType === "sun") { c.lineWidth = 2; c.beginPath(); c.moveTo(X, Y); c.lineTo(X - q.vx * 14, Y - q.vy * 14); c.stroke(); c.lineWidth = 1; }
+    else { c.lineWidth = 1.5; squiggle(c, X - q.vx * 14, Y - q.vy * 14, q.vx, q.vy, 12, q.age * 14); c.lineWidth = 1; }
+  }
+  c.globalAlpha = 1;
+  // infrared waves from the cans
+  c.lineWidth = 1.5;
+  for (const q of waves) { const X = x0 + q.can * gap + q.x * cw, Y = topY + q.y * ch, a = Math.min(1, q.age / 0.2, (q.life - q.age) / 0.5); c.globalAlpha = Math.max(0, a) * 0.85; c.strokeStyle = c.fillStyle = "#ff5a6e"; squiggle(c, X, Y, q.vx, q.vy, 12, q.age * 14); }
+  c.globalAlpha = 1; c.lineWidth = 1;
+  if (P.vac) { c.strokeStyle = "rgba(150,180,255,.35)"; c.setLineDash([6, 5]); c.strokeRect(x0 - gap * 0.5, topY - 40, gap * n, ch + 70); c.setLineDash([]); TX(c, "vacuum: no air, so no convection", x0 - gap * 0.5 + 8, topY + ch + 24, "#9fb6ff", "left", "12px"); }
+  SKEYS.forEach((k, i) => {
+    const X = x0 + i * gap, T = cans.T[k];
+    // the can
+    paintSurf(c, k, X - cw / 2, topY, cw, ch, true);
+    c.strokeStyle = "rgba(255,255,255,.25)"; c.strokeRect(X - cw / 2, topY, cw, ch);
+    // thermometer standing in the water
+    const th = 70, ty = topY - 8, f = Math.max(0, Math.min(1, (T - 0) / 100));
+    c.fillStyle = "#e8eef8"; c.fillRect(X - 3, ty - th, 6, th + 16); c.fillStyle = "#e5484d"; c.fillRect(X - 1.5, ty + 16 - (th + 10) * f - 6, 3, (th + 10) * f + 6);
+    TX(c, `${T.toFixed(1)} °C`, X, topY + ch + 22, "#ffd166", "center", "700 14px");
+    TX(c, SURF[k].name, X, topY + ch + 42, "#eef2f8", "center", "600 12px");
+    c.fillStyle = SURF[k].cc; c.fillRect(X - 14, topY + ch + 50, 28, 3);   // colour key for the graphs
+  });
+  TX(c, `${(cans.t / 60).toFixed(1)} min · room ${RTA} °C · ${P.lamp ? "the lamp shines on every can equally" : "the cans cool down"}`, 20, 28, "#eef2f8", "left", "600 14px");
+  TX(c, P.lamp ? "Rays that reach a can are absorbed (flash) or reflected: mirror-like off shiny cans, scattered off matte ones." : "Wavy arrows: infrared radiation given out (more than the room sends back).", 20, h - 14, "#8793ad", "left", "12px");
+}
+function drawRad(c, w, h) { (P.rsub === "cube" ? drawCube : drawCans)(c, w, h); }
+function draw() { const c = cv.ctx, w = cv.w, h = cv.h; c.fillStyle = "#0b1020"; c.fillRect(0, 0, w, h); (P.view === "room" ? drawRoom : P.view === "rad" ? drawRad : drawRod)(c, w, h); }
 
 // ---------------- Place and drag the heater and air conditioner ----------------
 let dragging = null;
@@ -1685,6 +1976,11 @@ function moveSource(kind, m) {
 }
 K.pointer(cv.el, {
   down(p) {
+    if (P.view === "rad" && P.rsub === "cube" && cubeGeo) {   // click near a face of the Leslie cube to aim the detector at it
+      const { cx, cy, half } = cubeGeo, dx = p.x - cx, dy = p.y - cy;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < half * 2.2) { const i = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0); P.face = FACES[i]; ctl.face.set(P.face); }
+      return;
+    }
     if (P.view !== "room" || !inRoom(p)) return;
     if (P.win && Math.abs(p.x - (P.wSide === "L" ? geo.x : geo.x + geo.w)) < 16 && p.y >= toY(P.wy + WIN_H / 2) && p.y <= toY(P.wy - WIN_H / 2)) { P.wOpen = !P.wOpen; ctl.wOpen.set(P.wOpen ? "open" : "shut"); return; }   // click the window to open or shut it
     const m = toM(p), dh = P.hOn ? Math.hypot(p.x - toX(P.hx), p.y - toY(P.hy)) : 1e9, dc = P.cOn ? Math.hypot(p.x - toX(P.cx), p.y - toY(P.cy)) : 1e9;
@@ -1697,6 +1993,7 @@ K.pointer(cv.el, {
 
 // ---------------- Charts and readings ----------------
 function charts() {
+  if (P.view === "rad") return chartsRad();
   if (P.view === "room") {
     const prof = []; for (let j = 0; j < room.ny; j++) prof.push([room.rowMean(j), (j + 0.5) * room.dy]);
     chA.opts.title = "Temperature at each height (average across the room)"; chA.opts.xLabel = "temperature (°C)"; chA.opts.yLabel = "height (m)";
@@ -1728,6 +2025,34 @@ function charts() {
     relabel(["time", "pins dropped", "heat flow (midpoint)", "kAΔT/L (steady, lagged)", "thermal diffusivity k/ρc"]);
     read.set("a", (rodT / 60).toFixed(1) + " min"); read.set("b", nd + " of 4"); read.set("c", mid.toFixed(2) + " W"); read.set("d", (m.k * ROD_A * (P.Th - P.Tc) / ROD.L).toFixed(2) + " W"); read.set("e", (m.k / m.rc).toExponential(1) + " m²/s");
     ui.hud(m.k > 20 ? "Metals conduct best: free electrons carry the energy" : "Insulators: very poor conductors");
+  }
+}
+function chartsRad() {
+  if (P.rsub === "cube") {
+    chA.opts.title = "Reading per face"; chA.opts.xLabel = "face (0 matte black · 1 shiny black · 2 matte white · 3 shiny silver)"; chA.opts.yLabel = "W/m²";
+    chA.draw(FACES.map((f, i) => ({ type: "bars", w: 0.7, pts: [[i, detReading(f, P.Tw, P.dist)]], color: SURF[f].cc, label: SURF[f].name })), { xMin: -0.5, xMax: 3.5, yMin: 0 });
+    chB.opts.title = "Reading vs water temp."; chB.opts.xLabel = "water temperature (°C)"; chB.opts.yLabel = "W/m²";
+    const ser = FACES.map(f => ({ pts: Array.from({ length: 17 }, (_, j) => { const T = 20 + 5 * j; return [T, detReading(f, T, P.dist)]; }), color: SURF[f].cc, label: SURF[f].name }));
+    ser.push({ pts: [[P.Tw, detReading(P.face, P.Tw, P.dist)]], type: "dots", r: 5, color: "#ffd166", label: "now" });
+    chB.draw(ser, { xMin: 20, xMax: 100, yMin: 0 });
+    const S = SURF[P.face];
+    relabel(["detector faces", "detector reading", "face emits (net)", "emissivity ε", "thermal camera reads"]);
+    read.set("a", S.name); read.set("b", detReading(P.face, P.Tw, P.dist).toFixed(1) + " W/m²"); read.set("c", netM(S.eIR, P.Tw).toFixed(0) + " W/m²"); read.set("d", S.eIR.toFixed(2)); read.set("e", appT(S.eIR, P.Tw).toFixed(1) + " °C");
+    ui.hud(S.eIR > 0.9 ? "Matte black: the best emitter" : S.eIR < 0.2 ? "Shiny silver: a very poor emitter" : "Same temperature, different surface, different emission");
+  } else {
+    chA.opts.title = "Water temp. vs time"; chA.opts.xLabel = "time (min)"; chA.opts.yLabel = "°C";
+    chA.draw(SKEYS.map((k, i) => ({ pts: cans.hist.map(q => [q[0] / 60, q[1][i]]), color: SURF[k].cc, label: SURF[k].name })));
+    chB.opts.title = "Power now: + in, − out"; chB.opts.xLabel = "can (0 matte black · 1 shiny black · 2 matte white · 3 shiny white · 4 shiny silver)"; chB.opts.yLabel = "power (W)";
+    const pw = SKEYS.map(k => canPowers(k, cans.T[k], P));
+    chB.draw([
+      { type: "bars", w: 0.24, pts: pw.map((q, i) => [i - 0.26, q.absorbed]), color: "#ffd166", label: "absorbed from lamp" },
+      { type: "bars", w: 0.24, pts: pw.map((q, i) => [i, -q.rad]), color: "#ff5a6e", label: "radiated (net)" },
+      { type: "bars", w: 0.24, pts: pw.map((q, i) => [i + 0.26, -q.conv]), color: "#6ab0ff", label: "convection" }
+    ], { xMin: -0.5, xMax: 4.5 });
+    const Tb = cans.T.mblack, Ts = cans.T.silver;
+    relabel(["time", "matte black", "shiny silver", "black − silver", "change since start (black / silver)"]);
+    read.set("a", (cans.t / 60).toFixed(1) + " min"); read.set("b", Tb.toFixed(1) + " °C"); read.set("c", Ts.toFixed(1) + " °C"); read.set("d", (Tb - Ts).toFixed(1) + " K"); read.set("e", `${(Tb - P.Tcan0 >= 0 ? "+" : "") + (Tb - P.Tcan0).toFixed(1)} / ${(Ts - P.Tcan0 >= 0 ? "+" : "") + (Ts - P.Tcan0).toFixed(1)} K`);
+    ui.hud(P.lamp ? (P.lampType === "sun" ? "Dark surfaces absorb light; white and shiny ones reflect it" : "Infrared heater: paint of any colour absorbs; shiny metal reflects") : "Good absorbers are good emitters: matte black cools fastest");
   }
 }
 let frame = 0;
